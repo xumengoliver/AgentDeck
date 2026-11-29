@@ -425,7 +425,6 @@ export function WidgetApp() {
       >
         {side === "top" ? (
           <div className="widget-top-rail">
-            <span className="widget-rail-brand">AD</span>
             <span className="widget-rail-count">{active}</span>
             <span className="widget-top-rail-label">AgentDeck · {groups.length} 组</span>
             {pending.length > 0 && (
@@ -450,7 +449,6 @@ export function WidgetApp() {
           </div>
         ) : (
           <div className="widget-rail">
-            <span className="widget-rail-brand">AD</span>
             <span className="widget-rail-count">{active}</span>
             {pending.length > 0 && (
               <span className="widget-rail-pending">

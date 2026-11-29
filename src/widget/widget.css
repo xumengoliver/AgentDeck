@@ -1840,3 +1840,13 @@ body.widget-preview .widget-shell {
 .widget-agent-row .widget-status-dot {
   flex: 0 0 auto;
 }
+
+body.widget-preview.widget-preview-collapsed .widget-shell {
+  width: 18px;
+  height: 150px;
+}
+
+body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
+  width: 240px;
+  height: 24px;
+}
