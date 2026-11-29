@@ -25,6 +25,7 @@ AgentDeck 同时管理两个窗口：
 
 - 启动默认只显示小组件，不抢焦点。
 - 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。
+- macOS 不会向未激活的 always-on-top 窗口稳定派发 `pointerenter`，因此 Rust 侧每 120ms 轮询全局光标位置：光标进入贴边区域时推送 `deck://expand`，离开展开区域 900ms 后推送 `deck://collapse`。这确保「不点击、不聚焦也能悬浮展开」，并获得真实的悬浮体验。
 - 有新的待审批时自动短暂展开（8s，鼠标进入即取消自动收起），并发送原生通知。
 - 通知的批准/拒绝按钮通过 notification action 映射回 approval id（内存映射，重启后失效）。
 - 硬件/快捷键可以通过 `POST /api/v1/ui/dashboard|widget` 切换窗口。

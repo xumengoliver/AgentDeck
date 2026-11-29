@@ -4,6 +4,7 @@
 //! The dashboard is a hidden main window that the widget can reveal. Closing the
 //! dashboard returns to the widget instead of quitting.
 
+use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
@@ -32,6 +33,10 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
         match build_widget(app) {
             Ok(widget) => {
                 let _ = dock_right(&widget);
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    hover_monitor(handle).await;
+                });
                 let handle = app_handle.clone();
                 widget.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -111,4 +116,66 @@ pub fn open_widget(app: &AppHandle) {
     }
     show_widget(app);
     let _ = app.emit_to(WIDGET_LABEL, "deck://collapse", true);
+}
+
+/// macOS does not deliver pointer-enter events to an inactive always-on-top
+/// window. Poll the global cursor so "hover to expand" works even when the
+/// widget has never been clicked/focused.
+async fn hover_monitor(app: AppHandle) {
+    let mut inside_since: Option<std::time::Instant> = None;
+    let mut outside_since: Option<std::time::Instant> = None;
+    let mut last_action = std::time::Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let Some(widget) = app.get_webview_window(WIDGET_LABEL) else {
+            continue;
+        };
+        if !widget.is_visible().unwrap_or(false) {
+            inside_since = None;
+            outside_since = None;
+            continue;
+        }
+        let Ok(position) = widget.outer_position() else {
+            continue;
+        };
+        let Ok(size) = widget.outer_size() else {
+            continue;
+        };
+        let Ok(cursor) = widget.cursor_position() else {
+            continue;
+        };
+        let margin = 5.0;
+        let inside = cursor.x >= position.x as f64 - margin
+            && cursor.x <= position.x as f64 + size.width as f64 + margin
+            && cursor.y >= position.y as f64 - margin
+            && cursor.y <= position.y as f64 + size.height as f64 + margin;
+        let expanded = size.width > 100;
+        if inside {
+            outside_since = None;
+            if !expanded {
+                let since = *inside_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= Duration::from_millis(90)
+                    && last_action.elapsed() >= Duration::from_millis(320)
+                {
+                    let _ = app.emit_to(WIDGET_LABEL, "deck://expand", true);
+                    last_action = std::time::Instant::now();
+                }
+            } else {
+                inside_since = None;
+            }
+        } else {
+            inside_since = None;
+            if expanded {
+                let since = *outside_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= Duration::from_millis(900)
+                    && last_action.elapsed() >= Duration::from_millis(320)
+                {
+                    let _ = app.emit_to(WIDGET_LABEL, "deck://collapse", true);
+                    last_action = std::time::Instant::now();
+                }
+            } else {
+                outside_since = None;
+            }
+        }
+    }
 }
