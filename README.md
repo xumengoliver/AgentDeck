@@ -120,7 +120,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 ## 快速开始
 
-> 想直接试用：从 [Releases](https://github.com/xumengoliver/AgentDeck/releases/latest) 下载 macOS arm64 构建（当前构建未签名/未公证，首次打开需在「系统设置 → 隐私与安全性」中放行），或按下文从源码运行。
+> 想直接试用：从 [Releases](https://github.com/xumengoliver/AgentDeck/releases/latest) 下载 macOS arm64 构建（当前构建仅做 ad-hoc 签名、未做 Apple 公证，首次打开需在「系统设置 → 隐私与安全性」中放行），或按下文从源码运行。
 
 ### 环境要求
 
