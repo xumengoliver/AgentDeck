@@ -55,7 +55,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 父 Agent 已结束但子 Agent 仍在运行时，父任务会作为分组标题保留，子 Agent 缩进显示在组内
 - DSH 重试恢复并有最终回答后不会残留红色错误；已完成任务直接隐藏
 - 按父 Agent 分组，点击组行展开该 Agent 的所有子智能体及进度
-- 每个任务前的进度环显示对应 Agent 的图标与品牌色，多 Agent 混跑时更容易区分
+- 每个任务前的进度环显示对应 Agent 的官方 Logo，多 Agent 混跑时更容易区分
 - 每个 Agent 组可看到额度：Claude 5h/周、Codex 5h/周、ZCode 计划 token 余额、DSH 账户余额等
 - 额度不足/余额过低时自动弹出额度提醒并短暂展开浮窗，同时发送系统通知
 - 有待审批时自动短暂展开，并推送系统通知；通知上可直接「批准 / 拒绝」
@@ -383,6 +383,10 @@ research/                各 Agent 数据格式调研（含证据与边界）
 ## 参与贡献
 
 欢迎提交 issue 和 PR。开发、测试与新增适配器的约定见 [CONTRIBUTING.md](CONTRIBUTING.md)；安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
+
+## 第三方商标
+
+界面中的 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode、Gemini CLI、Cursor 等 Logo 仅用于标识对应产品，商标归各自所有者；素材来源与使用说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## License
 

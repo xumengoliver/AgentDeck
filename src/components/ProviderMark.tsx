@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { ProviderId } from "../types";
 import { providerOf } from "../lib/providers";
+import { APP_ICON_PROVIDERS, ProviderLogo } from "./ProviderLogo";
 
 interface ProviderMarkProps {
   provider: ProviderId;
@@ -10,16 +11,20 @@ interface ProviderMarkProps {
 
 export function ProviderMark({ provider, size = 34, muted = false }: ProviderMarkProps) {
   const meta = providerOf(provider);
+  const appIcon = APP_ICON_PROVIDERS.has(provider);
   const style = {
     "--mark-color": meta.color,
     "--mark-glow": meta.glow,
     width: size,
-    height: size,
-    fontSize: Math.round(size * 0.42)
+    height: size
   } as CSSProperties;
   return (
-    <span className={`provider-mark${muted ? " is-muted" : ""}`} style={style} title={meta.name}>
-      <span className="provider-mark-glyph">{meta.monogram}</span>
+    <span
+      className={`provider-mark${appIcon ? " is-app-icon" : ""}${muted ? " is-muted" : ""}`}
+      style={style}
+      title={meta.name}
+    >
+      <ProviderLogo provider={provider} size={appIcon ? size : Math.round(size * 0.62)} />
     </span>
   );
 }

@@ -7,7 +7,6 @@ export interface ProviderMeta {
   vendor: string;
   color: string;
   glow: string;
-  monogram: string;
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
@@ -17,62 +16,55 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     short: "Claude",
     vendor: "Anthropic",
     color: "#d97757",
-    glow: "rgba(217, 119, 87, 0.18)",
-    monogram: "✦"
+    glow: "rgba(217, 119, 87, 0.18)"
   },
   codex: {
     id: "codex",
     name: "Codex CLI",
     short: "Codex",
     vendor: "OpenAI",
-    color: "#19b894",
-    glow: "rgba(25, 184, 148, 0.16)",
-    monogram: "⌘"
+    color: "#7c9bff",
+    glow: "rgba(124, 155, 255, 0.18)"
   },
   dsh: {
     id: "dsh",
     name: "DeepSeek Harness",
     short: "DSH",
     vendor: "DeepSeek",
-    color: "#5b8dff",
-    glow: "rgba(91, 141, 255, 0.16)",
-    monogram: "◈"
+    color: "#5786fe",
+    glow: "rgba(87, 134, 254, 0.18)"
   },
   opencode: {
     id: "opencode",
     name: "OpenCode",
     short: "OpenCode",
     vendor: "OpenCode",
-    color: "#a78bfa",
-    glow: "rgba(167, 139, 250, 0.16)",
-    monogram: "◐"
+    color: "#e6edf5",
+    glow: "rgba(230, 237, 245, 0.12)"
   },
   gemini: {
     id: "gemini",
     name: "Gemini CLI",
     short: "Gemini",
     vendor: "Google",
-    color: "#6e8bff",
-    glow: "rgba(110, 139, 255, 0.16)",
-    monogram: "✧"
+    color: "#8e75b2",
+    glow: "rgba(142, 117, 178, 0.18)"
   },
   zcode: {
     id: "zcode",
     name: "ZCode",
     short: "ZCode",
     vendor: "Z.ai",
-    color: "#f0b429",
-    glow: "rgba(240, 180, 41, 0.15)",
-    monogram: "Z"
+    color: "#f2f4f8",
+    glow: "rgba(242, 244, 248, 0.16)"
   },
   cursor: {
     id: "cursor",
     name: "Cursor",
     short: "Cursor",
     vendor: "Anysphere",
-    color: "#cbd5e1",
-    glow: "rgba(203, 213, 225, 0.12)",
-    monogram: "▲"
+    color: "#e6edf5",
+    glow: "rgba(230, 237, 245, 0.12)"
   },
   generic: {
     id: "generic",
@@ -80,8 +72,7 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     short: "Generic",
     vendor: "AgentDeck",
     color: "#34d399",
-    glow: "rgba(52, 211, 153, 0.14)",
-    monogram: "⌁"
+    glow: "rgba(52, 211, 153, 0.14)"
   }
 };
 

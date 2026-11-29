@@ -22,6 +22,7 @@ import { quotaTinyText } from "../lib/quotas";
 import { findQuotaAlerts, type QuotaAlert } from "../lib/quotaAlerts";
 import { AgentDeckLogo } from "../components/AgentDeckLogo";
 import { ProviderMark } from "../components/ProviderMark";
+import { ProviderLogo } from "../components/ProviderLogo";
 import { ProgressRing } from "../components/Progress";
 import "./widget.css";
 
@@ -688,19 +689,6 @@ function effectiveGroupStatus(agent: Agent, children: Agent[]): Agent["status"] 
   return agent.status;
 }
 
-function AgentGlyph({ provider, size }: { provider: Agent["provider"]; size: number }) {
-  const meta = providerOf(provider);
-  return (
-    <span
-      className="widget-agent-glyph"
-      style={{ color: meta.color, fontSize: Math.max(8, Math.round(size * 0.5)) }}
-      aria-hidden="true"
-    >
-      {meta.monogram}
-    </span>
-  );
-}
-
 function WidgetAgentCard({
   group,
   pending,
@@ -740,7 +728,7 @@ function WidgetAgentCard({
         size={26}
         stroke={2.5}
         tone={tone as "accent" | "warn" | "danger"}
-        icon={<AgentGlyph provider={agent.provider} size={26} />}
+        icon={<ProviderLogo provider={agent.provider} size={18} />}
         title={`${meta.name} · ${Math.round(agent.progressPct)}%`}
         ringColor={meta.color}
       />
@@ -807,7 +795,7 @@ function WidgetFocus({
                 size={22}
                 stroke={2}
                 tone={STATUS[child.status].tone === "error" ? "danger" : "accent"}
-                icon={<AgentGlyph provider={child.provider} size={22} />}
+                icon={<ProviderLogo provider={child.provider} size={15} />}
                 title={`${providerOf(child.provider).name} · ${Math.round(child.progressPct)}%`}
                 ringColor={providerOf(child.provider).color}
               />

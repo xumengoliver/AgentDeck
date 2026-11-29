@@ -1419,10 +1419,30 @@ kbd {
   opacity: 0.7;
 }
 
-.provider-mark-glyph {
-  font-weight: 600;
-  line-height: 1;
+.provider-logo {
+  display: block;
+  flex: 0 0 auto;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
   filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.25));
+}
+
+.provider-mark.is-app-icon {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.provider-mark.is-app-icon::after {
+  display: none;
+}
+
+.provider-logo.is-app-icon {
+  border-radius: 22%;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 4px 14px rgba(0, 0, 0, 0.24);
 }
 
 .provider-mark.is-muted {
