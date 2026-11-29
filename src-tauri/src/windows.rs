@@ -62,7 +62,7 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
 fn build_widget(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, WIDGET_LABEL, WebviewUrl::App("index.html".into()))
         .title("AgentDeck")
-        .inner_size(20.0, 190.0)
+        .inner_size(18.0, 150.0)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -153,7 +153,7 @@ async fn hover_monitor(app: AppHandle) {
             && cursor.x <= position.x as f64 + size.width as f64 + margin
             && cursor.y >= position.y as f64 - margin
             && cursor.y <= position.y as f64 + size.height as f64 + margin;
-        let expanded = size.width > 100;
+        let expanded = is_expanded_size(size.width, size.height);
         if inside {
             outside_since = None;
             if !expanded {
@@ -184,5 +184,23 @@ async fn hover_monitor(app: AppHandle) {
                 outside_since = None;
             }
         }
+    }
+}
+
+/// Both expanded orientations are wider AND taller than a collapsed rail; the
+/// horizontal top bar is wide but only ~24px tall, so width alone is not enough.
+fn is_expanded_size(width: u32, height: u32) -> bool {
+    width > 100 && height > 100
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_expanded_size;
+
+    #[test]
+    fn distinguishes_collapsed_and_expanded_widget_sizes() {
+        assert!(!is_expanded_size(18, 150));
+        assert!(!is_expanded_size(240, 24));
+        assert!(is_expanded_size(230, 320));
     }
 }

@@ -81,3 +81,55 @@ export function ContextMeter({ usedPct, usedTokens, window }: { usedPct: number;
     </div>
   );
 }
+
+export function ProgressRing({
+  value,
+  size = 30,
+  stroke = 2.5,
+  tone = "accent",
+  label,
+  title
+}: {
+  value: number;
+  size?: number;
+  stroke?: number;
+  tone?: "accent" | "warn" | "danger" | "muted";
+  label?: string;
+  title?: string;
+}) {
+  const clamped = Math.max(0, Math.min(100, Math.round(value)));
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference * (1 - clamped / 100);
+  return (
+    <span
+      className={`progress-ring tone-${tone}`}
+      style={{ width: size, height: size }}
+      title={title ?? `${clamped}%`}
+    >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle
+          className="progress-ring-track"
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={stroke}
+        />
+        <circle
+          className="progress-ring-value"
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={stroke}
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          strokeLinecap="round"
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      </svg>
+      <span className="progress-ring-label">{label ?? `${clamped}%`}</span>
+    </span>
+  );
+}

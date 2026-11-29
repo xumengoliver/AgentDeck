@@ -3,13 +3,13 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   GripVertical,
   LayoutDashboard,
   Loader2,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   X
 } from "lucide-react";
 import type { Agent, Approval, DashboardSnapshot, QuotaWindow } from "../types";
@@ -21,12 +21,12 @@ import { cn, relativeTime, riskLabel } from "../lib/format";
 import { quotaTinyText } from "../lib/quotas";
 import { findQuotaAlerts, type QuotaAlert } from "../lib/quotaAlerts";
 import { ProviderMark } from "../components/ProviderMark";
-import { ProgressBar } from "../components/Progress";
+import { ProgressRing } from "../components/Progress";
 import "./widget.css";
 
-const EXPANDED = { width: 320, height: 430 };
-const SIDE_COLLAPSED = { width: 20, height: 170 };
-const TOP_COLLAPSED = { width: 260, height: 26 };
+const EXPANDED = { width: 230, height: 320 };
+const SIDE_COLLAPSED = { width: 18, height: 150 };
+const TOP_COLLAPSED = { width: 240, height: 24 };
 const SIDE_KEY = "agentdeck:widget-side";
 const WARNED_KEY = "agentdeck:quota-warnings";
 const WARN_COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -125,7 +125,7 @@ export function WidgetApp() {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [side, setSide] = useState<DockSide>(loadSide);
   const [expanded, setExpanded] = useState(isPreview() && !previewCollapsed);
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [focusGroupId, setFocusGroupId] = useState<string | null>(null);
   const [busyApproval, setBusyApproval] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [quotaBannerOpen, setQuotaBannerOpen] = useState(false);
@@ -289,25 +289,9 @@ export function WidgetApp() {
     [snapshot?.agents]
   );
   const alertSignature = quotaAlerts.map((alert) => alert.key).join("|");
-
-  useEffect(() => {
-    if (!snapshot) return;
-    setOpenGroups((current) => {
-      const next = { ...current };
-      for (const group of groupAgents(snapshot.agents)) {
-        const attention =
-          group.agent.status === "approval" ||
-          group.agent.status === "error" ||
-          group.children.some(
-            (child) => child.status === "approval" || child.status === "error"
-          );
-        if (attention && next[group.agent.id] === undefined) {
-          next[group.agent.id] = true;
-        }
-      }
-      return next;
-    });
-  }, [snapshot]);
+  const focusGroup = focusGroupId
+    ? groups.find((group) => group.agent.id === focusGroupId) ?? null
+    : null;
 
   useEffect(() => {
     const previous = previousPending.current;
@@ -517,8 +501,9 @@ export function WidgetApp() {
             <div className="widget-brand-copy">
               <span className="widget-brand-name">AgentDeck</span>
               <span className="widget-brand-sub">
-                {active} 活跃 · {groups.length} 组 · {subagentCount} 子智能体
-                {quotaAlerts.length > 0 ? ` · ${quotaAlerts.length} 额度告警` : ""}
+                {active} 活跃 · {groups.length} 组
+                {subagentCount > 0 ? ` · ${subagentCount} 子` : ""}
+                {quotaAlerts.length > 0 ? ` · ${quotaAlerts.length} 告警` : ""}
               </span>
             </div>
           </div>
@@ -554,38 +539,32 @@ export function WidgetApp() {
           </div>
         )}
 
-        {quotaAlerts.length > 0 && quotaBannerOpen && (
-          <section className="widget-quota-alert">
-            <div className="widget-quota-alert-head">
-              <AlertTriangle size={12} />
-              <span>额度提醒</span>
-              <span className="widget-quota-alert-level">
-                {quotaAlerts.some((alert) => alert.severity === "critical") ? "紧急" : "注意"}
-              </span>
-              <button
-                type="button"
-                className="widget-quota-alert-close"
-                onClick={() => setQuotaBannerOpen(false)}
-                aria-label="关闭额度提醒"
-              >
-                <X size={11} />
-              </button>
-            </div>
-            {quotaAlerts.slice(0, 2).map((alert) => (
-              <div key={alert.key} className="widget-quota-alert-row">
-                <strong>{alert.agentName}</strong>
-                <span>
-                  {alert.label} · {alert.text}
-                </span>
-              </div>
-            ))}
-            {quotaAlerts.length > 2 && (
-              <span className="widget-quota-alert-more">还有 {quotaAlerts.length - 2} 项额度提醒</span>
+        {!focusGroup && quotaAlerts.length > 0 && quotaBannerOpen && (
+          <section
+            className={cn(
+              "widget-quota-alert",
+              quotaAlerts.some((alert) => alert.severity === "critical") && "is-critical"
             )}
+          >
+            <AlertTriangle size={11} />
+            <span className="widget-quota-alert-text">
+              {quotaAlerts[0].agentName} · {quotaAlerts[0].label} {quotaAlerts[0].text}
+            </span>
+            {quotaAlerts.length > 1 && (
+              <span className="widget-quota-alert-count">+{quotaAlerts.length - 1}</span>
+            )}
+            <button
+              type="button"
+              className="widget-quota-alert-close"
+              onClick={() => setQuotaBannerOpen(false)}
+              aria-label="关闭额度提醒"
+            >
+              <X size={10} />
+            </button>
           </section>
         )}
 
-        {pending.length > 0 && (
+        {!focusGroup && pending.length > 0 && (
           <section className="widget-alert">
             <div className="widget-alert-head">
               <ShieldAlert size={12} />
@@ -633,39 +612,43 @@ export function WidgetApp() {
                 </div>
               );
             })}
-            {pending.length > 1 && (
-              <span className="widget-alert-more">还有 {pending.length - 1} 个请求待处理</span>
-            )}
+
           </section>
         )}
 
         <div className="widget-body-scroll">
-          <div className="widget-section-head">
-            <span>Agent 进度</span>
-            <span className="widget-section-hint">{pending.length > 0 ? "需要操作" : "运行概览"}</span>
-          </div>
-          <div className="widget-groups">
-            {groups.map((group) => (
-              <WidgetGroup
-                key={group.agent.id}
-                group={group}
-                open={openGroups[group.agent.id] ?? false}
-                pending={pending}
-                onToggle={() =>
-                  setOpenGroups((current) => ({
-                    ...current,
-                    [group.agent.id]: !current[group.agent.id]
-                  }))
-                }
-              />
-            ))}
-            {groups.length === 0 && (
-              <div className="widget-empty">
-                <span>暂无 Agent</span>
-                <p>打开完整控制台接入第一个 Agent。</p>
+          {focusGroup ? (
+            <WidgetFocus
+              group={focusGroup}
+              pending={pending}
+              onBack={() => setFocusGroupId(null)}
+            />
+          ) : (
+            <>
+              <div className="widget-section-head">
+                <span>Agent 进度</span>
+                <span className="widget-section-hint">
+                  {pending.length > 0 ? "需要操作" : `${groups.length} 组`}
+                </span>
               </div>
-            )}
-          </div>
+              <div className="widget-agent-list">
+                {groups.map((group) => (
+                  <WidgetAgentCard
+                    key={group.agent.id}
+                    group={group}
+                    pending={pending}
+                    onOpen={() => setFocusGroupId(group.agent.id)}
+                  />
+                ))}
+                {groups.length === 0 && (
+                  <div className="widget-empty">
+                    <span>暂无 Agent</span>
+                    <p>打开完整控制台接入第一个 Agent。</p>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         <footer className="widget-foot">
@@ -677,7 +660,7 @@ export function WidgetApp() {
             <LayoutDashboard size={13} />
             打开控制台
           </button>
-          <span className="widget-foot-mode">拖到边缘停靠 · 移开收起</span>
+          <span className="widget-foot-mode">拖边停靠 · 自动收起</span>
           <button
             type="button"
             className="widget-icon-button"
@@ -692,16 +675,14 @@ export function WidgetApp() {
   );
 }
 
-function WidgetGroup({
+function WidgetAgentCard({
   group,
-  open,
   pending,
-  onToggle
+  onOpen
 }: {
   group: AgentGroup;
-  open: boolean;
   pending: Approval[];
-  onToggle: () => void;
+  onOpen: () => void;
 }) {
   const { agent, children } = group;
   const status = STATUS[agent.status];
@@ -712,74 +693,105 @@ function WidgetGroup({
       approval.agentId === agent.id || children.some((child) => child.id === approval.agentId)
   ).length;
   const quotaLine = groupQuotaText(agent);
+  const tone =
+    agent.status === "error" ? "danger" : agent.status === "approval" ? "warn" : "accent";
+  const progress = agent.todos.length > 0 ? `${completed}/${agent.todos.length}` : meta.short;
 
   return (
-    <div className={cn("widget-group", (agent.status === "approval" || agent.status === "error") && "has-attention")}>
-      <button
-        type="button"
-        className="widget-group-head"
-        onClick={children.length > 0 ? onToggle : undefined}
-      >
-        <ProviderMark provider={agent.provider} size={25} />
-        <span className="widget-group-identity">
-          <span className="widget-group-name">{agent.name}</span>
-          <span className="widget-group-meta">
-            {agent.project}
-            {children.length > 0 ? ` · ${children.length} 个子智能体` : ` · ${meta.short}`}
-          </span>
-        </span>
-        {pendingHere > 0 && (
-          <span className="widget-group-pending">
-            <ShieldAlert size={9} /> {pendingHere}
-          </span>
-        )}
-        <span className={cn("widget-status-dot", `tone-${status.tone}`)} />
-        {children.length > 0 && (open ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
-      </button>
-
-      <div className="widget-group-summary">
-        <div className="widget-group-progress">
-          <ProgressBar value={agent.progressPct} height={3} />
-          <span>
-            {agent.todos.length > 0 ? `${completed}/${agent.todos.length} · ${agent.progressPct}%` : "进度未知"}
-          </span>
-        </div>
-        {quotaLine && (
-          <div className="widget-quota-line">
-            <Sparkles size={9} />
-            <span>{quotaLine}</span>
-          </div>
-        )}
-      </div>
-
-      {open && children.length > 0 && (
-        <div className="widget-children">
-          {children.map((child) => {
-            const childPending = pending.some((approval) => approval.agentId === child.id);
-            const childDone = child.todos.filter((todo) => todo.status === "completed").length;
-            return (
-              <div
-                key={child.id}
-                className={cn("widget-child", childPending && "needs-action")}
-              >
-                <span className="widget-child-line" />
-                <ChevronRight size={10} />
-                <span className="widget-child-main">
-                  <span className="widget-child-name">{child.name}</span>
-                  <span className="widget-child-state">
-                    {STATUS[child.status].label}
-                    {child.todos.length > 0
-                      ? ` · ${childDone}/${child.todos.length} · ${child.progressPct}%`
-                      : ""}
-                  </span>
-                </span>
-                {childPending && <ShieldAlert size={10} className="widget-child-alert" />}
-                <span className={cn("widget-status-dot small", `tone-${STATUS[child.status].tone}`)} />
-              </div>
-            );
-          })}
-        </div>
+    <button
+      type="button"
+      className={cn(
+        "widget-agent-row",
+        (agent.status === "approval" || agent.status === "error") && "has-attention",
+        children.length > 0 && "has-children"
       )}
+      onClick={children.length > 0 ? onOpen : undefined}
+      title={quotaLine ? `${agent.name} · ${quotaLine}` : agent.name}
+    >
+      <ProgressRing
+        value={agent.progressPct}
+        size={26}
+        stroke={2.5}
+        tone={tone as "accent" | "warn" | "danger"}
+      />
+      <span className="widget-agent-row-main">
+        <span className="widget-agent-name">{agent.name}</span>
+        <span className="widget-agent-row-meta">
+          {children.length > 0 ? `${children.length} 子` : progress}
+          {children.length > 0 && agent.todos.length > 0 ? ` · ${progress}` : ""}
+          {quotaLine ? ` · ${quotaLine}` : ""}
+        </span>
+      </span>
+      {pendingHere > 0 ? (
+        <span className="widget-agent-pending">
+          <ShieldAlert size={10} /> {pendingHere}
+        </span>
+      ) : (
+        <span className={cn("widget-status-dot", `tone-${status.tone}`)} />
+      )}
+      {children.length > 0 && <ChevronRight size={12} className="widget-agent-chevron" />}
+    </button>
+  );
+}
+
+function WidgetFocus({
+  group,
+  pending,
+  onBack
+}: {
+  group: AgentGroup;
+  pending: Approval[];
+  onBack: () => void;
+}) {
+  const { agent, children } = group;
+  const tone =
+    agent.status === "error" ? "danger" : agent.status === "approval" ? "warn" : "accent";
+
+  return (
+    <div className="widget-focus">
+      <div className="widget-focus-head">
+        <button type="button" className="widget-icon-button" onClick={onBack} title="返回">
+          <ChevronLeft size={14} />
+        </button>
+        <ProviderMark provider={agent.provider} size={19} />
+        <span className="widget-focus-name">{agent.name}</span>
+        <ProgressRing value={agent.progressPct} size={26} stroke={2.5} tone={tone as "accent" | "warn" | "danger"} />
+      </div>
+      <div className="widget-focus-meta">
+        <span>{STATUS[agent.status].label}</span>
+        <span>{agent.todos.filter((todo) => todo.status === "completed").length}/{agent.todos.length} 任务</span>
+        {groupQuotaText(agent) && <span className="widget-focus-quota">{groupQuotaText(agent)}</span>}
+      </div>
+      <div className="widget-focus-children">
+        {children.map((child) => {
+          const childPending = pending.some((approval) => approval.agentId === child.id);
+          const done = child.todos.filter((todo) => todo.status === "completed").length;
+          return (
+            <div
+              key={child.id}
+              className={cn("widget-focus-child", childPending && "needs-action")}
+            >
+              <ProgressRing
+                value={child.progressPct}
+                size={22}
+                stroke={2}
+                tone={STATUS[child.status].tone === "error" ? "danger" : "accent"}
+                label={`${Math.round(child.progressPct)}`}
+              />
+              <span className="widget-focus-child-main">
+                <span className="widget-focus-child-name">{child.name}</span>
+                <span className="widget-focus-child-state">
+                  {STATUS[child.status].label}
+                  {child.todos.length > 0 ? ` · ${done}/${child.todos.length}` : ""}
+                </span>
+              </span>
+              {childPending && <ShieldAlert size={10} className="widget-child-alert" />}
+              <span className={cn("widget-status-dot small", `tone-${STATUS[child.status].tone}`)} />
+            </div>
+          );
+        })}
+        {children.length === 0 && <span className="widget-focus-empty">没有子智能体</span>}
+      </div>
     </div>
   );
 }
