@@ -29,17 +29,45 @@ describe("agent grouping", () => {
     expect(active.length).toBeLessThan(demoSnapshot.agents.length);
   });
 
-  it("keeps a still-running child as a root when its parent already ended", () => {
-    const parent = { ...demoSnapshot.agents[0], id: "claude:done-parent", status: "idle" as const };
+  it("keeps an idle parent as the group root while a child is still running", () => {
+    const parent = {
+      ...demoSnapshot.agents[0],
+      id: "zcode:parent",
+      provider: "zcode" as const,
+      status: "idle" as const,
+      parentId: null,
+      isSubagent: false
+    };
     const child = {
       ...demoSnapshot.agents.find((agent) => agent.isSubagent)!,
-      id: "claude:live-child",
+      id: "zcode:child",
+      provider: "zcode" as const,
       parentId: parent.id,
-      status: "working" as const
+      status: "working" as const,
+      isSubagent: true
     };
-    const groups = groupAgents(activeAgentsForWidget([parent, child]));
+    const active = activeAgentsForWidget([child, parent]);
+    expect(active.map((agent) => agent.id)).toEqual([child.id, parent.id]);
+    const groups = groupAgents(active);
     expect(groups).toHaveLength(1);
-    expect(groups[0].agent.id).toBe("claude:live-child");
+    expect(groups[0].agent.id).toBe(parent.id);
+    expect(groups[0].children.map((agent) => agent.id)).toEqual([child.id]);
+  });
+
+  it("still promotes a running child when its parent is not in the snapshot", () => {
+    const child = {
+      ...demoSnapshot.agents.find((agent) => agent.isSubagent)!,
+      id: "zcode:orphan",
+      provider: "zcode" as const,
+      parentId: "zcode:missing",
+      status: "working" as const,
+      isSubagent: true
+    };
+    const active = activeAgentsForWidget([child]);
+    expect(active).toHaveLength(1);
+    const groups = groupAgents(active);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].agent.id).toBe(child.id);
   });
 
   it("finds parent sessions", () => {

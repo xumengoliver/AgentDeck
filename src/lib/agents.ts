@@ -57,5 +57,26 @@ const COMPLETED_STATUSES: ReadonlySet<AgentStatus> = new Set<AgentStatus>([
 ]);
 
 export function activeAgentsForWidget(agents: Agent[]): Agent[] {
-  return agents.filter((agent) => !COMPLETED_STATUSES.has(agent.status));
+  const byId = new Map(agents.map((agent) => [agent.id, agent]));
+  const keep = new Set(
+    agents
+      .filter((agent) => !COMPLETED_STATUSES.has(agent.status))
+      .map((agent) => agent.id)
+  );
+
+  // A parent may have gone idle while its children are still working. Keep the
+  // parent in the snapshot so the widget can render one group with indented
+  // children instead of several orphaned top-level rows.
+  for (const agent of agents) {
+    if (COMPLETED_STATUSES.has(agent.status)) continue;
+    let parentId = agent.parentId;
+    const seen = new Set<string>();
+    while (parentId && byId.has(parentId) && !seen.has(parentId)) {
+      seen.add(parentId);
+      keep.add(parentId);
+      parentId = byId.get(parentId)?.parentId ?? null;
+    }
+  }
+
+  return agents.filter((agent) => keep.has(agent.id));
 }

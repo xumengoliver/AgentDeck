@@ -123,6 +123,7 @@ struct Schema {
     has_parent_id: bool,
     has_last_outcome: bool,
     has_time_deleted: bool,
+    has_title_source: bool,
 }
 
 /// 一行会话的原始字段；主会话与子代理会话共用同一套后续读取逻辑。
@@ -130,6 +131,7 @@ struct Schema {
 struct SessionRow {
     id: String,
     title: String,
+    title_source: String,
     directory: String,
     created_ms: i64,
     updated_ms: i64,
@@ -158,6 +160,12 @@ fn read_main_sessions(
     } else {
         None
     };
+    let title_source_index = if schema.has_title_source {
+        columns.push("COALESCE(title_source,'')");
+        Some(columns.len() - 1)
+    } else {
+        None
+    };
     let mut filters: Vec<&'static str> = Vec::new();
     if schema.has_time_deleted {
         filters.push("COALESCE(time_deleted,0)=0");
@@ -178,6 +186,9 @@ fn read_main_sessions(
             Ok(SessionRow {
                 id: row.get(0)?,
                 title: row.get(1)?,
+                title_source: title_source_index
+                    .map(|index| row.get::<_, String>(index).unwrap_or_default())
+                    .unwrap_or_default(),
                 directory: row.get(2)?,
                 created_ms: row.get::<_, i64>(3).unwrap_or(0),
                 updated_ms: row.get::<_, i64>(4).unwrap_or(0),
@@ -225,6 +236,12 @@ fn read_subagent_sessions(
     } else {
         None
     };
+    let title_source_index = if schema.has_title_source {
+        columns.push("COALESCE(title_source,'')");
+        Some(columns.len() - 1)
+    } else {
+        None
+    };
     let mut filters: Vec<&'static str> = Vec::new();
     if schema.has_time_deleted {
         filters.push("COALESCE(time_deleted,0)=0");
@@ -250,6 +267,9 @@ fn read_subagent_sessions(
             Ok(SessionRow {
                 id: row.get(0)?,
                 title: row.get(1)?,
+                title_source: title_source_index
+                    .map(|index| row.get::<_, String>(index).unwrap_or_default())
+                    .unwrap_or_default(),
                 directory: row.get(2)?,
                 created_ms: row.get::<_, i64>(3).unwrap_or(0),
                 updated_ms: row.get::<_, i64>(4).unwrap_or(0),
@@ -269,6 +289,92 @@ fn read_subagent_sessions(
         sessions.push(row);
     }
     Ok(sessions)
+}
+
+/// ZCode stores the first 60 chars of the prompt in `session.title` for
+/// `subagent_child` sessions. Read the original first text part so the widget
+/// can show the task name (usually quoted with 「」) instead of a clipped prompt.
+fn read_first_prompt_text(conn: &Connection, session_id: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT COALESCE(substr(json_extract(data, '$.text'), 1, 400), '')
+         FROM part
+         WHERE session_id = ?1
+           AND json_valid(data)
+           AND json_extract(data, '$.type') = 'text'
+           AND COALESCE(json_extract(data, '$.synthetic'), 0) = 0
+         ORDER BY sequence ASC
+         LIMIT 1",
+        rusqlite::params![session_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .filter(|text| !text.trim().is_empty())
+}
+
+fn extract_subagent_title(prompt: &str) -> Option<String> {
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return None;
+    }
+
+    // Coordinator prompts put the actual task title in corner brackets:
+    // "...独立完成「包 B｜前端：...」..." or "任务：「逻辑编辑器一期」...".
+    for marker in ["独立完成", "任务", "Task", "Goal", "GOAL"] {
+        for (index, _) in prompt.match_indices(marker) {
+            if let Some(title) = bracket_title(&prompt[index..]) {
+                return Some(title);
+            }
+        }
+    }
+    if let Some(title) = bracket_title(prompt) {
+        return Some(title);
+    }
+
+    // English investigation prompts have no bracketed title; use the first
+    // line and let truncation keep the widget row readable.
+    let first_line = prompt.lines().find(|line| !line.trim().is_empty())?;
+    let title = util::one_line(first_line);
+    let title = title.trim_end_matches(['。', '.', '：', ':']).trim();
+    if title.is_empty() {
+        None
+    } else {
+        Some(util::truncate_chars(title, 72))
+    }
+}
+
+fn bracket_title(text: &str) -> Option<String> {
+    let start = text.find('「')?;
+    let rest = &text[start + '「'.len_utf8()..];
+    let mut depth = 0_usize;
+    let mut end = None;
+    for (index, character) in rest.char_indices() {
+        match character {
+            '「' => depth += 1,
+            '」' if depth == 0 => {
+                end = Some(index);
+                break;
+            }
+            '」' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let title = util::one_line(rest[..end?].trim());
+    if title.is_empty() {
+        None
+    } else {
+        Some(util::truncate_chars(&title, 72))
+    }
+}
+
+fn fallback_subagent_title(title: &str, project: &str) -> String {
+    let clean = title.trim().trim_end_matches(['.', '…']).trim();
+    if clean.is_empty() {
+        format!("ZCode · {project}")
+    } else {
+        util::truncate_chars(clean, 72)
+    }
 }
 
 fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
@@ -295,6 +401,7 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
         has_parent_id: table_has_column(&conn, "session", "parent_id")?,
         has_last_outcome: table_has_column(&conn, "session", "last_outcome")?,
         has_time_deleted: table_has_column(&conn, "session", "time_deleted")?,
+        has_title_source: table_has_column(&conn, "session", "title_source")?,
     };
 
     // 主会话优先：沿用原有“最近 3 天 + 数量上限”的查询。
@@ -325,6 +432,7 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
         let SessionRow {
             id: session_id,
             title,
+            title_source,
             directory,
             created_ms,
             updated_ms,
@@ -606,8 +714,14 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
             .unwrap_or((input_tokens, output_tokens, cache_read + cache_write));
         let project_path = directory;
         let project = util::project_name(&project_path);
+        let is_prompt_title =
+            is_subagent && (title_source.trim().is_empty() || title_source == "first_input");
         let display_title = if title.trim().is_empty() {
             format!("ZCode · {project}")
+        } else if is_prompt_title {
+            read_first_prompt_text(&conn, &session_id)
+                .and_then(|prompt| extract_subagent_title(&prompt))
+                .unwrap_or_else(|| fallback_subagent_title(&title, &project))
         } else {
             util::truncate_chars(&title, 80)
         };
@@ -926,6 +1040,10 @@ mod tests {
                 session_id TEXT, content TEXT, status TEXT, priority TEXT, position INTEGER,
                 time_created INTEGER, time_updated INTEGER
             );
+            CREATE TABLE part (
+                id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, sequence INTEGER,
+                time_created INTEGER, time_updated INTEGER, data TEXT
+            );
             "#,
         )
         .unwrap();
@@ -1037,6 +1155,16 @@ mod tests {
             rusqlite::params![now],
         )
         .unwrap();
+        let prompt = serde_json::json!({
+            "type": "text",
+            "text": "你是一名资深 Vue 3 + TypeScript 工程师，在 OMPS 仓库上独立完成「包 B｜前端：首页日常操作台」。只做前端里属于你的文件。"
+        })
+        .to_string();
+        conn.execute(
+            "INSERT INTO part (id,message_id,session_id,sequence,time_created,time_updated,data) VALUES ('part_live','msg_live','sess_child_live',0,?1,?1,?2)",
+            rusqlite::params![now, prompt],
+        )
+        .unwrap();
         drop(conn);
 
         let output = scan_db(&db, Utc::now()).unwrap();
@@ -1067,6 +1195,7 @@ mod tests {
         assert_eq!(live.last_tool.as_deref(), Some("Grep"));
         assert_eq!(live.todos.len(), 1);
         assert_eq!(live.progress_pct, 100);
+        assert_eq!(live.name, "包 B｜前端：首页日常操作台");
 
         let recent = output
             .agents
@@ -1084,6 +1213,35 @@ mod tests {
             .any(|agent| agent.session_id == "sess_child_stale"));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn extracts_subagent_task_title_from_prompt() {
+        assert_eq!(
+            extract_subagent_title(
+                "你是一名资深工程师，在仓库上独立完成「包 B｜前端：首页日常操作台」。只做前端文件。"
+            )
+            .as_deref(),
+            Some("包 B｜前端：首页日常操作台")
+        );
+        assert_eq!(
+            extract_subagent_title(
+                "你是一名资深工程师，在仓库上独立完成「包 C｜车间报工页：「今天」过滤、报故障、触屏适配」。"
+            )
+            .as_deref(),
+            Some("包 C｜车间报工页：「今天」过滤、报故障、触屏适配")
+        );
+        assert_eq!(
+            extract_subagent_title("任务：把「看板配置」与「大屏访问令牌」纳入备份体系。")
+                .as_deref(),
+            Some("看板配置")
+        );
+        assert!(extract_subagent_title(
+            "Read-only investigation of the Vue 3 + TypeScript frontend."
+        )
+        .unwrap()
+        .starts_with("Read-only investigation"));
+        assert_eq!(extract_subagent_title("   "), None);
     }
 
     #[test]

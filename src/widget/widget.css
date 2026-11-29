@@ -1499,6 +1499,9 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  margin-left: 4px;
+  padding-left: 7px;
+  border-left: 1px solid var(--line);
 }
 
 .widget-focus-child {

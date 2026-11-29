@@ -677,6 +677,17 @@ export function WidgetApp() {
   );
 }
 
+function effectiveGroupStatus(agent: Agent, children: Agent[]): Agent["status"] {
+  if (agent.status === "working" || agent.status === "approval" || agent.status === "error") {
+    return agent.status;
+  }
+  if (children.some((child) => child.status === "error")) return "error";
+  if (children.some((child) => child.status === "approval")) return "approval";
+  if (children.some((child) => child.status === "working")) return "working";
+  if (children.some((child) => child.status === "waiting")) return "waiting";
+  return agent.status;
+}
+
 function WidgetAgentCard({
   group,
   pending,
@@ -687,7 +698,8 @@ function WidgetAgentCard({
   onOpen: () => void;
 }) {
   const { agent, children } = group;
-  const status = STATUS[agent.status];
+  const effectiveStatus = effectiveGroupStatus(agent, children);
+  const status = STATUS[effectiveStatus];
   const meta = providerOf(agent.provider);
   const completed = agent.todos.filter((todo) => todo.status === "completed").length;
   const pendingHere = pending.filter(
@@ -696,7 +708,7 @@ function WidgetAgentCard({
   ).length;
   const quotaLine = groupQuotaText(agent);
   const tone =
-    agent.status === "error" ? "danger" : agent.status === "approval" ? "warn" : "accent";
+    effectiveStatus === "error" ? "danger" : effectiveStatus === "approval" ? "warn" : "accent";
   const progress = agent.todos.length > 0 ? `${completed}/${agent.todos.length}` : meta.short;
 
   return (
@@ -746,8 +758,9 @@ function WidgetFocus({
   onBack: () => void;
 }) {
   const { agent, children } = group;
+  const effectiveStatus = effectiveGroupStatus(agent, children);
   const tone =
-    agent.status === "error" ? "danger" : agent.status === "approval" ? "warn" : "accent";
+    effectiveStatus === "error" ? "danger" : effectiveStatus === "approval" ? "warn" : "accent";
 
   return (
     <div className="widget-focus">
@@ -760,7 +773,7 @@ function WidgetFocus({
         <ProgressRing value={agent.progressPct} size={26} stroke={2.5} tone={tone as "accent" | "warn" | "danger"} />
       </div>
       <div className="widget-focus-meta">
-        <span>{STATUS[agent.status].label}</span>
+        <span>{STATUS[effectiveStatus].label}</span>
         <span>{agent.todos.filter((todo) => todo.status === "completed").length}/{agent.todos.length} 任务</span>
         {groupQuotaText(agent) && <span className="widget-focus-quota">{groupQuotaText(agent)}</span>}
       </div>

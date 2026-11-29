@@ -24,8 +24,9 @@ AgentDeck 同时管理两个窗口：
 | `widget` | 启动时创建，默认可见 | 贴边/顶部悬浮小组件；展开 230×320，左右收起为 18×150，顶部收起为 240×24；环形进度卡片、置顶、跨工作区、可拖动停靠 |
 
 - 启动默认只显示小组件，不抢焦点；收起后的贴边条只显示状态计数/告警点，不显示品牌 Logo。
-- 浮窗只投影 `working / waiting / approval / error` 状态的 Agent；`idle / offline / paused` 被视为已完成或已结束，不在浮窗出现（完整控制台仍保留）。
+- 浮窗只投影 `working / waiting / approval / error` 状态的 Agent；`idle / offline / paused` 被视为已完成或已结束，不在浮窗出现（完整控制台仍保留）。但若某个已结束父会话仍有进行中的子 Agent，父会话会作为分组标题保留，避免子任务散落成多个顶层条目。
 - ZCode 的 subagent_child 没有 `session_runtime_presence` 记录。适配器对「`last_outcome` 为空且最近 30 分钟仍更新」的子会话推断为运行中；因此父会话结束后仍在跑的子 Agent 会继续进入浮窗。
+- ZCode 的 `session.title` 对子会话只保存首条指令的前 60 字，通常会在任务名中间截断。适配器额外读取首条非 synthetic 文本 part，优先提取「」中的任务名（如 `包 B｜前端：…`）作为显示标题；读取失败时退回数据库标题。
 - DSH 日志中的 transport/tool 失败会在后续成功 assistant 消息或成功 `turn/end` 时清除；已完成且带最终回答的任务即使残留旧的 projection 错误，也按 `idle` 处理而不是红色 `error`。
 - 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。
 - macOS 不会向未激活的 always-on-top 窗口稳定派发 `pointerenter`，因此 Rust 侧每 120ms 轮询全局光标位置：光标进入贴边区域时推送 `deck://expand`，离开展开区域 900ms 后推送 `deck://collapse`。这确保「不点击、不聚焦也能悬浮展开」，并获得真实的悬浮体验。
@@ -144,7 +145,7 @@ DSH 余额请求在独立 OS 线程执行，避免阻塞 3s 扫描循环；结�
 ## 子智能体
 
 - 适配器输出的 `Agent.parent_id` 是原始父 session id；聚合层统一转成 `provider:parent-session`，与前端 `Agent.id` 对齐。
-- 前端 `groupAgents()` 把子代理挂到父会话下；父会话卡片、会话表、详情抽屉和悬浮小组件都使用同一分组逻辑。
+- 前端 `groupAgents()` 把子代理挂到父会话下；父会话卡片、会话表、详情抽屉和悬浮小组件都使用同一分组逻辑。浮窗取数时会保留仍在运行子代理的父会话（即使父会话已 idle），确保分组标题不会因子代理活跃而消失。
 - Claude 扫描 `projects/<project>/<parent-session>/subagents/agent-*.jsonl`；DSH 读取会话日志 header 的 `parentSession`；ZCode 扫描 `subagent_child`；OpenCode 使用 session 表的 `parent_id`。
 - 已完成子代理只保留最近一段时间，避免历史子任务刷屏。
 
