@@ -620,7 +620,7 @@ codex app-server --listen stdio://        # 默认；JSONL 每行一个 JSON-RPC
 
 ```toml
 # ~/.codex/config.toml
-notify = ["/usr/local/bin/codex-monitor-notify", "--spool", "/Users/<user>/Library/Application Support/AgentsAssistant/codex-notify.spool"]
+notify = ["/usr/local/bin/codex-monitor-notify", "--spool", "/Users/<user>/Library/Application Support/AgentDeck/codex-notify.spool"]
 ```
 
 wrapper 行为（务必 <100ms 返回，Codex 不读取输出）：

@@ -61,7 +61,6 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 有待审批时自动短暂展开，并推送系统通知；通知上可直接「批准 / 拒绝」
 - 一键打开完整控制台；控制台关闭后自动回到小组件
 
-![环形进度与额度](docs/screenshots/widget-quotas.png)
 ![子智能体环形进度](docs/screenshots/widget-focus.png)
 ![顶部横向收起](docs/screenshots/widget-top.png)
 
@@ -73,6 +72,8 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 跨 Agent 实时活动流
 - 额度雷达、接入源状态
 - 空状态引导：第一次打开时手把手接入
+
+![首次接入引导](docs/screenshots/onboarding.png)
 
 ![会话列表](docs/screenshots/sessions.png)
 

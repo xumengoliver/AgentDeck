@@ -82,8 +82,8 @@
   "tables": {
     "workspaces": {
       "fc4e3fad-…": {
-        "path": "/Users/me/Desktop/AgentsAssistant",
-        "title": "AgentsAssistant",
+        "path": "/Users/me/Desktop/AgentDeck",
+        "title": "AgentDeck",
         "sessionIds": ["session-d8a592c6-…"],
         "createdAt": "2026-11-29T07:24:23.898Z",
         "updatedAt": "2026-11-29T07:24:23.949Z"
@@ -102,7 +102,7 @@
 
 ```json
 {"type":"session","version":4,"id":"d2e79273-…","createdAt":1795937315515,
- "cwd":"/Users/me/Desktop/AgentsAssistant","parentSession":"session-d8a592c6-…",
+ "cwd":"/Users/me/Desktop/AgentDeck","parentSession":"session-d8a592c6-…",
  "isSeeded":false,"origin":"subagent","delegationDepth":1,"agentPreset":"standard"}
 ```
 
