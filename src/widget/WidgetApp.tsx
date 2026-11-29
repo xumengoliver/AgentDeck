@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type { Agent, Approval, DashboardSnapshot, QuotaWindow } from "../types";
 import { deck, isTauriRuntime } from "../lib/deckClient";
-import { groupAgents, type AgentGroup } from "../lib/agents";
+import { activeAgentsForWidget, groupAgents, type AgentGroup } from "../lib/agents";
 import { dockSideForBounds, type DockSide } from "../lib/dock";
 import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
 import { cn, relativeTime, riskLabel } from "../lib/format";
@@ -274,19 +274,18 @@ export function WidgetApp() {
     () => snapshot?.approvals.filter((approval) => approval.status === "pending") ?? [],
     [snapshot?.approvals]
   );
-  const groups = useMemo(
-    () => (snapshot ? groupAgents(snapshot.agents) : []),
+  const widgetAgents = useMemo(
+    () => (snapshot ? activeAgentsForWidget(snapshot.agents) : []),
     [snapshot?.agents]
   );
-  const subagentCount = snapshot?.agents.filter((agent) => agent.isSubagent).length ?? 0;
-  const active = snapshot
-    ? snapshot.agents.filter(
-        (agent) => agent.status === "working" || agent.status === "approval"
-      ).length
-    : 0;
+  const groups = useMemo(() => groupAgents(widgetAgents), [widgetAgents]);
+  const subagentCount = widgetAgents.filter((agent) => agent.isSubagent).length;
+  const active = widgetAgents.filter(
+    (agent) => agent.status === "working" || agent.status === "approval"
+  ).length;
   const quotaAlerts = useMemo<QuotaAlert[]>(
-    () => (snapshot ? findQuotaAlerts(snapshot.agents) : []),
-    [snapshot?.agents]
+    () => findQuotaAlerts(widgetAgents),
+    [widgetAgents]
   );
   const alertSignature = quotaAlerts.map((alert) => alert.key).join("|");
   const focusGroup = focusGroupId
@@ -642,8 +641,8 @@ export function WidgetApp() {
                 ))}
                 {groups.length === 0 && (
                   <div className="widget-empty">
-                    <span>暂无 Agent</span>
-                    <p>打开完整控制台接入第一个 Agent。</p>
+                    <span>暂无进行中的 Agent</span>
+                    <p>已完成或已结束的会话不会显示在浮窗。</p>
                   </div>
                 )}
               </div>

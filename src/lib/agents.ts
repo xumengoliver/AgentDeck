@@ -1,4 +1,4 @@
-import type { Agent } from "../types";
+import type { Agent, AgentStatus } from "../types";
 
 export interface AgentGroup {
   agent: Agent;
@@ -47,4 +47,15 @@ export function findParent(agent: Agent, agents: Agent[]): Agent | null {
 
 export function flattenGroups(groups: AgentGroup[]): Agent[] {
   return groups.flatMap((group) => [group.agent, ...group.children]);
+}
+
+/** Completed/ended sessions are intentionally hidden from the floating widget. */
+const COMPLETED_STATUSES: ReadonlySet<AgentStatus> = new Set<AgentStatus>([
+  "idle",
+  "offline",
+  "paused"
+]);
+
+export function activeAgentsForWidget(agents: Agent[]): Agent[] {
+  return agents.filter((agent) => !COMPLETED_STATUSES.has(agent.status));
 }

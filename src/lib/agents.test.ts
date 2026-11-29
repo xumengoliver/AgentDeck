@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { demoSnapshot } from "../demo/demoSnapshot";
-import { countSubagents, findParent, groupAgents } from "./agents";
+import { activeAgentsForWidget, countSubagents, findParent, groupAgents } from "./agents";
 
 describe("agent grouping", () => {
   it("keeps subagents under their parent", () => {
@@ -21,6 +21,25 @@ describe("agent grouping", () => {
     const groups = groupAgents([orphan]);
     expect(groups).toHaveLength(1);
     expect(groups[0].agent.id).toBe("claude:orphan");
+  });
+
+  it("hides completed and ended sessions from the widget only", () => {
+    const active = activeAgentsForWidget(demoSnapshot.agents);
+    expect(active.every((agent) => agent.status !== "idle" && agent.status !== "offline")).toBe(true);
+    expect(active.length).toBeLessThan(demoSnapshot.agents.length);
+  });
+
+  it("keeps a still-running child as a root when its parent already ended", () => {
+    const parent = { ...demoSnapshot.agents[0], id: "claude:done-parent", status: "idle" as const };
+    const child = {
+      ...demoSnapshot.agents.find((agent) => agent.isSubagent)!,
+      id: "claude:live-child",
+      parentId: parent.id,
+      status: "working" as const
+    };
+    const groups = groupAgents(activeAgentsForWidget([parent, child]));
+    expect(groups).toHaveLength(1);
+    expect(groups[0].agent.id).toBe("claude:live-child");
   });
 
   it("finds parent sessions", () => {
