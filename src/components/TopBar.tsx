@@ -1,6 +1,7 @@
 import { Bell, Command, RefreshCw, Search, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { DashboardSnapshot } from "../types";
+import type { Agent, DashboardSnapshot } from "../types";
+import { compactPath } from "../lib/agents";
 import { cn } from "../lib/format";
 import { AgentDeckLogo } from "./AgentDeckLogo";
 
@@ -11,6 +12,7 @@ interface TopBarProps {
   onOpenSearch: () => void;
   onOpenNotifications: () => void;
   pendingCount: number;
+  workspaceAgent: Agent | null;
 }
 
 export function TopBar({
@@ -19,7 +21,8 @@ export function TopBar({
   onRefresh,
   onOpenSearch,
   onOpenNotifications,
-  pendingCount
+  pendingCount,
+  workspaceAgent
 }: TopBarProps) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -43,7 +46,16 @@ export function TopBar({
 
       <div className="topbar-context" data-tauri-drag-region>
         <span className="topbar-context-label">Workspace</span>
-        <span className="topbar-context-path">~/Desktop/AgentsAssistant</span>
+        <span
+          className="topbar-context-path"
+          title={
+            workspaceAgent
+              ? `${workspaceAgent.project} · ${workspaceAgent.projectPath}`
+              : "未检测到活动工作区"
+          }
+        >
+          {workspaceAgent ? compactPath(workspaceAgent.projectPath) : "本地工作区"}
+        </span>
       </div>
 
       <div className="topbar-spacer" />

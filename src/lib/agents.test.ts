@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { demoSnapshot } from "../demo/demoSnapshot";
-import { activeAgentsForWidget, countSubagents, findParent, groupAgents } from "./agents";
+import {
+  activeAgentsForWidget,
+  compactPath,
+  countSubagents,
+  findParent,
+  groupAgents,
+  primaryWorkspaceAgent
+} from "./agents";
 
 describe("agent grouping", () => {
   it("keeps subagents under their parent", () => {
@@ -74,5 +81,59 @@ describe("agent grouping", () => {
     const child = demoSnapshot.agents.find((agent) => agent.isSubagent);
     expect(child).toBeTruthy();
     expect(findParent(child!, demoSnapshot.agents)?.id).toBe(child?.parentId);
+  });
+});
+
+describe("workspace context", () => {
+  it("uses the most recently updated active workspace", () => {
+    const older = {
+      ...demoSnapshot.agents[0],
+      id: "workspace:older",
+      status: "working" as const,
+      projectPath: "/Users/me/older",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    };
+    const newer = {
+      ...demoSnapshot.agents[0],
+      id: "workspace:newer",
+      status: "approval" as const,
+      projectPath: "/Users/me/newer",
+      updatedAt: "2026-01-02T00:00:00.000Z"
+    };
+    const done = {
+      ...demoSnapshot.agents[0],
+      id: "workspace:done",
+      status: "idle" as const,
+      projectPath: "/Users/me/done",
+      updatedAt: "2026-01-03T00:00:00.000Z"
+    };
+    expect(primaryWorkspaceAgent([older, done, newer])?.id).toBe(newer.id);
+  });
+
+  it("falls back to the latest session when nothing is active", () => {
+    const first = {
+      ...demoSnapshot.agents[0],
+      id: "workspace:first",
+      status: "idle" as const,
+      projectPath: "/Users/me/first",
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    };
+    const second = {
+      ...demoSnapshot.agents[0],
+      id: "workspace:second",
+      status: "idle" as const,
+      projectPath: "/Users/me/second",
+      updatedAt: "2026-01-02T00:00:00.000Z"
+    };
+    expect(primaryWorkspaceAgent([first, second])?.id).toBe(second.id);
+    expect(primaryWorkspaceAgent([])).toBeNull();
+  });
+
+  it("compacts home paths for the top bar", () => {
+    expect(compactPath("/Users/me/Desktop/AgentDeck/")).toBe("~/Desktop/AgentDeck");
+    expect(compactPath("/home/me/project")).toBe("~/project");
+    expect(compactPath("C:\\Users\\me\\project")).toBe("~\\project");
+    expect(compactPath("")).toBe("本地工作区");
+    expect(compactPath(null)).toBe("本地工作区");
   });
 });

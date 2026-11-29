@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Agent, Approval, DashboardSnapshot, DeckSettings, Integration, ProviderId } from "./types";
 import { deck } from "./lib/deckClient";
+import { primaryWorkspaceAgent } from "./lib/agents";
 import { AgentDeckLogo } from "./components/AgentDeckLogo";
 import { TopBar } from "./components/TopBar";
 import { Sidebar, type ViewId } from "./components/Sidebar";
@@ -264,6 +265,8 @@ export default function App() {
   }
 
   const pendingCount = snapshot.approvals.filter((approval) => approval.status === "pending").length;
+  const workspaceAgent =
+    selectedAgent?.projectPath?.trim() ? selectedAgent : primaryWorkspaceAgent(snapshot.agents);
 
   return (
     <div className="app-shell">
@@ -273,6 +276,7 @@ export default function App() {
         snapshot={snapshot}
         refreshing={refreshing}
         pendingCount={pendingCount}
+        workspaceAgent={workspaceAgent}
         onRefresh={refresh}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenNotifications={() => setView("approvals")}

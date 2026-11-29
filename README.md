@@ -69,6 +69,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 - 活跃 Agent、任务完成度、待审批、Token 用量四组实时 KPI
 - Agent 卡片：状态、当前任务、任务进度、上下文、额度、成本、PID、模型
+- 顶栏 Workspace 显示当前详情 Agent 或最近活跃 Agent 的真实项目路径，并自动把 home 目录压缩为 `~`
 - 跨 Agent 实时活动流
 - 额度雷达、接入源状态
 - 空状态引导：第一次打开时手把手接入
@@ -337,7 +338,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 ## 测试与验证
 
 - Rust：`cargo test --lib` → **51 passed**（适配器解析、子智能体父子关系、额度解析、审批/通知、状态机、安装器）
-- 前端：`pnpm test` → **22 passed**；`pnpm typecheck`、`pnpm build` 通过
+- 前端：`pnpm test` → **25 passed**；`pnpm typecheck`、`pnpm build` 通过
 - macOS 生产构建实测：
   - 启动默认只出现 18×150 的竖向贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）
   - 待审批到达时自动展开为 230×320，8 秒无交互自动收起

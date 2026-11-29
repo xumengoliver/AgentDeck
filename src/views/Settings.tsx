@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import type { DashboardSnapshot, DeckSettings } from "../types";
 import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
+import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
 
 function Toggle({
   checked,
@@ -85,6 +86,7 @@ export function Settings({
   onClearEvents,
   onToast
 }: SettingsProps) {
+  const workspaceAgent = primaryWorkspaceAgent(snapshot.agents);
   const [form, setForm] = useState<DeckSettings>({ ...snapshot.settings, demoMode: snapshot.demo });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -307,9 +309,18 @@ export function Settings({
             </div>
             <div className="settings-info-row">
               <span>工作区</span>
-              <button type="button" className="path-copy" onClick={() => onOpenPath("~/Desktop/AgentsAssistant")}>
-                AgentsAssistant
-              </button>
+              {workspaceAgent ? (
+                <button
+                  type="button"
+                  className="path-copy"
+                  title={workspaceAgent.projectPath}
+                  onClick={() => onOpenPath(workspaceAgent.projectPath)}
+                >
+                  {compactPath(workspaceAgent.projectPath)}
+                </button>
+              ) : (
+                <span className="path-copy">未检测到</span>
+              )}
             </div>
             <div className="settings-side-actions">
               <button type="button" className="button button-ghost full" onClick={() => void deck.openWidget()}>

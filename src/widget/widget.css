@@ -62,6 +62,10 @@ body.widget-preview .widget-shell {
   cursor: pointer;
 }
 
+.widget-shell.dock-left.is-collapsed {
+  justify-content: flex-start;
+}
+
 .widget-rail {
   width: 100%;
   height: 100%;
@@ -80,6 +84,14 @@ body.widget-preview .widget-shell {
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   animation: widget-rail-in 0.22s ease both;
+}
+
+.widget-shell.dock-left .widget-rail {
+  border-radius: 0 10px 10px 0;
+  border-right: 1px solid rgba(200, 245, 106, 0.18);
+  border-left: 0;
+  box-shadow: 8px 0 26px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  animation-name: widget-rail-in-left;
 }
 
 .widget-rail-brand {
@@ -937,6 +949,17 @@ body.widget-preview .widget-shell {
   }
 }
 
+@keyframes widget-rail-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 @keyframes widget-panel-in {
   from {
     opacity: 0;
@@ -970,6 +993,28 @@ body.widget-preview-collapsed .widget-shell {
 body.widget-preview-collapsed .widget-rail {
   border-radius: 10px;
   border-right: 1px solid rgba(200, 245, 106, 0.18);
+}
+
+body.widget-preview-collapsed .widget-shell.dock-left {
+  border-radius: 0 10px 10px 0;
+}
+
+body.widget-preview-collapsed .widget-shell.dock-left .widget-rail {
+  border-radius: 0 10px 10px 0;
+  border-right: 1px solid rgba(200, 245, 106, 0.18);
+  border-left: 0;
+  box-shadow: 8px 0 26px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+body.widget-preview-collapsed .widget-shell.dock-right {
+  border-radius: 10px 0 0 10px;
+}
+
+body.widget-preview-collapsed .widget-shell.dock-right .widget-rail {
+  border-radius: 10px 0 0 10px;
+  border-right: 0;
+  border-left: 1px solid rgba(200, 245, 106, 0.18);
+  box-shadow: -8px 0 26px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 /* --- Compact dockable widget v2 --------------------------------------- */

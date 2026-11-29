@@ -80,3 +80,27 @@ export function activeAgentsForWidget(agents: Agent[]): Agent[] {
 
   return agents.filter((agent) => keep.has(agent.id));
 }
+
+/** Most recently updated agent that still has an active workspace. */
+export function primaryWorkspaceAgent(agents: Agent[]): Agent | null {
+  const withPath = agents.filter((agent) => agent.projectPath.trim().length > 0);
+  if (withPath.length === 0) return null;
+  const active = withPath.filter((agent) => !COMPLETED_STATUSES.has(agent.status));
+  const pool = active.length > 0 ? active : withPath;
+  return pool.reduce((latest, agent) => {
+    const stamp = Date.parse(agent.updatedAt) || 0;
+    const latestStamp = Date.parse(latest.updatedAt) || 0;
+    return stamp > latestStamp ? agent : latest;
+  }, pool[0]);
+}
+
+/** Show the user's home directory as `~` while keeping the project path readable. */
+export function compactPath(path: string | null | undefined): string {
+  const trimmed = (path ?? "").trim().replace(/[\\/]+$/, "");
+  if (!trimmed) return "本地工作区";
+  const unix = trimmed.match(/^\/(?:Users|home)\/[^/]+(?=\/|$)/);
+  if (unix) return trimmed.replace(unix[0], "~");
+  const windows = trimmed.match(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/);
+  if (windows) return trimmed.replace(windows[0], "~");
+  return trimmed;
+}
