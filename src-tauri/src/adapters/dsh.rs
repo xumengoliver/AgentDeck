@@ -737,6 +737,15 @@ fn projection_to_agent(
         .unwrap_or_else(|| "DeepSeek".to_string());
 
     let open_turn = projection.open_turn;
+    // A finished task with its final assistant message must not stay red
+    // because of an earlier transport retry or a stale projection failure.
+    let completed_turn = !open_turn
+        && log.and_then(|log| log.last_result.as_ref()).is_some()
+        && (projection.todos.is_empty()
+            || projection
+                .todos
+                .iter()
+                .all(|todo| todo.status == TodoStatus::Completed));
     // Live activity always wins over historical errors: a tool failure or a
     // retry earlier in the same session must not paint a running agent red.
     let status = if projection.user_waiting {
@@ -745,9 +754,10 @@ fn projection_to_agent(
         AgentStatus::Approval
     } else if open_turn {
         AgentStatus::Working
-    } else if log.map(|log| log.turn_failed).unwrap_or(false)
-        || projection.error.is_some()
-        || log.and_then(|log| log.error.as_ref()).is_some()
+    } else if !completed_turn
+        && (log.map(|log| log.turn_failed).unwrap_or(false)
+            || projection.error.is_some()
+            || log.and_then(|log| log.error.as_ref()).is_some())
     {
         AgentStatus::Error
     } else {
@@ -936,8 +946,22 @@ fn parse_log_bytes(bytes: &[u8]) -> LogSummary {
         match kind {
             "assistant/message" => {
                 if let Some(message) = data.and_then(|data| data.get("message")) {
+                    let is_error = message
+                        .get("isError")
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false);
                     let text = message_text(message);
-                    if !text.is_empty() {
+                    if is_error {
+                        if !text.is_empty() {
+                            summary.error = Some(util::truncate_chars(&text, 800));
+                            summary.turn_failed = true;
+                        }
+                    } else if !text.is_empty() {
+                        // A successful assistant message after earlier retry/tool
+                        // failures means the session recovered; do not keep the
+                        // stale error painted on a completed task.
+                        summary.error = None;
+                        summary.turn_failed = false;
                         summary.last_result = Some(text.clone());
                         summary.last_activity = Some(util::truncate_chars(&text, 140));
                     }
@@ -995,6 +1019,10 @@ fn parse_log_bytes(bytes: &[u8]) -> LogSummary {
                             {
                                 summary.error = Some(util::truncate_chars(error, 800));
                             }
+                        } else {
+                            // The turn ended successfully after any retries.
+                            summary.error = None;
+                            summary.turn_failed = false;
                         }
                     }
                 }
@@ -1068,6 +1096,29 @@ mod tests {
         assert_eq!(agent.status, AgentStatus::Working);
         assert_eq!(agent.progress_pct, 50);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn successful_turn_clears_retry_error() {
+        let bytes = r#"{"type":"session","version":4}
+{"type":"assistant/attempt","seq":1,"data":{"error":"DeepSeek Messages transport failed"}}
+{"type":"llm/retry","seq":2,"data":{"retry":1}}
+{"type":"assistant/message","seq":3,"data":{"message":{"role":"assistant","content":[{"type":"text","text":"最终答案"}]}}}
+{"type":"turn/end","seq":4,"data":{"reason":{"kind":"completed"}}}"#;
+        let summary = parse_log_bytes(bytes.as_bytes());
+        assert_eq!(summary.error, None);
+        assert!(!summary.turn_failed);
+        assert_eq!(summary.last_result.as_deref(), Some("最终答案"));
+    }
+
+    #[test]
+    fn parsers_keep_failed_turn_red() {
+        let bytes = r#"{"type":"session","version":4}
+{"type":"assistant/message","seq":1,"data":{"message":{"role":"assistant","content":[{"type":"text","text":"部分输出"}]}}}
+{"type":"turn/end","seq":2,"data":{"reason":{"kind":"error","error":"boom"}}}"#;
+        let summary = parse_log_bytes(bytes.as_bytes());
+        assert!(summary.turn_failed);
+        assert_eq!(summary.error.as_deref(), Some("boom"));
     }
 
     #[test]
