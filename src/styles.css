@@ -6560,3 +6560,20 @@ kbd {
   vertical-align: 1px;
   white-space: nowrap;
 }
+
+.quota-row.is-balance {
+  padding: 1px 0;
+}
+
+.quota-balance-value {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.agent-metric strong {
+  max-width: 66px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

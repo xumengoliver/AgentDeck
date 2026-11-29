@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use tauri::Emitter;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
@@ -56,6 +57,7 @@ fn build_router(shared: SharedState) -> Router {
             post(resolve_approval),
         )
         .route("/api/v1/ui/{target}", post(ui_target))
+        .route("/api/v1/ui/dock/{side}", post(dock_widget))
         .route("/hooks/{provider}", post(provider_hook))
         .route("/statusline/claude", post(claude_statusline))
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
@@ -175,6 +177,23 @@ async fn ui_target(
         )
             .into_response(),
     }
+}
+
+async fn dock_widget(
+    AxumState(shared): AxumState<SharedState>,
+    Path(side): Path<String>,
+) -> Response {
+    if !matches!(side.as_str(), "left" | "right" | "top") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "side must be left, right or top"})),
+        )
+            .into_response();
+    }
+    let _ = shared
+        .app
+        .emit_to(crate::windows::WIDGET_LABEL, "deck://dock", side.clone());
+    Json(json!({"ok": true, "side": side})).into_response()
 }
 
 async fn provider_hook(

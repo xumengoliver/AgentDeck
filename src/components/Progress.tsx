@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { QuotaKind } from "../types";
 import { pct } from "../lib/format";
 
 export function ProgressBar({
@@ -31,13 +32,25 @@ export function QuotaBar({
   label,
   usedPct,
   detail,
-  resetsAt
+  resetsAt,
+  kind
 }: {
   label: string;
   usedPct: number;
   detail?: string | null;
   resetsAt?: string | null;
+  kind?: QuotaKind;
 }) {
+  if (kind === "balance") {
+    return (
+      <div className="quota-row is-balance">
+        <div className="quota-row-head">
+          <span className="quota-label">{label}</span>
+          <span className="quota-balance-value">{detail ?? "—"}</span>
+        </div>
+      </div>
+    );
+  }
   const value = pct(usedPct);
   const tone = value >= 90 ? "danger" : value >= 70 ? "warn" : "accent";
   return (

@@ -971,3 +971,198 @@ body.widget-preview-collapsed .widget-rail {
   border-radius: 10px;
   border-right: 1px solid rgba(200, 245, 106, 0.18);
 }
+
+/* --- Compact dockable widget v2 --------------------------------------- */
+
+body.widget-preview .widget-shell {
+  width: 320px;
+  height: 430px;
+}
+
+body.widget-preview-collapsed .widget-shell {
+  width: 20px;
+  height: 170px;
+}
+
+body.widget-preview-collapsed .widget-shell.dock-top {
+  width: 260px;
+  height: 26px;
+}
+
+.widget-drag-handle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.widget-drag-handle:active {
+  cursor: grabbing;
+}
+
+.widget-grip {
+  color: var(--faint);
+  opacity: 0.55;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+.widget-drag-handle > * {
+  pointer-events: none;
+}
+
+.widget-brand-copy {
+  min-width: 0;
+}
+
+.widget-shell.dock-top.is-expanded {
+  align-items: flex-start;
+}
+
+.widget-shell.dock-top .widget-panel {
+  border-radius: 0 0 14px 14px;
+  border-top: 0;
+}
+
+.widget-top-rail {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  font-size: 8px;
+  border-radius: 0 0 9px 9px;
+  border: 1px solid rgba(200, 245, 106, 0.18);
+  border-top: 0;
+  background:
+    linear-gradient(90deg, rgba(200, 245, 106, 0.1), transparent 46%),
+    rgba(8, 13, 18, 0.94);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.32), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: widget-top-rail-in 0.22s ease both;
+  cursor: pointer;
+}
+
+.widget-top-rail-label {
+  font-size: 7px;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.widget-top-rail-dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.widget-top-rail-chevron {
+  color: var(--faint);
+  flex: 0 0 auto;
+}
+
+.widget-shell.dock-top .widget-rail {
+  border-radius: 0 0 9px 9px;
+  border-top: 0;
+}
+
+.widget-group-summary {
+  padding: 0 7px 7px;
+}
+
+.widget-group-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.widget-group-progress .progress-bar {
+  flex: 1;
+  height: 3px;
+}
+
+.widget-group-progress > span {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 7px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.widget-quota-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  color: #a9d977;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.widget-quota-line svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+  opacity: 0.6;
+}
+
+.widget-quota-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.widget-child-state {
+  font-size: 7.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.widget-child {
+  cursor: default;
+}
+
+.widget-child.needs-action {
+  cursor: default;
+}
+
+.widget-group-head {
+  cursor: pointer;
+}
+
+.widget-group-head:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.widget-group:not(:has(.widget-children)) .widget-group-head {
+  cursor: default;
+}
+
+.widget-foot-mode {
+  max-width: 76px;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.25;
+}
+
+@keyframes widget-top-rail-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

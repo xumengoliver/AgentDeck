@@ -160,7 +160,8 @@ const agents: Agent[] = [
     context: { usedPct: 47, usedTokens: 90_000, window: 192_000 },
     costUsd: null,
     quota: [
-      { id: "plan", label: "套餐周额度", usedPct: 26, resetsAt: later(5_940), detail: "订阅内用量", kind: "weekly" }
+      { id: "plan", label: "套餐周额度", usedPct: 26, resetsAt: later(5_940), detail: "订阅内用量", kind: "weekly" },
+      { id: "dsh-balance", label: "账户余额", usedPct: 0, detail: "¥231.72", kind: "balance" }
     ],
     todos: [
       todo("t1", "定义统一 Agent / Event 模型", "completed"),
@@ -236,7 +237,7 @@ const agents: Agent[] = [
     context: { usedPct: 71, usedTokens: 142_000, window: 200_000 },
     costUsd: null,
     quota: [
-      { id: "5h", label: "5 小时窗口", usedPct: 17, resetsAt: later(188), detail: "Coding Plan", kind: "session" }
+      { id: "zcode-plan-ent", label: "GLM-5.4 · 日额度", usedPct: 25, detail: "剩余 225万 / 300万", kind: "credits" }
     ],
     todos: [
       todo("t1", "拉取近 90 天误杀样本", "completed"),

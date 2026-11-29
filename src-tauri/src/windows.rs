@@ -94,7 +94,7 @@ fn dock_right(widget: &WebviewWindow) -> tauri::Result<()> {
 
 pub fn show_widget(app: &AppHandle) {
     if let Some(widget) = app.get_webview_window(WIDGET_LABEL) {
-        let _ = dock_right(&widget);
+        // Keep the user-selected dock side; the webview restores exact geometry.
         let _ = widget.show();
     }
 }
@@ -125,6 +125,10 @@ async fn hover_monitor(app: AppHandle) {
     let mut inside_since: Option<std::time::Instant> = None;
     let mut outside_since: Option<std::time::Instant> = None;
     let mut last_action = std::time::Instant::now();
+    // Only collapse hover-initiated expansion. A notification/approval may
+    // auto-expand the widget while the pointer is elsewhere; the frontend owns
+    // that 8s attention window and must not be collapsed by this poller.
+    let mut hover_expanded = false;
     loop {
         tokio::time::sleep(Duration::from_millis(120)).await;
         let Some(widget) = app.get_webview_window(WIDGET_LABEL) else {
@@ -158,6 +162,7 @@ async fn hover_monitor(app: AppHandle) {
                     && last_action.elapsed() >= Duration::from_millis(320)
                 {
                     let _ = app.emit_to(WIDGET_LABEL, "deck://expand", true);
+                    hover_expanded = true;
                     last_action = std::time::Instant::now();
                 }
             } else {
@@ -167,10 +172,12 @@ async fn hover_monitor(app: AppHandle) {
             inside_since = None;
             if expanded {
                 let since = *outside_since.get_or_insert_with(std::time::Instant::now);
-                if since.elapsed() >= Duration::from_millis(900)
+                if hover_expanded
+                    && since.elapsed() >= Duration::from_millis(900)
                     && last_action.elapsed() >= Duration::from_millis(320)
                 {
                     let _ = app.emit_to(WIDGET_LABEL, "deck://collapse", true);
+                    hover_expanded = false;
                     last_action = std::time::Instant::now();
                 }
             } else {

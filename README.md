@@ -39,11 +39,16 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 ### 悬浮小组件（默认启动）
 
+- 更紧凑的 `320×430` 浮窗，只展示进度、状态和额度，不铺完整任务内容
 - 贴边常驻、置顶、跨桌面工作区；**无需先点击/激活窗口**，未聚焦时鼠标移入也会展开，移开自动收起
-- 按父 Agent 分组，一行展开该 Agent 的所有子智能体
+- **可拖动停靠**：拖到左/右边缘 → 竖向贴边收起；拖到顶部 → 横向顶栏收起
+- 按父 Agent 分组，点击组行展开该 Agent 的所有子智能体及进度
+- 每个 Agent 组可看到额度：Claude 5h/周、Codex 5h/周、ZCode 计划 token 余额、DSH 账户余额等
 - 有待审批时自动短暂展开，并推送系统通知；通知上可直接「批准 / 拒绝」
-- 小组件内显示子智能体状态、任务、进度；点击可看详情
 - 一键打开完整控制台；控制台关闭后自动回到小组件
+
+![进度与额度](docs/screenshots/widget-quotas.png)
+![顶部横向收起](docs/screenshots/widget-top.png)
 
 ### 指挥中心
 
@@ -169,9 +174,9 @@ pnpm desktop:build  # 构建当前平台安装包
 | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | hooks + transcript + statusLine | 实时 | statusLine（Pro/Max/GPU 网关） | TodoWrite / hooks | ✅ subagents transcript | 审批、停止、打开目录、resume |
 | Codex CLI | rollout JSONL（`~/.codex/sessions`） | 准实时 | `rate_limits`（5h/7d） | `update_plan` | 无（单会话） | 打开目录、resume |
-| DeepSeek Harness | session_projcache + 会话日志 | 实时 | 无（仅 token） | todos / agentTeam | ✅ parentSession | 打开目录 |
+| DeepSeek Harness | session_projcache + 会话日志 | 实时 | 平台账户余额（本地 token 查询） | todos / agentTeam | ✅ parentSession | 打开目录 |
 | OpenCode | 只读 SQLite + service 文件 | 准实时 | session cost / token（视本地数据） | todo 表 | ✅ parent_id | 打开目录、resume |
-| ZCode | 只读 SQLite | 实时 | 无（仅 token） | todo 表 | ✅ subagent_child | 打开目录 |
+| ZCode | 只读 SQLite + 本地日志额度 | 实时 | 计划 token 余额（日/活动额度） | todo 表 | ✅ subagent_child | 打开目录 |
 | Gemini CLI | append-only JSONL | 准实时 | 不落盘 | tool 事件 | 暂无可靠父子信息 | 打开目录 |
 | Cursor | hooks（实验性） | 仅检测 | — | — | — | — |
 | 通用 Agent | HTTP / Hook | 实时 | 自定义 | 自定义 | 自定义 parentId | 自定义 state |
@@ -252,6 +257,11 @@ curl -X POST http://127.0.0.1:47823/api/v1/approvals/<approval-id>/resolve \
 # 打开完整控制台 / 返回悬浮小组件
 curl -X POST http://127.0.0.1:47823/api/v1/ui/dashboard
 curl -X POST http://127.0.0.1:47823/api/v1/ui/widget
+
+# 把悬浮小组件停靠到左/右/顶部并收起
+curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/left
+curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/right
+curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 ```
 
 完整字段与 hook 协议见 [docs/API.md](docs/API.md)。
@@ -275,7 +285,9 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/widget
 
 - 系统通知的按钮动作依赖操作系统；macOS 上两个以上动作可能在「选项」菜单中。提示音仍为规划中。
 - 活动记录当前保存在内存中（最多 240 条），重启后由各 Agent 本地历史重建；持久化仍在路线图中。
-- 悬浮小组件目前固定停靠主屏右侧，暂不支持多屏自定义边/角。
+- 悬浮小组件拖拽停靠主要作用于主屏；多屏下的坐标计算已支持，但跨屏拖拽体验仍待打磨。
+- ZCode 的 5 小时/周限额当前没有稳定落盘接口，AgentDeck 展示 ZCode 本地日志里的计划 token 余额（日/活动额度）；拿到 5h/周数据后可扩展。
+- DSH 余额需要通过本机 DSH 登录凭据请求平台接口；凭据失效时只显示会话 token，不影响监控。
 - Claude Code / Codex CLI 的解析基于官方文档、上游源码与合成样本，开发机未安装这两个工具；真实机器上仍建议先观察一轮。
 - 不同版本的文件格式可能变化；适配器全部采用防御式解析，失败时降级为「未检测到/部分可用」，不会崩溃。
 - Gemini CLI 官方已宣布迁移到 Antigravity CLI；适配器保留存量支持。
@@ -297,13 +309,15 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/widget
 
 ## 测试与验证
 
-- Rust：`cargo test --lib` → **43 passed**（适配器解析、子智能体父子关系、审批/通知、状态机、安装器）
-- 前端：`pnpm test` → **9 passed**；`pnpm typecheck`、`pnpm build` 通过
+- Rust：`cargo test --lib` → **46 passed**（适配器解析、子智能体父子关系、额度解析、审批/通知、状态机、安装器）
+- 前端：`pnpm test` → **15 passed**；`pnpm typecheck`、`pnpm build` 通过
 - macOS 生产构建实测：
-  - 启动默认只出现 20×190 的贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）
-  - 待审批到达时自动展开为 372×600，8 秒无交互自动收起
+  - 启动默认只出现 20×170 的竖向贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）
+  - 待审批到达时自动展开为 320×430，8 秒无交互自动收起
+  - 拖到左/右/顶部后分别收起为 20×170 / 260×26；停靠接口实测通过
   - 原生通知已注册（bundle id `com.agentdeck.desktop`），通知带「批准 / 拒绝」动作
   - 小组件 ↔ 完整控制台切换正常，关闭控制台回到小组件
+  - DSH 账户余额（¥ 实时）与 ZCode 计划 token 余额已在生产包中验证
 - 本机真实数据：DSH 父子会话分组、ZCode 会话读取已验证；其他未安装工具由合成 fixture 单测覆盖
 
 ## 开发

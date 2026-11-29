@@ -12,6 +12,7 @@ import type { Agent, AgentStatus, DashboardSnapshot, ProviderId } from "../types
 import { PROVIDERS, providerOf } from "../lib/providers";
 import { cn, compactNumber, relativeTime } from "../lib/format";
 import { groupAgents } from "../lib/agents";
+import { quotaValueText } from "../lib/quotas";
 import { ProviderMark } from "../components/ProviderMark";
 import { StatusBadge } from "../components/StatusBadge";
 import { ProgressBar } from "../components/Progress";
@@ -165,6 +166,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
           {displayedAgents.map(({ agent, childCount, parentName }) => {
             const meta = providerOf(agent.provider);
             const quota = agent.quota.find((item) => item.kind === "session") ?? agent.quota[0];
+            const quotaText = quotaValueText(quota);
             const done = agent.todos.filter((todo) => todo.status === "completed").length;
             const confirming = confirmId === agent.id;
             return (
@@ -226,8 +228,8 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
                   </span>
                 </div>
                 <div className="session-quota-cell">
-                  <span className={cn(quota && quota.usedPct >= 85 && "text-danger", quota && quota.usedPct >= 70 && "text-warn")}>
-                    {quota ? `${quota.usedPct}%` : "—"}
+                  <span className={cn(quota?.kind !== "balance" && quota && quota.usedPct >= 85 && "text-danger", quota?.kind !== "balance" && quota && quota.usedPct >= 70 && "text-warn")}>
+                    {quotaText}
                   </span>
                   <span className="session-sub">{quota?.label ?? "无额度数据"}</span>
                 </div>

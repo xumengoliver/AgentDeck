@@ -190,6 +190,7 @@ pub enum QuotaKind {
     Session,
     Weekly,
     Credits,
+    Balance,
     Unknown,
 }
 

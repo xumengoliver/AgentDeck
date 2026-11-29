@@ -16,6 +16,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Root sessions shown at most.
 const MAX_ROOT_SESSIONS: usize = 8;
@@ -28,6 +31,9 @@ const SUBAGENT_VISIBLE_AGE_SECS: i64 = 10 * 60;
 
 pub struct DshAdapter {
     log_cache: HashMap<String, (u64, i64, LogSummary)>,
+    balance_cache: Option<(Instant, QuotaWindow)>,
+    balance_attempt: Option<Instant>,
+    balance_rx: Mutex<Option<Receiver<QuotaWindow>>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,6 +53,9 @@ impl DshAdapter {
     pub fn new() -> Self {
         Self {
             log_cache: HashMap::new(),
+            balance_cache: None,
+            balance_attempt: None,
+            balance_rx: Mutex::new(None),
         }
     }
 
@@ -158,12 +167,165 @@ impl Adapter for DshAdapter {
             }
         }
 
+        // Account balance is account-wide, not per session. Show it once on
+        // root sessions; subagents inherit the parent's context.
+        if agents.iter().any(|agent| !agent.is_subagent) {
+            if let Some(balance) = self.account_balance(&root) {
+                for agent in agents.iter_mut().filter(|agent| !agent.is_subagent) {
+                    agent.quota.retain(|quota| quota.id != "dsh-balance");
+                    agent.quota.push(balance.clone());
+                }
+            }
+        }
+
         AdapterOutput {
             agents,
             status: IntegrationStatus::Connected,
             note: Some("会话投影桥接 · 运行态来自 session_projcache".to_string()),
         }
     }
+}
+
+impl DshAdapter {
+    /// Read the DeepSeek platform balance through DSH's saved account token.
+    /// Cached for two minutes; failures are silent and never block the fleet.
+    fn account_balance(&mut self, dsh_root: &Path) -> Option<QuotaWindow> {
+        // Pick up a background fetch if one completed. Never block the scan
+        // loop on a network request.
+        let mut fetching = false;
+        if let Ok(mut guard) = self.balance_rx.lock() {
+            if let Some(receiver) = guard.as_ref() {
+                match receiver.try_recv() {
+                    Ok(quota) => {
+                        self.balance_cache = Some((Instant::now(), quota));
+                        *guard = None;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        *guard = None;
+                    }
+                }
+            }
+            fetching = guard.is_some();
+        }
+        if let Some((fetched, quota)) = &self.balance_cache {
+            if fetched.elapsed() < Duration::from_secs(120) {
+                return Some(quota.clone());
+            }
+        }
+        if fetching
+            || self
+                .balance_attempt
+                .map(|attempt| attempt.elapsed() < Duration::from_secs(60))
+                .unwrap_or(false)
+        {
+            return self.balance_cache.as_ref().map(|(_, quota)| quota.clone());
+        }
+        self.balance_attempt = Some(Instant::now());
+        let Some(token) = read_dsh_account_token(dsh_root) else {
+            return self.balance_cache.as_ref().map(|(_, quota)| quota.clone());
+        };
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            if let Some(quota) = fetch_account_balance(&token) {
+                let _ = sender.send(quota);
+            }
+        });
+        if let Ok(mut guard) = self.balance_rx.lock() {
+            *guard = Some(receiver);
+        }
+        self.balance_cache.as_ref().map(|(_, quota)| quota.clone())
+    }
+}
+
+fn read_dsh_account_token(dsh_root: &Path) -> Option<String> {
+    let text = fs::read_to_string(dsh_root.join(".credentials.yaml")).ok()?;
+    let mut in_record = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("deepseek-account-platform/default:") {
+            in_record = true;
+            continue;
+        }
+        if !in_record {
+            continue;
+        }
+        if let Some(value) = trimmed.strip_prefix("token:") {
+            let value = value.trim().trim_matches(['"', '\'']);
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+        // A non-indented, non-empty line means the record ended.
+        if !line.starts_with(' ') && !line.is_empty() {
+            break;
+        }
+    }
+    None
+}
+
+fn fetch_account_balance(token: &str) -> Option<QuotaWindow> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .ok()?;
+    let response = client
+        .get("https://platform.deepseek.com/api/v0/users/get_user_summary")
+        .header("x-dsh-auth-token", token)
+        .header("Accept", "application/json")
+        .header("User-Agent", "AgentDeck/0.1")
+        .send()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let value: Value = response.json().ok()?;
+    parse_balance_quota(&value)
+}
+
+fn parse_balance_quota(value: &Value) -> Option<QuotaWindow> {
+    let data = value
+        .get("data")
+        .and_then(|data| data.get("biz_data"))
+        .or_else(|| value.get("data"))?;
+    let mut parts = Vec::new();
+    for (key, prefix) in [("normal_wallets", ""), ("bonus_wallets", "赠金 ")] {
+        let Some(wallets) = data.get(key).and_then(|value| value.as_array()) else {
+            continue;
+        };
+        for wallet in wallets {
+            let balance = wallet
+                .get("balance")
+                .and_then(|value| value.as_str())
+                .unwrap_or("0");
+            let amount: f64 = balance.parse().unwrap_or(0.0);
+            if amount <= 0.0 && key == "bonus_wallets" {
+                continue;
+            }
+            let currency = wallet
+                .get("currency")
+                .and_then(|value| value.as_str())
+                .unwrap_or("CNY");
+            let symbol = match currency {
+                "USD" => "$",
+                "CNY" => "¥",
+                _ => "",
+            };
+            parts.push(format!("{prefix}{symbol}{amount:.2}"));
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let detail = parts.join(" · ");
+    Some(QuotaWindow {
+        id: "dsh-balance".to_string(),
+        label: "账户余额".to_string(),
+        used_pct: 0.0,
+        resets_at: None,
+        detail: Some(detail),
+        kind: QuotaKind::Balance,
+    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1179,5 +1341,38 @@ mod tests {
             let output = adapter.scan(&ctx);
             assert_eq!(output.status, IntegrationStatus::NotInstalled);
         }
+    }
+    #[test]
+    fn parses_platform_balance_payload() {
+        let payload: Value = serde_json::from_str(
+            r#"{
+          "code": 0,
+          "data": {
+            "biz_code": 0,
+            "biz_data": {
+              "normal_wallets": [{"currency": "CNY", "balance": "231.7179168000000000"}],
+              "bonus_wallets": [{"currency": "CNY", "balance": "0"}],
+              "total_costs": {}
+            }
+          }
+        }"#,
+        )
+        .unwrap();
+        let quota = parse_balance_quota(&payload).expect("balance parses");
+        assert_eq!(quota.kind, QuotaKind::Balance);
+        assert_eq!(quota.detail.as_deref(), Some("¥231.72"));
+        assert_eq!(quota.label, "账户余额");
+    }
+
+    #[test]
+    fn extracts_token_from_dsh_credentials() {
+        let dir = std::env::temp_dir().join(format!("dsh-cred-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(".credentials.yaml"),
+            "version: 1\nrecords:\n  deepseek-account-platform/default:\n    kind: account\n    payload:\n      version: 1\n      token: abcDEF123\n      issuer: deepseek\n  another/record:\n    payload:\n      token: wrong\n",
+        ).unwrap();
+        assert_eq!(read_dsh_account_token(&dir).as_deref(), Some("abcDEF123"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -304,6 +304,7 @@ export function AgentDetail({
                   usedPct={quota.usedPct}
                   detail={quota.detail ?? resetCountdown(quota.resetsAt)}
                   resetsAt={quota.resetsAt}
+                  kind={quota.kind}
                 />
               ))}
               {agent.quota.length === 0 && <span className="muted-note">该 Agent 未提供额度数据</span>}

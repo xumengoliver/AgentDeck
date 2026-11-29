@@ -1,92 +1,133 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
-  Circle,
-  CornerDownRight,
-  ExternalLink,
   GripVertical,
   LayoutDashboard,
   Loader2,
-  Maximize2,
   RefreshCw,
   ShieldAlert,
-  Square,
-  Users,
+  Sparkles,
   X
 } from "lucide-react";
-import type { Agent, Approval, DashboardSnapshot } from "../types";
+import type { Agent, Approval, DashboardSnapshot, QuotaWindow } from "../types";
 import { deck, isTauriRuntime } from "../lib/deckClient";
 import { groupAgents, type AgentGroup } from "../lib/agents";
+import { dockSideForBounds, type DockSide } from "../lib/dock";
 import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
-import { cn, compactNumber, money, relativeTime, riskLabel } from "../lib/format";
+import { cn, relativeTime, riskLabel } from "../lib/format";
+import { quotaTinyText } from "../lib/quotas";
 import { ProviderMark } from "../components/ProviderMark";
 import { ProgressBar } from "../components/Progress";
 import "./widget.css";
 
-const COLLAPSED = { width: 20, height: 190 };
-const EXPANDED = { width: 372, height: 600 };
-const RAIL_TIMEOUT = 1_100;
+const EXPANDED = { width: 320, height: 430 };
+const SIDE_COLLAPSED = { width: 20, height: 170 };
+const TOP_COLLAPSED = { width: 260, height: 26 };
+const SIDE_KEY = "agentdeck:widget-side";
 
 function isPreview(): boolean {
   return !isTauriRuntime();
 }
 
-async function applyWindowExpanded(expanded: boolean): Promise<void> {
+function loadSide(): DockSide {
+  const preview = new URLSearchParams(window.location.search).get("side");
+  if (preview === "left" || preview === "right" || preview === "top") return preview;
+  try {
+    const value = window.localStorage.getItem(SIDE_KEY);
+    if (value === "left" || value === "right" || value === "top") return value;
+  } catch {
+    /* ignore */
+  }
+  return "right";
+}
+
+function saveSide(side: DockSide): void {
+  try {
+    window.localStorage.setItem(SIDE_KEY, side);
+  } catch {
+    /* ignore */
+  }
+}
+
+function collapsedSize(side: DockSide): { width: number; height: number } {
+  return side === "top" ? TOP_COLLAPSED : SIDE_COLLAPSED;
+}
+
+let layoutSuspendedUntil = 0;
+
+async function applyWindowLayout(expanded: boolean, side: DockSide): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
     const { getCurrentWindow, currentMonitor, LogicalSize, PhysicalPosition } = await import(
       "@tauri-apps/api/window"
     );
     const win = getCurrentWindow();
-    const logical = expanded ? EXPANDED : COLLAPSED;
+    const logical = expanded ? EXPANDED : collapsedSize(side);
+    layoutSuspendedUntil = Date.now() + 200;
     await win.setSize(new LogicalSize(logical.width, logical.height));
     const monitor = await currentMonitor();
     if (!monitor) return;
     const scale = await win.scaleFactor();
-    const physicalWidth = Math.round(logical.width * scale);
-    const physicalHeight = Math.round(logical.height * scale);
-    const x = monitor.position.x + monitor.size.width - physicalWidth - Math.round(6 * scale);
-    const y = Math.round(
-      monitor.position.y + (monitor.size.height - physicalHeight) / 2
-    );
+    const width = Math.round(logical.width * scale);
+    const height = Math.round(logical.height * scale);
+    const margin = Math.round(6 * scale);
+    const topMargin = Math.round(30 * scale);
+    const x =
+      side === "left"
+        ? monitor.position.x + margin
+        : side === "top"
+          ? monitor.position.x + Math.round((monitor.size.width - width) / 2)
+          : monitor.position.x + monitor.size.width - width - margin;
+    const y =
+      side === "top"
+        ? monitor.position.y + topMargin
+        : Math.round(monitor.position.y + (monitor.size.height - height) / 2);
     await win.setPosition(new PhysicalPosition(x, y));
   } catch {
     /* window geometry is best-effort; never block the UI */
   }
 }
 
-function activeCount(agents: Agent[]): number {
-  return agents.filter(
-    (agent) => agent.status === "working" || agent.status === "approval"
-  ).length;
+function quotaText(quota: QuotaWindow): string {
+  return quotaTinyText(quota);
 }
 
-function groupHasAttention(group: AgentGroup): boolean {
-  return (
-    group.agent.status === "approval" ||
-    group.agent.status === "error" ||
-    group.children.some((child) => child.status === "approval" || child.status === "error")
-  );
+function groupQuotaText(agent: Agent): string | null {
+  if (agent.quota.length === 0) return null;
+  const preferred = [
+    ...agent.quota.filter((quota) => quota.kind === "session" || quota.kind === "weekly"),
+    ...agent.quota.filter((quota) => quota.kind === "balance" || quota.kind === "credits")
+  ];
+  return preferred
+    .slice(0, 2)
+    .map(quotaText)
+    .join(" · ");
 }
 
 export function WidgetApp() {
   const previewCollapsed =
     isPreview() && new URLSearchParams(window.location.search).has("collapsed");
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [side, setSide] = useState<DockSide>(loadSide);
   const [expanded, setExpanded] = useState(isPreview() && !previewCollapsed);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busyApproval, setBusyApproval] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const collapseTimer = useRef<number | null>(null);
+  const autoCollapseTimer = useRef<number | null>(null);
   const hovered = useRef(false);
   const previousPending = useRef(0);
-  const autoCollapseTimer = useRef<number | null>(null);
   const suppressHoverUntil = useRef(0);
+  const dragging = useRef(false);
+  const dragFinishTimer = useRef<number | null>(null);
+  const sideRef = useRef(side);
+  const expandedRef = useRef(expanded);
+
+  sideRef.current = side;
+  expandedRef.current = expanded;
 
   useEffect(() => {
     document.body.classList.add("widget-body");
@@ -94,18 +135,17 @@ export function WidgetApp() {
       document.body.classList.add("widget-preview");
       if (previewCollapsed) document.body.classList.add("widget-preview-collapsed");
     }
-    void applyWindowExpanded(isPreview() && !previewCollapsed);
+    void applyWindowLayout(isPreview() && !previewCollapsed, loadSide());
     return () => {
-      document.body.classList.remove(
-        "widget-body",
-        "widget-preview",
-        "widget-preview-collapsed"
-      );
-      if (collapseTimer.current) window.clearTimeout(collapseTimer.current);
-      if (autoCollapseTimer.current) window.clearTimeout(autoCollapseTimer.current);
+      document.body.classList.remove("widget-body", "widget-preview", "widget-preview-collapsed");
+      [collapseTimer, autoCollapseTimer, dragFinishTimer].forEach((timer) => {
+        if (timer.current) window.clearTimeout(timer.current);
+      });
     };
-  }, []);
+  }, [previewCollapsed]);
 
+  // Tauri window events: native notification click -> expand; return from
+  // dashboard -> collapse; window drag -> dock to nearest edge.
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const cleanups: Array<() => void> = [];
@@ -113,15 +153,75 @@ export function WidgetApp() {
       cleanups.push(
         await listen("deck://expand", () => {
           setExpanded(true);
-          void applyWindowExpanded(true);
+          void applyWindowLayout(true, sideRef.current);
         })
       );
       cleanups.push(
         await listen("deck://collapse", () => {
           setExpanded(false);
-          void applyWindowExpanded(false);
+          void applyWindowLayout(false, sideRef.current);
         })
       );
+      cleanups.push(
+        await listen<DockSide>("deck://dock", (event) => {
+          const next = event.payload;
+          if (next !== "left" && next !== "right" && next !== "top") return;
+          setSide(next);
+          saveSide(next);
+          setExpanded(false);
+          void applyWindowLayout(false, next);
+        })
+      );
+    });
+    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow, currentMonitor }) => {
+      const win = getCurrentWindow();
+      const finishDrag = async () => {
+        dragging.current = false;
+        const [monitor, position, size] = await Promise.all([
+          currentMonitor(),
+          win.outerPosition(),
+          win.outerSize()
+        ]);
+        if (!monitor) return;
+        const nextSide = dockSideForBounds(
+          {
+            x: monitor.position.x,
+            y: monitor.position.y,
+            width: monitor.size.width,
+            height: monitor.size.height
+          },
+          { x: position.x, y: position.y },
+          { width: size.width, height: size.height }
+        );
+        setSide(nextSide);
+        saveSide(nextSide);
+        setExpanded(false);
+        await applyWindowLayout(false, nextSide);
+      };
+      const scheduleFinish = () => {
+        // Do not depend on the webview receiving pointerdown: Tauri's native
+        // drag region may consume it. Any user-initiated window move triggers
+        // the same debounce, while geometry changes we perform are suspended.
+        if (Date.now() < layoutSuspendedUntil) return;
+        if (dragFinishTimer.current) window.clearTimeout(dragFinishTimer.current);
+        dragFinishTimer.current = window.setTimeout(() => {
+          void finishDrag();
+        }, 300);
+      };
+      cleanups.push(await win.onMoved(scheduleFinish));
+      const onPointerUp = () => {
+        if (!dragging.current) return;
+        if (dragFinishTimer.current) window.clearTimeout(dragFinishTimer.current);
+        dragFinishTimer.current = window.setTimeout(() => {
+          void finishDrag();
+        }, 320);
+      };
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+      cleanups.push(() => {
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      });
     });
     return () => cleanups.forEach((cleanup) => cleanup());
   }, []);
@@ -136,6 +236,7 @@ export function WidgetApp() {
         setSnapshot(initial);
         unsubscribe = await deck.subscribe((next) => setSnapshot(next));
       } catch (cause) {
+        console.error("AgentDeck widget: failed to load snapshot", cause);
         if (!cancelled) setMessage(cause instanceof Error ? cause.message : String(cause));
       }
     })();
@@ -164,16 +265,24 @@ export function WidgetApp() {
     [snapshot?.agents]
   );
   const subagentCount = snapshot?.agents.filter((agent) => agent.isSubagent).length ?? 0;
-  const active = snapshot ? activeCount(snapshot.agents) : 0;
-  const selectedAgent = snapshot?.agents.find((agent) => agent.id === selectedId) ?? null;
-  const selectedGroup = groups.find((group) => group.agent.id === selectedId) ?? null;
+  const active = snapshot
+    ? snapshot.agents.filter(
+        (agent) => agent.status === "working" || agent.status === "approval"
+      ).length
+    : 0;
 
   useEffect(() => {
     if (!snapshot) return;
     setOpenGroups((current) => {
       const next = { ...current };
       for (const group of groupAgents(snapshot.agents)) {
-        if (groupHasAttention(group) && next[group.agent.id] === undefined) {
+        const attention =
+          group.agent.status === "approval" ||
+          group.agent.status === "error" ||
+          group.children.some(
+            (child) => child.status === "approval" || child.status === "error"
+          );
+        if (attention && next[group.agent.id] === undefined) {
           next[group.agent.id] = true;
         }
       }
@@ -185,16 +294,14 @@ export function WidgetApp() {
     const previous = previousPending.current;
     previousPending.current = pending.length;
     if (pending.length > previous && !expanded) {
-      // Necessary supervision: surface quick approval actions without stealing focus,
-      // then get out of the way again if the pointer never enters the widget.
       setExpanded(true);
-      void applyWindowExpanded(true);
+      void applyWindowLayout(true, sideRef.current);
       if (autoCollapseTimer.current) window.clearTimeout(autoCollapseTimer.current);
       autoCollapseTimer.current = window.setTimeout(() => {
         if (!hovered.current) {
           suppressHoverUntil.current = Date.now() + 450;
           setExpanded(false);
-          void applyWindowExpanded(false);
+          void applyWindowLayout(false, sideRef.current);
         }
       }, 8_000);
     }
@@ -203,7 +310,7 @@ export function WidgetApp() {
   const toggleExpanded = useCallback((next: boolean) => {
     if (!next) suppressHoverUntil.current = Date.now() + 450;
     setExpanded(next);
-    void applyWindowExpanded(next);
+    void applyWindowLayout(next, sideRef.current);
   }, []);
 
   const scheduleCollapse = useCallback(() => {
@@ -213,25 +320,19 @@ export function WidgetApp() {
       if (!hovered.current) {
         suppressHoverUntil.current = Date.now() + 450;
         setExpanded(false);
-        void applyWindowExpanded(false);
+        void applyWindowLayout(false, sideRef.current);
       }
-    }, RAIL_TIMEOUT);
+    }, 1_100);
   }, []);
 
   const cancelCollapse = useCallback(() => {
     if (Date.now() < suppressHoverUntil.current) return;
     hovered.current = true;
-    if (collapseTimer.current) {
-      window.clearTimeout(collapseTimer.current);
-      collapseTimer.current = null;
-    }
-    if (autoCollapseTimer.current) {
-      window.clearTimeout(autoCollapseTimer.current);
-      autoCollapseTimer.current = null;
-    }
+    if (collapseTimer.current) window.clearTimeout(collapseTimer.current);
+    if (autoCollapseTimer.current) window.clearTimeout(autoCollapseTimer.current);
     if (!expanded) {
       setExpanded(true);
-      void applyWindowExpanded(true);
+      void applyWindowLayout(true, sideRef.current);
     }
   }, [expanded]);
 
@@ -259,25 +360,9 @@ export function WidgetApp() {
     }
   };
 
-  const openDashboard = async () => {
-    try {
-      await deck.openDashboard();
-    } catch {
-      setMessage("无法打开完整控制台");
-    }
-  };
-
-  const toggleGroup = (groupId: string) => {
-    setOpenGroups((current) => ({ ...current, [groupId]: !current[groupId] }));
-  };
-
   if (!snapshot) {
     return (
-      <div
-        className="widget-shell widget-loading"
-        onMouseEnter={cancelCollapse}
-        onMouseLeave={scheduleCollapse}
-      >
+      <div className={cn("widget-shell", "widget-loading", `dock-${side}`)}>
         <div className="widget-rail-loading">AD</div>
       </div>
     );
@@ -286,46 +371,75 @@ export function WidgetApp() {
   if (!expanded) {
     return (
       <div
-        className="widget-shell is-collapsed"
+        className={cn("widget-shell is-collapsed", `dock-${side}`)}
         onMouseEnter={cancelCollapse}
         onMouseLeave={scheduleCollapse}
         onClick={() => toggleExpanded(true)}
       >
-        <div className="widget-rail">
-          <span className="widget-rail-brand">AD</span>
-          <span className="widget-rail-count">{active}</span>
-          {pending.length > 0 && (
-            <span className="widget-rail-pending">
-              <ShieldAlert size={11} />
-              {pending.length}
+        {side === "top" ? (
+          <div className="widget-top-rail">
+            <span className="widget-rail-brand">AD</span>
+            <span className="widget-rail-count">{active}</span>
+            <span className="widget-top-rail-label">AgentDeck · {groups.length} 组</span>
+            {pending.length > 0 && (
+              <span className="widget-rail-pending">
+                <ShieldAlert size={10} /> {pending.length}
+              </span>
+            )}
+            <span className="widget-top-rail-dots">
+              {groups.slice(0, 5).map((group) => (
+                <span
+                  key={group.agent.id}
+                  className={cn("widget-rail-dot", `is-${group.agent.status}`)}
+                />
+              ))}
             </span>
-          )}
-          <span className="widget-rail-label">AGENTS</span>
-          <span className="widget-rail-dots">
-            {groups.slice(0, 4).map((group) => (
-              <span
-                key={group.agent.id}
-                className={cn("widget-rail-dot", `is-${group.agent.status}`)}
-                title={group.agent.name}
-              />
-            ))}
-          </span>
-        </div>
+            <ChevronDown size={11} className="widget-top-rail-chevron" />
+          </div>
+        ) : (
+          <div className="widget-rail">
+            <span className="widget-rail-brand">AD</span>
+            <span className="widget-rail-count">{active}</span>
+            {pending.length > 0 && (
+              <span className="widget-rail-pending">
+                <ShieldAlert size={11} />
+                {pending.length}
+              </span>
+            )}
+            <span className="widget-rail-label">AGENTS</span>
+            <span className="widget-rail-dots">
+              {groups.slice(0, 4).map((group) => (
+                <span
+                  key={group.agent.id}
+                  className={cn("widget-rail-dot", `is-${group.agent.status}`)}
+                />
+              ))}
+            </span>
+          </div>
+        )}
       </div>
     );
   }
 
   return (
     <div
-      className="widget-shell is-expanded"
+      className={cn("widget-shell is-expanded", `dock-${side}`)}
       onMouseEnter={cancelCollapse}
       onMouseLeave={scheduleCollapse}
     >
       <div className="widget-panel">
         <header className="widget-head">
-          <div className="widget-brand">
+          <div
+            className="widget-drag-handle"
+            data-tauri-drag-region
+            onPointerDown={() => {
+              dragging.current = true;
+            }}
+            title="拖动到屏幕边缘停靠"
+          >
+            <GripVertical size={12} className="widget-grip" />
             <span className="widget-brand-mark">AD</span>
-            <div>
+            <div className="widget-brand-copy">
               <span className="widget-brand-name">AgentDeck</span>
               <span className="widget-brand-sub">
                 {active} 活跃 · {groups.length} 组 · {subagentCount} 子智能体
@@ -357,11 +471,11 @@ export function WidgetApp() {
         {pending.length > 0 && (
           <section className="widget-alert">
             <div className="widget-alert-head">
-              <ShieldAlert size={13} />
+              <ShieldAlert size={12} />
               <span>需要你决定</span>
               <span className="widget-alert-count">{pending.length}</span>
             </div>
-            {pending.slice(0, 2).map((approval) => {
+            {pending.slice(0, 1).map((approval) => {
               const agent = snapshot.agents.find((item) => item.id === approval.agentId);
               return (
                 <div key={approval.id} className="widget-approval">
@@ -402,59 +516,51 @@ export function WidgetApp() {
                 </div>
               );
             })}
-            {pending.length > 2 && (
-              <span className="widget-alert-more">还有 {pending.length - 2} 个审批请求</span>
+            {pending.length > 1 && (
+              <span className="widget-alert-more">还有 {pending.length - 1} 个请求待处理</span>
             )}
           </section>
         )}
 
         <div className="widget-body-scroll">
-          {selectedAgent ? (
-            <AgentFocus
-              agent={selectedAgent}
-              agents={snapshot.agents}
-              pending={pending}
-              busyApproval={busyApproval}
-              onBack={() => setSelectedId(null)}
-              onResolve={resolve}
-              onOpenDashboard={openDashboard}
-            />
-          ) : (
-            <>
-              <div className="widget-section-head">
-                <span>Agent 分组</span>
-                <span className="widget-section-hint">
-                  {pending.length > 0 ? "有待处理操作" : "一切尽在掌握"}
-                </span>
+          <div className="widget-section-head">
+            <span>Agent 进度</span>
+            <span className="widget-section-hint">{pending.length > 0 ? "需要操作" : "运行概览"}</span>
+          </div>
+          <div className="widget-groups">
+            {groups.map((group) => (
+              <WidgetGroup
+                key={group.agent.id}
+                group={group}
+                open={openGroups[group.agent.id] ?? false}
+                pending={pending}
+                onToggle={() =>
+                  setOpenGroups((current) => ({
+                    ...current,
+                    [group.agent.id]: !current[group.agent.id]
+                  }))
+                }
+              />
+            ))}
+            {groups.length === 0 && (
+              <div className="widget-empty">
+                <span>暂无 Agent</span>
+                <p>打开完整控制台接入第一个 Agent。</p>
               </div>
-              <div className="widget-groups">
-                {groups.map((group) => (
-                  <WidgetGroup
-                    key={group.agent.id}
-                    group={group}
-                    open={openGroups[group.agent.id] ?? false}
-                    pending={pending}
-                    onToggle={() => toggleGroup(group.agent.id)}
-                    onSelect={setSelectedId}
-                  />
-                ))}
-                {groups.length === 0 && (
-                  <div className="widget-empty">
-                    <span>暂无 Agent</span>
-                    <p>打开完整控制台接入第一个 Agent。</p>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
+            )}
+          </div>
         </div>
 
         <footer className="widget-foot">
-          <button type="button" className="widget-foot-button" onClick={openDashboard}>
+          <button
+            type="button"
+            className="widget-foot-button"
+            onClick={() => void deck.openDashboard()}
+          >
             <LayoutDashboard size={13} />
             打开控制台
           </button>
-          <span className="widget-foot-mode">贴边悬浮 · 移开收起</span>
+          <span className="widget-foot-mode">拖到边缘停靠 · 移开收起</span>
           <button
             type="button"
             className="widget-icon-button"
@@ -473,32 +579,31 @@ function WidgetGroup({
   group,
   open,
   pending,
-  onToggle,
-  onSelect
+  onToggle
 }: {
   group: AgentGroup;
   open: boolean;
   pending: Approval[];
   onToggle: () => void;
-  onSelect: (id: string) => void;
 }) {
   const { agent, children } = group;
-  const meta = providerOf(agent.provider);
   const status = STATUS[agent.status];
-  const attention = groupHasAttention(group);
-  const groupPending = pending.filter(
+  const meta = providerOf(agent.provider);
+  const completed = agent.todos.filter((todo) => todo.status === "completed").length;
+  const pendingHere = pending.filter(
     (approval) =>
       approval.agentId === agent.id || children.some((child) => child.id === approval.agentId)
   ).length;
+  const quotaLine = groupQuotaText(agent);
 
   return (
-    <div className={cn("widget-group", attention && "has-attention")}>
+    <div className={cn("widget-group", (agent.status === "approval" || agent.status === "error") && "has-attention")}>
       <button
         type="button"
         className="widget-group-head"
-        onClick={children.length > 0 ? onToggle : () => onSelect(agent.id)}
+        onClick={children.length > 0 ? onToggle : undefined}
       >
-        <ProviderMark provider={agent.provider} size={27} />
+        <ProviderMark provider={agent.provider} size={25} />
         <span className="widget-group-identity">
           <span className="widget-group-name">{agent.name}</span>
           <span className="widget-group-meta">
@@ -506,175 +611,58 @@ function WidgetGroup({
             {children.length > 0 ? ` · ${children.length} 个子智能体` : ` · ${meta.short}`}
           </span>
         </span>
-        {groupPending > 0 && (
+        {pendingHere > 0 && (
           <span className="widget-group-pending">
-            <ShieldAlert size={10} />
-            {groupPending}
+            <ShieldAlert size={9} /> {pendingHere}
           </span>
         )}
         <span className={cn("widget-status-dot", `tone-${status.tone}`)} />
-        {children.length > 0 &&
-          (open ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
+        {children.length > 0 && (open ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
       </button>
+
+      <div className="widget-group-summary">
+        <div className="widget-group-progress">
+          <ProgressBar value={agent.progressPct} height={3} />
+          <span>
+            {agent.todos.length > 0 ? `${completed}/${agent.todos.length} · ${agent.progressPct}%` : "进度未知"}
+          </span>
+        </div>
+        {quotaLine && (
+          <div className="widget-quota-line">
+            <Sparkles size={9} />
+            <span>{quotaLine}</span>
+          </div>
+        )}
+      </div>
+
       {open && children.length > 0 && (
         <div className="widget-children">
           {children.map((child) => {
             const childPending = pending.some((approval) => approval.agentId === child.id);
+            const childDone = child.todos.filter((todo) => todo.status === "completed").length;
             return (
-              <button
+              <div
                 key={child.id}
-                type="button"
                 className={cn("widget-child", childPending && "needs-action")}
-                onClick={() => onSelect(child.id)}
               >
                 <span className="widget-child-line" />
-                <CornerDownRight size={11} />
+                <ChevronRight size={10} />
                 <span className="widget-child-main">
                   <span className="widget-child-name">{child.name}</span>
-                  <span className="widget-child-activity">{child.activity}</span>
+                  <span className="widget-child-state">
+                    {STATUS[child.status].label}
+                    {child.todos.length > 0
+                      ? ` · ${childDone}/${child.todos.length} · ${child.progressPct}%`
+                      : ""}
+                  </span>
                 </span>
-                {child.todos.length > 0 && (
-                  <span className="widget-child-progress">{child.progressPct}%</span>
-                )}
-                {childPending && <ShieldAlert size={11} className="widget-child-alert" />}
+                {childPending && <ShieldAlert size={10} className="widget-child-alert" />}
                 <span className={cn("widget-status-dot small", `tone-${STATUS[child.status].tone}`)} />
-              </button>
+              </div>
             );
           })}
         </div>
       )}
-    </div>
-  );
-}
-
-function AgentFocus({
-  agent,
-  agents,
-  pending,
-  busyApproval,
-  onBack,
-  onResolve,
-  onOpenDashboard
-}: {
-  agent: Agent;
-  agents: Agent[];
-  pending: Approval[];
-  busyApproval: string | null;
-  onBack: () => void;
-  onResolve: (approval: Approval, decision: "approved" | "denied") => void;
-  onOpenDashboard: () => void;
-}) {
-  const meta = providerOf(agent.provider);
-  const parent = agent.parentId
-    ? agents.find((candidate) => candidate.id === agent.parentId)
-    : null;
-  const approvals = pending.filter((approval) => approval.agentId === agent.id);
-  const completed = agent.todos.filter((todo) => todo.status === "completed").length;
-  const inProgress = agent.todos.find((todo) => todo.status === "in_progress");
-
-  return (
-    <div className="widget-focus">
-      <button type="button" className="widget-back" onClick={onBack}>
-        <ArrowLeft size={12} /> 返回分组
-      </button>
-      <div className="widget-focus-head">
-        <ProviderMark provider={agent.provider} size={34} />
-        <div className="widget-focus-title">
-          <span>
-            {meta.short}
-            {agent.isSubagent && " · 子智能体"}
-          </span>
-          <strong>{agent.name}</strong>
-          {parent && <em>父会话：{parent.name}</em>}
-        </div>
-        <span className={cn("widget-status-pill", `tone-${STATUS[agent.status].tone}`)}>
-          <span />
-          {STATUS[agent.status].label}
-        </span>
-      </div>
-      <div className="widget-focus-activity">
-        <span>{agent.activity}</span>
-        <span>{relativeTime(agent.updatedAt)}</span>
-      </div>
-
-      {approvals.map((approval) => (
-        <div key={approval.id} className={cn("widget-focus-approval", `risk-${approval.risk}`)}>
-          <div>
-            <ShieldAlert size={12} />
-            <span>{approval.tool}</span>
-            <span className="widget-focus-risk">{riskLabel(approval.risk)}</span>
-          </div>
-          <code>{approval.command}</code>
-          <div className="widget-approval-actions">
-            <button
-              type="button"
-              className="widget-btn widget-btn-deny"
-              disabled={busyApproval === approval.id}
-              onClick={() => onResolve(approval, "denied")}
-            >
-              <X size={11} /> 拒绝
-            </button>
-            <button
-              type="button"
-              className="widget-btn widget-btn-approve"
-              disabled={busyApproval === approval.id}
-              onClick={() => onResolve(approval, "approved")}
-            >
-              <Check size={11} /> 批准
-            </button>
-          </div>
-        </div>
-      ))}
-
-      {agent.todos.length > 0 && (
-        <section className="widget-focus-section">
-          <div className="widget-focus-section-head">
-            <span>任务进度</span>
-            <span>
-              {completed}/{agent.todos.length} · {agent.progressPct}%
-            </span>
-          </div>
-          <ProgressBar value={agent.progressPct} height={5} />
-          {inProgress && <span className="widget-focus-next">下一步 · {inProgress.text}</span>}
-        </section>
-      )}
-
-      <section className="widget-focus-section widget-focus-metrics">
-        <div>
-          <span>上下文</span>
-          <strong>{agent.context.window > 0 ? `${agent.context.usedPct}%` : "—"}</strong>
-        </div>
-        <div>
-          <span>Token</span>
-          <strong>{compactNumber(agent.tokens.total)}</strong>
-        </div>
-        <div>
-          <span>成本</span>
-          <strong>{money(agent.costUsd)}</strong>
-        </div>
-      </section>
-
-      {agent.error && (
-        <div className="widget-focus-error">
-          <AlertTriangle size={12} />
-          <span>{agent.error}</span>
-        </div>
-      )}
-
-      {agent.lastResult && (
-        <section className="widget-focus-section">
-          <div className="widget-focus-section-head">
-            <span>最近结果</span>
-          </div>
-          <p className="widget-focus-result">{agent.lastResult}</p>
-        </section>
-      )}
-
-      <div className="widget-focus-actions">
-        <button type="button" className="widget-btn" onClick={onOpenDashboard}>
-          <Maximize2 size={12} /> 打开完整控制台
-        </button>
-      </div>
     </div>
   );
 }

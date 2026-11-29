@@ -10,8 +10,10 @@ use crate::model::*;
 use crate::util;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const MAX_SESSIONS: usize = 6;
 const RECENT_DAYS: i64 = 3;
@@ -20,11 +22,17 @@ const MAX_SUBAGENT_CHILDREN_PER_PARENT: usize = 6;
 /// 子代理会话只有“有运行态记录”或最近这么多分钟内有更新时才展示。
 const SUBAGENT_RECENT_MINUTES: i64 = 30;
 
-pub struct ZCodeAdapter;
+pub struct ZCodeAdapter {
+    quota_cache: Option<(Instant, Vec<QuotaWindow>)>,
+    quota_attempt: Option<Instant>,
+}
 
 impl ZCodeAdapter {
     pub fn new() -> Self {
-        Self
+        Self {
+            quota_cache: None,
+            quota_attempt: None,
+        }
     }
 
     fn root(ctx: &ScanContext) -> PathBuf {
@@ -34,6 +42,32 @@ impl ZCodeAdapter {
             }
         }
         ctx.home.join(".zcode")
+    }
+
+    /// ZCode writes plan balances into its rotating main log. Parse the latest
+    /// structured `billing/balance` line; cache it to avoid re-reading the log
+    /// every scan. This is an account-level quota, applied to root sessions.
+    fn account_quota(&mut self, root: &Path) -> Option<Vec<QuotaWindow>> {
+        if let Some((fetched, quota)) = &self.quota_cache {
+            if fetched.elapsed() < Duration::from_secs(60) {
+                return Some(quota.clone());
+            }
+        }
+        if self
+            .quota_attempt
+            .map(|attempt| attempt.elapsed() < Duration::from_secs(30))
+            .unwrap_or(false)
+        {
+            return self.quota_cache.as_ref().map(|(_, quota)| quota.clone());
+        }
+        self.quota_attempt = Some(Instant::now());
+        let quotas = read_log_quota(root).unwrap_or_default();
+        self.quota_cache = Some((Instant::now(), quotas.clone()));
+        if quotas.is_empty() {
+            None
+        } else {
+            Some(quotas)
+        }
     }
 }
 
@@ -52,9 +86,18 @@ impl Adapter for ZCodeAdapter {
         }
         match scan_db(&db_path, ctx.now) {
             Ok(mut output) => {
+                if output.agents.iter().any(|agent| !agent.is_subagent) {
+                    if let Some(quota) = self.account_quota(&root) {
+                        for agent in output.agents.iter_mut().filter(|agent| !agent.is_subagent) {
+                            agent
+                                .quota
+                                .retain(|item| !item.id.starts_with("zcode-plan-"));
+                            agent.quota.extend(quota.clone());
+                        }
+                    }
+                }
                 output.note = Some(
-                    "只读 SQLite · 运行态来自 session_runtime_presence；安装 hooks 后可支持审批"
-                        .to_string(),
+                    "只读 SQLite · 余额来自 ZCode 本地日志；安装 hooks 后可支持审批".to_string(),
                 );
                 output
             }
@@ -624,6 +667,154 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
     })
 }
 
+fn read_log_quota(root: &Path) -> Option<Vec<QuotaWindow>> {
+    let logs_dir = root.join("v2/logs");
+    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in std::fs::read_dir(logs_dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("log") {
+            continue;
+        }
+        let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        if newest
+            .as_ref()
+            .map(|(time, _)| modified > *time)
+            .unwrap_or(true)
+        {
+            newest = Some((modified, path));
+        }
+    }
+    let (_, path) = newest?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    let size = metadata.len();
+    let start = size.saturating_sub(4 * 1024 * 1024);
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = String::new();
+    file.read_to_string(&mut buf).ok()?;
+    for line in buf.lines().rev() {
+        let Some(index) = line.find("billing/balance 请求完成 ") else {
+            continue;
+        };
+        let json_text = &line[index + "billing/balance 请求完成 ".len()..];
+        let Ok(value) = serde_json::from_str::<Value>(json_text) else {
+            continue;
+        };
+        let quotas = parse_balance_log(&value);
+        if !quotas.is_empty() {
+            return Some(quotas);
+        }
+    }
+    None
+}
+
+fn parse_balance_log(value: &Value) -> Vec<QuotaWindow> {
+    let data = value
+        .get("payload")
+        .and_then(|payload| payload.get("data"))
+        .or_else(|| value.get("data"));
+    let Some(data) = data else {
+        return Vec::new();
+    };
+    let balances = data
+        .get("balances")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    // Period labels come from entitlement metadata when available.
+    let mut periods: HashMap<String, String> = HashMap::new();
+    if let Some(plans) = data.get("plans").and_then(|value| value.as_array()) {
+        for plan in plans {
+            if let Some(entitlements) = plan.get("entitlements").and_then(|value| value.as_array())
+            {
+                for entitlement in entitlements {
+                    let Some(id) = entitlement
+                        .get("entitlement_id")
+                        .and_then(|value| value.as_str())
+                    else {
+                        continue;
+                    };
+                    let period = entitlement
+                        .get("period")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("one_time");
+                    let label = match period {
+                        "daily" => "日额度",
+                        "weekly" => "周额度",
+                        "monthly" => "月额度",
+                        _ => "活动额度",
+                    };
+                    periods.insert(id.to_string(), label.to_string());
+                }
+            }
+        }
+    }
+    let mut quotas = Vec::new();
+    for balance in balances {
+        let total = balance
+            .get("total_units")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0);
+        let used = balance
+            .get("used_units")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0);
+        let remaining = balance
+            .get("remaining_units")
+            .and_then(|value| value.as_f64())
+            .unwrap_or(0.0);
+        if total <= 0.0 {
+            continue;
+        }
+        let name = balance
+            .get("show_name")
+            .and_then(|value| value.as_str())
+            .unwrap_or("ZCode");
+        let entitlement_id = balance
+            .get("entitlement_id")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        let period = periods
+            .get(entitlement_id)
+            .map(|value| value.as_str())
+            .unwrap_or("额度");
+        let mut quota = QuotaWindow::new(
+            &format!("zcode-plan-{entitlement_id}"),
+            &format!("{name} · {period}"),
+            ((used / total) * 100.0) as f32,
+            QuotaKind::Credits,
+        );
+        quota.detail = Some(format!(
+            "剩余 {} / {}",
+            compact_units(remaining),
+            compact_units(total)
+        ));
+        if let Some(expires) = balance.get("expires_at").and_then(|value| value.as_i64()) {
+            if expires > 0 {
+                quota.resets_at = Some(util::iso_from_seconds(expires));
+            }
+        }
+        quotas.push(quota);
+        if quotas.len() >= 3 {
+            break;
+        }
+    }
+    quotas
+}
+
+fn compact_units(value: f64) -> String {
+    if value >= 100_000_000.0 {
+        format!("{:.1}亿", value / 100_000_000.0)
+    } else if value >= 10_000.0 {
+        format!("{:.0}万", value / 10_000.0)
+    } else {
+        format!("{value:.0}")
+    }
+}
+
 fn table_exists(conn: &Connection, name: &str) -> Result<bool, String> {
     let count: i64 = conn
         .query_row(
@@ -942,5 +1133,37 @@ mod tests {
             let output = adapter.scan(&ctx);
             assert_eq!(output.status, IntegrationStatus::NotInstalled);
         }
+    }
+    #[test]
+    fn parses_zcode_plan_balance_log() {
+        let value: Value = serde_json::from_str(
+            r#"{
+          "payload": {
+            "data": {
+              "plans": [{
+                "plan_id": "zcode-v3-start-plan-0817",
+                "entitlements": [{"entitlement_id": "ent-zcode-1", "period": "daily"}]
+              }],
+              "balances": [{
+                "entitlement_id": "ent-zcode-1",
+                "show_name": "GLM-5.4",
+                "plan_id": "zcode-v3-start-plan-0817",
+                "total_units": 3000000,
+                "used_units": 750000,
+                "remaining_units": 2250000,
+                "expires_at": 1795967999
+              }]
+            }
+          }
+        }"#,
+        )
+        .unwrap();
+        let quotas = parse_balance_log(&value);
+        assert_eq!(quotas.len(), 1);
+        assert_eq!(quotas[0].label, "GLM-5.4 · 日额度");
+        assert_eq!(quotas[0].used_pct, 25.0);
+        assert_eq!(quotas[0].kind, QuotaKind::Credits);
+        assert_eq!(quotas[0].detail.as_deref(), Some("剩余 225万 / 300万"));
+        assert!(quotas[0].resets_at.is_some());
     }
 }

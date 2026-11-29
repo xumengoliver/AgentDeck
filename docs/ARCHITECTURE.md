@@ -21,14 +21,16 @@ AgentDeck 同时管理两个窗口：
 | 窗口 | 生命周期 | 用途 |
 | --- | --- | --- |
 | `main` | 配置为默认隐藏 | 完整控制台；关闭时拦截 close，隐藏自己并恢复小组件 |
-| `widget` | 启动时创建，默认可见 | 贴边悬浮小组件；鼠标移入展开为 372×600，移开 1.1s 后收起为 20×190；置顶、跨工作区 |
+| `widget` | 启动时创建，默认可见 | 贴边/顶部悬浮小组件；展开 320×430，左右收起为 20×170，顶部收起为 260×26；置顶、跨工作区、可拖动停靠 |
 
 - 启动默认只显示小组件，不抢焦点。
 - 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。
 - macOS 不会向未激活的 always-on-top 窗口稳定派发 `pointerenter`，因此 Rust 侧每 120ms 轮询全局光标位置：光标进入贴边区域时推送 `deck://expand`，离开展开区域 900ms 后推送 `deck://collapse`。这确保「不点击、不聚焦也能悬浮展开」，并获得真实的悬浮体验。
+- 轮询器只收起由「悬浮」触发的展开；审批通知触发的 8 秒自动展开由前端计时器负责，避免鼠标不在窗口上时被 900ms 的离场逻辑提前打断。
 - 有新的待审批时自动短暂展开（8s，鼠标进入即取消自动收起），并发送原生通知。
 - 通知的批准/拒绝按钮通过 notification action 映射回 approval id（内存映射，重启后失效）。
-- 硬件/快捷键可以通过 `POST /api/v1/ui/dashboard|widget` 切换窗口。
+- 拖动 header 停靠：拖到左/右边缘收起为竖向 rail，拖到顶部收起为横向顶栏；位置保存在前端 localStorage，启动和从控制台返回时恢复。
+- 左右/顶部尺寸与停靠坐标由前端 `applyWindowLayout` 计算，硬件/快捷键可以通过 `POST /api/v1/ui/dock/{left|right|top}` 直接切换。
 - 开机自启使用 `tauri-plugin-autostart` 的 macOS LaunchAgent（其他桌面平台对应系统登录项）；设置保存在本地并在开关变化时同步系统登录项。
 - 原生通知使用 `tauri-plugin-notification`；批准/拒绝动作注册为 notification action，点击后通过内存中的 notification→approval 映射回传决策。
 
@@ -115,6 +117,19 @@ agentdeck-hook ──POST──▶ /hooks/claude
 - 高风险命令（`rm -rf`、`sudo`、force push 等）单独标红。
 - 批准/拒绝都会写活动事件，方便审计。
 - 审批逻辑也可以由脚本或原生通知按钮通过本地接口完成，便于自动化。
+
+## 额度与余额
+
+| 来源 | 采集方式 | 展示 |
+| --- | --- | --- |
+| Claude Code | statusLine 的 `rate_limits.five_hour/seven_day` | 5h / 周额度百分比 |
+| Codex CLI | rollout `token_count.rate_limits` | 5h / 周额度百分比 |
+| DSH | 读取本机 `.credentials.yaml` 中的平台 token，后台线程请求 `platform.deepseek.com` 余额接口 | `kind=balance`，直接展示 `¥` / `$` 余额 |
+| ZCode | 解析 `~/.zcode/v2/logs` 最近一条 `billing/balance` 结构化日志 | 计划 token 余额（日/活动额度） |
+| OpenCode | 只读 SQLite 的 cost / token | 有数据时展示 |
+| 通用 Agent | HTTP `quota` 字段 | 自定义 |
+
+DSH 余额请求在独立 OS 线程执行，避免阻塞 3s 扫描循环；结果缓存 2 分钟，失败静默降级。ZCode 余额缓存 60 秒，不发起外部请求。
 
 ## 子智能体
 

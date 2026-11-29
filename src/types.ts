@@ -43,13 +43,15 @@ export interface ContextUsage {
   window: number;
 }
 
+export type QuotaKind = "session" | "weekly" | "credits" | "balance" | "unknown";
+
 export interface QuotaWindow {
   id: string;
   label: string;
   usedPct: number;
   resetsAt?: string | null;
   detail?: string | null;
-  kind: "session" | "weekly" | "credits" | "unknown";
+  kind: QuotaKind;
 }
 
 export type TodoStatus = "pending" | "in_progress" | "completed";

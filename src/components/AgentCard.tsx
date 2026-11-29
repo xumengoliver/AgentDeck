@@ -19,6 +19,7 @@ import { useState } from "react";
 import type { Agent, QuotaWindow } from "../types";
 import { providerOf, STATUS } from "../lib/providers";
 import { cn, compactNumber, money, relativeTime } from "../lib/format";
+import { quotaValueText } from "../lib/quotas";
 import { ProviderMark } from "./ProviderMark";
 import { StatusBadge } from "./StatusBadge";
 import { ProgressBar } from "./Progress";
@@ -44,6 +45,7 @@ export function AgentCard({
 }) {
   const meta = providerOf(agent.provider);
   const quota = primaryQuota(agent.quota);
+  const quotaValue = quotaValueText(quota);
   const completed = agent.todos.filter((todo) => todo.status === "completed").length;
   const inProgress = agent.todos.find((todo) => todo.status === "in_progress");
   const hasTodos = agent.todos.length > 0;
@@ -158,8 +160,8 @@ export function AgentCard({
             <Clock3 size={13} />
           </span>
           <span className="metric-label">{quota?.label.replace("窗口", "") ?? "额度"}</span>
-          <strong className={cn(quota && quota.usedPct >= 85 && "is-danger", quota && quota.usedPct >= 70 && "is-warn")}>
-            {quota ? `${quota.usedPct}%` : "—"}
+          <strong className={cn(quota?.kind !== "balance" && quota && quota.usedPct >= 85 && "is-danger", quota?.kind !== "balance" && quota && quota.usedPct >= 70 && "is-warn")}>
+            {quotaValue}
           </strong>
         </div>
         <div className="agent-metric">

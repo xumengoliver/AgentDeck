@@ -168,7 +168,7 @@ Content-Type: application/json
 | `tokens` | 否 | 累计 token 用量 |
 | `context` | 否 | 上下文占用 |
 | `todos` | 否 | 任务清单；`status` 为 `pending` / `in_progress` / `completed` |
-| `quota` | 否 | 额度窗口数组（字段同 `QuotaWindow`） |
+| `quota` | 否 | 额度窗口数组（字段同 `QuotaWindow`）；`kind=balance` 表示账户余额，`detail` 可直接展示 |
 | `lastResult` | 否 | 最近结果摘要 |
 | `error` | 否 | 错误文本；出现时状态会变为 `error` |
 | `costUsd` | 否 | 成本估算 |
@@ -225,7 +225,12 @@ Content-Type: application/json
 ```http
 POST /api/v1/ui/dashboard
 POST /api/v1/ui/widget
+POST /api/v1/ui/dock/left
+POST /api/v1/ui/dock/right
+POST /api/v1/ui/dock/top
 ```
+
+`dock/*` 会让悬浮小组件停靠到指定边并收起；`left/right` 为竖向贴边，`top` 为横向顶栏。
 
 响应：
 
