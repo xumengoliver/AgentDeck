@@ -1,0 +1,416 @@
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Circle,
+  CircleDot,
+  Clipboard,
+  Clock3,
+  Coins,
+  ExternalLink,
+  FolderOpen,
+  Loader2,
+  Pause,
+  Play,
+  ShieldAlert,
+  Square,
+  Terminal,
+  Timer,
+  X
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import type { Agent, Approval, DeckEvent } from "../types";
+import { providerOf, STATUS } from "../lib/providers";
+import {
+  clockTime,
+  cn,
+  compactNumber,
+  dateTime,
+  elapsedSince,
+  fullNumber,
+  money,
+  relativeTime,
+  resetCountdown,
+  riskLabel
+} from "../lib/format";
+import { copyToClipboard } from "../lib/deckClient";
+import { ProviderMark } from "./ProviderMark";
+import { StatusBadge } from "./StatusBadge";
+import { ContextMeter, ProgressBar, QuotaBar } from "./Progress";
+
+interface AgentDetailProps {
+  agent: Agent;
+  approvals: Approval[];
+  events: DeckEvent[];
+  onClose: () => void;
+  onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
+  onResolve: (approval: Approval, decision: "approved" | "denied") => void;
+  onCopy: (message: string) => void;
+}
+
+export function AgentDetail({
+  agent,
+  approvals,
+  events,
+  onClose,
+  onControl,
+  onResolve,
+  onCopy
+}: AgentDetailProps) {
+  const meta = providerOf(agent.provider);
+  const completed = agent.todos.filter((todo) => todo.status === "completed").length;
+  const pendingApprovals = approvals.filter(
+    (approval) => approval.agentId === agent.id && approval.status === "pending"
+  );
+  const agentEvents = events
+    .filter((event) => event.agentId === agent.id)
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+    .slice(0, 8);
+  const [confirmStop, setConfirmStop] = useState(false);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!confirmStop) return;
+    const timer = window.setTimeout(() => setConfirmStop(false), 3_500);
+    return () => window.clearTimeout(timer);
+  }, [confirmStop]);
+
+  const copy = async (value: string, label: string) => {
+    await copyToClipboard(value);
+    onCopy(`已复制${label}`);
+  };
+
+  return (
+    <div className="drawer-layer" role="dialog" aria-modal="true" aria-label={`${agent.name} 详情`}>
+      <button type="button" className="drawer-scrim" aria-label="关闭" onClick={onClose} />
+      <aside className="agent-drawer" style={{ "--provider-color": meta.color } as React.CSSProperties}>
+        <header className="drawer-head">
+          <div className="drawer-head-main">
+            <ProviderMark provider={agent.provider} size={42} />
+            <div>
+              <div className="drawer-provider">{meta.name}</div>
+              <h2 className="drawer-title">{agent.name}</h2>
+            </div>
+          </div>
+          <div className="drawer-head-actions">
+            <StatusBadge status={agent.status} />
+            <button type="button" className="icon-button" onClick={onClose} title="关闭">
+              <X size={17} />
+            </button>
+          </div>
+        </header>
+
+        <div className="drawer-scroll">
+          <div className="drawer-activity-banner">
+            <span className={cn("drawer-activity-dot", agent.status === "working" && "is-live")} />
+            <div>
+              <span className="drawer-activity-label">{STATUS[agent.status].description}</span>
+              <p>{agent.activity}</p>
+            </div>
+            <span className="drawer-updated">{relativeTime(agent.updatedAt)}</span>
+          </div>
+
+          <div className="drawer-meta-grid">
+            <div className="drawer-meta">
+              <span className="meta-label">项目目录</span>
+              <button type="button" className="meta-link" onClick={() => onControl(agent, "open_folder")}>
+                <FolderOpen size={12} />
+                {agent.project}
+                <ExternalLink size={11} />
+              </button>
+            </div>
+            <div className="drawer-meta">
+              <span className="meta-label">模型</span>
+              <span className="meta-value">{agent.model}</span>
+            </div>
+            <div className="drawer-meta">
+              <span className="meta-label">已运行</span>
+              <span className="meta-value">{elapsedSince(agent.startedAt)}</span>
+            </div>
+            <div className="drawer-meta">
+              <span className="meta-label">进程</span>
+              <span className="meta-value mono">{agent.pid ? `PID ${agent.pid}` : "仅会话记录"}</span>
+            </div>
+            <div className="drawer-meta">
+              <span className="meta-label">工具调用</span>
+              <span className="meta-value">{agent.toolCalls} 次</span>
+            </div>
+            <div className="drawer-meta">
+              <span className="meta-label">Token</span>
+              <span className="meta-value">{compactNumber(agent.tokens.total)}</span>
+            </div>
+          </div>
+
+          {pendingApprovals.length > 0 && (
+            <section className="drawer-section pending-approvals">
+              <div className="section-heading">
+                <span className="section-title">
+                  <ShieldAlert size={15} /> 待审批请求
+                </span>
+                <span className="section-count">{pendingApprovals.length}</span>
+              </div>
+              {pendingApprovals.map((approval) => (
+                <div key={approval.id} className={cn("inline-approval", `risk-${approval.risk}`)}>
+                  <div className="inline-approval-head">
+                    <span className="risk-badge">{riskLabel(approval.risk)}</span>
+                    <span className="inline-approval-tool">{approval.tool}</span>
+                    <span className="inline-approval-ago">{relativeTime(approval.createdAt)}</span>
+                  </div>
+                  <pre className="command-block">{approval.command}</pre>
+                  {approval.reason && <p className="inline-approval-reason">{approval.reason}</p>}
+                  <div className="inline-approval-actions">
+                    <button
+                      type="button"
+                      className="button button-ghost button-small"
+                      onClick={() => onResolve(approval, "denied")}
+                    >
+                      <X size={13} /> 拒绝
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-approve button-small"
+                      onClick={() => onResolve(approval, "approved")}
+                    >
+                      <Check size={13} /> 批准执行
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
+
+          <section className="drawer-section">
+            <div className="section-heading">
+              <span className="section-title">
+                <CircleDot size={15} /> 任务清单
+              </span>
+              <span className="section-count">
+                {completed}/{agent.todos.length}
+              </span>
+            </div>
+            {agent.todos.length > 0 ? (
+              <>
+                <div className="todo-progress-row">
+                  <ProgressBar value={agent.progressPct} />
+                  <span>{agent.progressPct}%</span>
+                </div>
+                <ul className="todo-list">
+              {agent.todos.map((todo) => (
+                <li key={todo.id} className={cn("todo-item", `is-${todo.status}`)}>
+                  {todo.status === "completed" ? (
+                    <CheckCircle2 size={16} className="todo-icon completed" />
+                  ) : todo.status === "in_progress" ? (
+                    <Loader2 size={16} className="todo-icon in-progress" />
+                  ) : (
+                    <Circle size={16} className="todo-icon pending" />
+                  )}
+                  <span>{todo.text}</span>
+                  {todo.status === "in_progress" && <span className="todo-tag">进行中</span>}
+                </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <span className="muted-note">该 Agent 未提供任务清单，可在活动流中查看其工具调用与结果。</span>
+            )}
+          </section>
+
+          <section className="drawer-section">
+            <div className="section-heading">
+              <span className="section-title">
+                <Timer size={15} /> 上下文与额度
+              </span>
+            </div>
+            <div className="usage-panel">
+              {agent.context.window > 0 ? (
+                <ContextMeter
+                  usedPct={agent.context.usedPct}
+                  usedTokens={agent.context.usedTokens}
+                  window={agent.context.window}
+                />
+              ) : (
+                <span className="muted-note">该 Agent 未提供上下文占用数据</span>
+              )}
+              {agent.quota.map((quota) => (
+                <QuotaBar
+                  key={quota.id}
+                  label={quota.label}
+                  usedPct={quota.usedPct}
+                  detail={quota.detail ?? resetCountdown(quota.resetsAt)}
+                  resetsAt={quota.resetsAt}
+                />
+              ))}
+              {agent.quota.length === 0 && <span className="muted-note">该 Agent 未提供额度数据</span>}
+              <div className="token-breakdown">
+                <div>
+                  <span>输入</span>
+                  <strong>{fullNumber(agent.tokens.input)}</strong>
+                </div>
+                <div>
+                  <span>输出</span>
+                  <strong>{fullNumber(agent.tokens.output)}</strong>
+                </div>
+                <div>
+                  <span>缓存</span>
+                  <strong>{fullNumber(agent.tokens.cached)}</strong>
+                </div>
+                <div>
+                  <span>成本</span>
+                  <strong>{money(agent.costUsd)}</strong>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {agent.lastResult && (
+            <section className="drawer-section">
+              <div className="section-heading">
+                <span className="section-title">
+                  <CheckCircle2 size={15} /> 最近结果
+                </span>
+              </div>
+              <div className="result-panel">
+                <p>{agent.lastResult}</p>
+                <span className="result-time">
+                  <Clock3 size={11} /> {dateTime(agent.updatedAt)}
+                </span>
+              </div>
+            </section>
+          )}
+
+          {agent.error && (
+            <section className="drawer-section">
+              <div className="section-heading">
+                <span className="section-title">
+                  <AlertTriangle size={15} /> 异常信息
+                </span>
+              </div>
+              <div className="error-panel">{agent.error}</div>
+            </section>
+          )}
+
+          <section className="drawer-section">
+            <div className="section-heading">
+              <span className="section-title">
+                <Terminal size={15} /> 最近事件
+              </span>
+              <span className="section-count">{agentEvents.length}</span>
+            </div>
+            <ol className="mini-timeline">
+              {agentEvents.map((event) => (
+                <li key={event.id} className={cn("mini-timeline-item", `level-${event.level}`)}>
+                  <span className="mini-timeline-dot" />
+                  <div className="mini-timeline-body">
+                    <span className="mini-timeline-title">{event.title}</span>
+                    {event.detail && <p>{event.detail}</p>}
+                  </div>
+                  <span className="mini-timeline-time">{clockTime(event.at)}</span>
+                </li>
+              ))}
+              {agentEvents.length === 0 && <li className="empty-line">暂无事件记录</li>}
+            </ol>
+          </section>
+
+          <section className="drawer-section">
+            <div className="section-heading">
+              <span className="section-title">
+                <Coins size={15} /> 会话信息
+              </span>
+            </div>
+            <div className="session-info">
+              <div className="session-info-row">
+                <span>Session ID</span>
+                <code>{agent.sessionId}</code>
+                <button
+                  type="button"
+                  className="icon-button tiny"
+                  title="复制 Session ID"
+                  onClick={() => copy(agent.sessionId, " Session ID")}
+                >
+                  <Clipboard size={12} />
+                </button>
+              </div>
+              {agent.resumeCommand && (
+                <div className="session-info-row">
+                  <span>恢复命令</span>
+                  <code>{agent.resumeCommand}</code>
+                  <button
+                    type="button"
+                    className="icon-button tiny"
+                    title="复制恢复命令"
+                    onClick={() => copy(agent.resumeCommand ?? "", "恢复命令")}
+                  >
+                    <Clipboard size={12} />
+                  </button>
+                </div>
+              )}
+              {agent.transcriptPath && (
+                <div className="session-info-row">
+                  <span>记录文件</span>
+                  <code className="path-code">{agent.transcriptPath}</code>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+
+        <footer className="drawer-foot">
+          <div className="drawer-foot-actions">
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={() => onControl(agent, "open_folder")}
+              disabled={!agent.capabilities.openFolder}
+            >
+              <FolderOpen size={14} /> 打开目录
+            </button>
+            {agent.status === "working" ? (
+              agent.capabilities.message ? (
+                <button type="button" className="button button-ghost" onClick={() => onControl(agent, "pause")}>
+                  <Pause size={14} /> 暂停
+                </button>
+              ) : (
+                <span className="capability-note">当前适配器不支持暂停</span>
+              )
+            ) : (
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => onControl(agent, "resume")}
+                disabled={!agent.capabilities.message}
+                title={!agent.capabilities.message ? "当前适配器不支持从面板恢复" : undefined}
+              >
+                <Play size={14} /> 恢复
+              </button>
+            )}
+            <button
+              type="button"
+              className={cn("button button-danger-ghost", confirmStop && "is-confirming")}
+              onClick={() => {
+                if (confirmStop) {
+                  setConfirmStop(false);
+                  onControl(agent, "stop");
+                } else {
+                  setConfirmStop(true);
+                }
+              }}
+              disabled={!agent.capabilities.stop}
+            >
+              <Square size={13} /> {confirmStop ? "再次点击确认" : "停止"}
+            </button>
+          </div>
+          <span className="drawer-foot-hint">
+            <ShieldAlert size={12} /> 所有操作仅在本机执行
+          </span>
+        </footer>
+      </aside>
+    </div>
+  );
+}

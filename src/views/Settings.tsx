@@ -1,0 +1,375 @@
+import {
+  Bell,
+  Check,
+  ChevronDown,
+  Database,
+  FolderOpen,
+  Info,
+  Keyboard,
+  Monitor,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Volume2
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import type { DashboardSnapshot, DeckSettings } from "../types";
+import { cn } from "../lib/format";
+import { copyToClipboard } from "../lib/deckClient";
+
+function Toggle({
+  checked,
+  onChange,
+  disabled = false
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      className={cn("toggle", checked && "is-on")}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="toggle-thumb" />
+    </button>
+  );
+}
+
+function SettingRow({
+  icon,
+  title,
+  description,
+  children
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="setting-row">
+      <div className="setting-copy">
+        {icon && <span className="setting-icon">{icon}</span>}
+        <div>
+          <span className="setting-title">{title}</span>
+          <p className="setting-description">{description}</p>
+        </div>
+      </div>
+      <div className="setting-control">{children}</div>
+    </div>
+  );
+}
+
+interface SettingsProps {
+  snapshot: DashboardSnapshot;
+  onSave: (settings: DeckSettings) => Promise<void>;
+  onToggleDemo: (enabled: boolean) => void;
+  onOpenPath: (path: string) => void;
+  onClearEvents: () => void;
+  onToast: (message: string) => void;
+}
+
+export function Settings({
+  snapshot,
+  onSave,
+  onToggleDemo,
+  onOpenPath,
+  onClearEvents,
+  onToast
+}: SettingsProps) {
+  const [form, setForm] = useState<DeckSettings>({ ...snapshot.settings, demoMode: snapshot.demo });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setForm({ ...snapshot.settings, demoMode: snapshot.demo });
+  }, [snapshot.settings, snapshot.demo]);
+
+  const dirty = JSON.stringify(form) !== JSON.stringify({ ...snapshot.settings, demoMode: snapshot.demo });
+
+  const patch = <K extends keyof DeckSettings>(key: K, value: DeckSettings[K]) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setSaved(false);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onSave(form);
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2_500);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const copyDir = async () => {
+    await copyToClipboard("~/.agentdeck");
+    onToast("已复制数据目录路径");
+  };
+
+  return (
+    <div className="page settings-page">
+      <div className="page-heading">
+        <div>
+          <div className="eyebrow">
+            <span className="eyebrow-pulse" />
+            Preferences · 本地配置
+          </div>
+          <h1 className="page-title">
+            设置<span className="title-slash">/</span>
+          </h1>
+          <p className="page-subtitle">监控频率、审批策略、通知与数据保留策略。设置只保存在本机。</p>
+        </div>
+        <div className="page-heading-actions">
+          {dirty && <span className="dirty-indicator">有未保存的更改</span>}
+          <button type="button" className="button button-primary" onClick={save} disabled={!dirty || saving}>
+            {saving ? <span className="button-spinner" /> : saved ? <Check size={14} /> : <Save size={14} />}
+            {saving ? "保存中…" : saved ? "已保存" : "保存设置"}
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-layout">
+        <div className="settings-main">
+          <section className="settings-card">
+            <div className="settings-card-head">
+              <span className="settings-card-icon">
+                <Monitor size={16} />
+              </span>
+              <div>
+                <h2>通用</h2>
+                <p>界面行为与启动方式</p>
+              </div>
+            </div>
+            <SettingRow
+              title="演示模式"
+              description="使用内置示例舰队体验界面，不会读取或修改真实 Agent 数据。"
+            >
+              <Toggle
+                checked={snapshot.demo}
+                onChange={(checked) => {
+                  onToggleDemo(checked);
+                  setSaved(false);
+                }}
+              />
+            </SettingRow>
+            <SettingRow
+              title="开机自动启动"
+              description="登录后自动恢复监控。桌面自启将在后续版本接入系统服务；当前版本请手动启动。"
+            >
+              <span className="setting-soon">规划中</span>
+              <Toggle checked={false} onChange={() => undefined} disabled />
+            </SettingRow>
+            <SettingRow
+              title="活动记录"
+              description="当前版本在内存中保留最近 240 条事件，重启后由各 Agent 的本地历史自动重建。"
+            >
+              <span className="setting-soon">内存模式</span>
+            </SettingRow>
+          </section>
+
+          <section className="settings-card">
+            <div className="settings-card-head">
+              <span className="settings-card-icon">
+                <ShieldCheck size={16} />
+              </span>
+              <div>
+                <h2>监控与审批</h2>
+                <p>控制 Agent 在敏感操作前是否需要人工确认</p>
+              </div>
+            </div>
+            <div className="approval-mode-grid">
+              {[
+                {
+                  id: "ask" as const,
+                  title: "逐项审批",
+                  description: "Claude hooks 安装后，敏感工具调用会暂停并等待你处理。",
+                  badge: "推荐"
+                },
+                {
+                  id: "auto" as const,
+                  title: "自动放行",
+                  description: "仅记录不拦截，适合低风险或受信任的项目。",
+                  badge: ""
+                },
+                {
+                  id: "off" as const,
+                  title: "关闭审批",
+                  description: "不安装审批钩子，只做状态与额度监控。",
+                  badge: ""
+                }
+              ].map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={cn("approval-mode-card", form.approvalMode === mode.id && "is-active")}
+                  onClick={() => patch("approvalMode", mode.id)}
+                >
+                  <span className="approval-mode-radio">
+                    {form.approvalMode === mode.id && <span />}
+                  </span>
+                  <div>
+                    <strong>
+                      {mode.title}
+                      {mode.badge && <em>{mode.badge}</em>}
+                    </strong>
+                    <p>{mode.description}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+            <SettingRow
+              title="本地网关端口"
+              description="Hook 与通用 HTTP 上报使用该端口，修改后需要重启应用。"
+            >
+              <div className="port-input">
+                <span>127.0.0.1:</span>
+                <input
+                  type="number"
+                  value={form.port}
+                  min={1024}
+                  max={65535}
+                  onChange={(event) => patch("port", Number(event.target.value))}
+                />
+              </div>
+            </SettingRow>
+          </section>
+
+          <section className="settings-card">
+            <div className="settings-card-head">
+              <span className="settings-card-icon">
+                <Bell size={16} />
+              </span>
+              <div>
+                <h2>通知</h2>
+                <p>状态变化与审批请求提醒</p>
+              </div>
+            </div>
+            <SettingRow
+              icon={<Bell size={15} />}
+              title="系统通知"
+              description="审批请求、异常与任务完成提醒。原生通知通道将在后续版本接入，当前请关注审批徽标与活动流。"
+            >
+              <span className="setting-soon">规划中</span>
+              <Toggle checked={false} onChange={() => undefined} disabled />
+            </SettingRow>
+            <SettingRow
+              icon={<Volume2 size={15} />}
+              title="提示音"
+              description="事件到达时的轻提示音，与系统通知一同规划。"
+            >
+              <span className="setting-soon">规划中</span>
+              <Toggle checked={false} onChange={() => undefined} disabled />
+            </SettingRow>
+          </section>
+        </div>
+
+        <aside className="settings-side">
+          <section className="settings-card compact">
+            <div className="settings-card-head">
+              <span className="settings-card-icon">
+                <Database size={16} />
+              </span>
+              <div>
+                <h2>数据与隐私</h2>
+                <p>本地优先</p>
+              </div>
+            </div>
+            <div className="settings-info-row">
+              <span>应用版本</span>
+              <code>v{snapshot.server.version}</code>
+            </div>
+            <div className="settings-info-row">
+              <span>网关状态</span>
+              <span className="inline-status">
+                <span className={cn("status-dot", snapshot.server.running && "is-live")} />
+                {snapshot.server.running ? "运行中" : "未启动"}
+              </span>
+            </div>
+            <div className="settings-info-row">
+              <span>数据目录</span>
+              <button type="button" className="path-copy" onClick={copyDir}>
+                ~/.agentdeck
+              </button>
+            </div>
+            <div className="settings-info-row">
+              <span>工作区</span>
+              <button type="button" className="path-copy" onClick={() => onOpenPath("~/Desktop/AgentsAssistant")}>
+                AgentsAssistant
+              </button>
+            </div>
+            <div className="settings-side-actions">
+              <button type="button" className="button button-ghost full" onClick={() => onOpenPath("~/.agentdeck")}>
+                <FolderOpen size={14} /> 打开数据目录
+              </button>
+              <button type="button" className="button button-ghost full danger-text" onClick={onClearEvents}>
+                <RotateCcw size={14} /> 清空活动记录
+              </button>
+            </div>
+          </section>
+
+          <section className="settings-card compact">
+            <div className="settings-card-head">
+              <span className="settings-card-icon">
+                <Keyboard size={16} />
+              </span>
+              <div>
+                <h2>快捷键</h2>
+                <p>全局操作</p>
+              </div>
+            </div>
+            <div className="shortcut-list">
+              <div>
+                <span>全局搜索</span>
+                <kbd>⌘ K</kbd>
+              </div>
+              <div>
+                <span>关闭详情 / 搜索</span>
+                <kbd>Esc</kbd>
+              </div>
+              <div>
+                <span>批准选中请求</span>
+                <kbd>A</kbd>
+              </div>
+              <div>
+                <span>拒绝选中请求</span>
+                <kbd>D</kbd>
+              </div>
+            </div>
+          </section>
+
+          <section className="settings-card compact about-card">
+            <div className="settings-card-head">
+              <span className="settings-card-icon">
+                <Info size={16} />
+              </span>
+              <div>
+                <h2>关于 AgentDeck</h2>
+                <p>跨平台多 Agent 控制台</p>
+              </div>
+            </div>
+            <p className="about-copy">
+              用一块屏幕替代硬件状态灯：状态、额度、任务、审批与结果，一屏掌握。
+            </p>
+            <div className="about-badges">
+              <span><Sparkles size={11} /> 本地优先</span>
+              <span><ShieldCheck size={11} /> 无遥测</span>
+              <span><Monitor size={11} /> Win / macOS / Linux</span>
+            </div>
+            <button type="button" className="button button-quiet full" onClick={() => onToast("当前已是最新版本")}>
+              <RefreshCw size={13} /> 检查更新
+            </button>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

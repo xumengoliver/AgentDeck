@@ -1,0 +1,140 @@
+# AgentDeck 架构
+
+## 目标
+
+用一个本地进程把多个 AI Agent 的会话状态统一起来，对 UI 暴露一份稳定的数据模型，同时保持对每个 Agent 数据格式的容错。
+
+核心设计原则：
+
+1. **官方事件优先，文件解析兜底**：有 hooks / 本地 API 的工具优先走事件；没有的才尾随本地文件。
+2. **读取与展示分离**：适配器只产出 `Agent`，状态机与事件 diff 在聚合层完成，UI 不关心数据来源。
+3. **失败隔离**：单个适配器损坏只让该来源显示「不可用」，不影响其它 Agent。
+4. **控制有边界**：只做「打开目录、停止进程、复制恢复命令、审批」这类轻量动作；共享 Host 不提供停止。
+5. **本地优先**：无账号、无云同步、HTTP 网关只绑回环地址。
+
+---
+
+## 分层
+
+```text
+┌───────────────────────────────────────────────────────────┐
+│ React UI                                                   │
+│  views/ + components/  ← Zustand-free local state          │
+│  deckClient: Tauri invoke / HTTP polling / demo            │
+└──────────────────────────▲────────────────────────────────┘
+                           │ Tauri events (deck://snapshot)
+┌──────────────────────────┴────────────────────────────────┐
+│ AppState (Rust, tokio Mutex)                              │
+│  agents / events / approvals / integrations / settings     │
+│  previous map → event diff → 活动流                        │
+│  oneshot waiters → 审批决策回传                            │
+└──────────▲───────────────────────────────┬────────────────┘
+           │ scan every 3s                  │ axum HTTP
+┌──────────┴────────────────┐   ┌───────────┴──────────────┐
+│ Adapter trait             │   │ Local gateway            │
+│  Claude / Codex / DSH ... │   │  /hooks/{provider}       │
+│  read-only file/SQLite    │   │  /api/v1/events          │
+└──────────▲────────────────┘   │  /statusline/claude      │
+           │                    │  /api/v1/approvals/...   │
+   ~/.claude / ~/.codex / ...   └──────────────────────────┘
+```
+
+## 数据模型
+
+定义在 `src-tauri/src/model.rs`，前端镜像位于 `src/types.ts`：
+
+- `Agent`：一个可观察的 Agent 会话，包含状态、项目、模型、token、上下文、额度、todo、结果、PID、能力边界。
+- `DeckEvent`：统一活动事件，类型为 status/tool/todo/message/result/error/quota/approval/system。
+- `Approval`：需要人工决策的请求，包含风险等级、命令、过期时间。
+- `Integration`：适配器状态与统计。
+- `DashboardSnapshot`：一次完整推送，UI 不需要增量协议。
+
+所有枚举序列化为 snake_case/lowercase，与 TypeScript 联合类型一一对应。
+
+## 扫描循环
+
+`sanner.rs` 每 3 秒（扫描耗时 > 2s 时退避到 4s）：
+
+1. 构造 `ScanContext`（home、app_home、当前时间、settings）。
+2. 依次调用每个 `Adapter::scan`；适配器内部维护文件缓存/增量 offset。
+3. 合并 generic HTTP 事件产生的会话。
+4. 应用 hook overlay（Claude 的实时事件状态优先于文件推断）。
+5. 合并为 `agents`，按状态优先级与更新时间排序。
+6. 与上一轮 `previous` diff，生成状态/工具/todo/结果/额度事件；去重后进入活动流（最多 240 条）。
+7. 重新计算 `Integration` 统计，向 Tauri 前端 emit `deck://snapshot`。
+
+适配器失败不会 panic：所有解析层均跳过非法行或返回空结果。
+
+## Claude Code 的实时增强
+
+只有 Claude Code 支持自动安装：
+
+- `~/.agentdeck/bin/agentdeck-hook`：把 hooks stdin 转发到 `POST /hooks/claude`。
+- `settings.json` 合并 10 类事件：SessionStart、UserPromptSubmit、PreToolUse、PostToolUse、PostToolUseFailure、Notification、Stop、SubagentStop、StopFailure、SessionEnd。
+- `~/.agentdeck/bin/agentdeck-statusline`：如果用户没有 statusLine，安装 wrapper，把官方状态栏 JSON 转发至 `/statusline/claude`，提供 cost、context、5h/7d 额度。
+- 安装前备份 settings 到 `~/.agentdeck/backups/`；卸载时只移除带 `agentdeck-hook` / `agentdeck-statusline` 标记的条目。
+- 端口修改后，下次启动会自动重写脚本中的网关端口（`integrations::sync_ports`）。
+
+## 审批流程
+
+```text
+Claude PreToolUse hook
+        │ stdin JSON
+        ▼
+agentdeck-hook ──POST──▶ /hooks/claude
+                              │
+                     approval_mode == ask?
+                     敏感工具（Bash/Write/Edit...）
+                              │
+                              ▼
+                    创建 Approval + oneshot waiter
+                    等待最多 55 秒 ◀──── UI / HTTP resolve
+                              │
+                     allow/deny JSON 回传 hook
+```
+
+- 55 秒超时或 App 退出 → hook 快速失败，Claude 回退到自己的权限流程（fail-open）。
+- 高风险命令（`rm -rf`、`sudo`、force push 等）单独标红。
+- 批准/拒绝都会写活动事件，方便审计。
+- 审批逻辑也可以由脚本通过本地 HTTP API 完成，便于自动化。
+
+## 控制边界
+
+| 动作 | 实现 | 安全策略 |
+| --- | --- | --- |
+| 打开目录 | `open` crate（macOS `open` / Windows explorer / Linux xdg-open） | 只打开本地已存在路径 |
+| 停止 | `sysinfo` 终止进程 | 仅对 `capabilities.stop=true` 的会话；要求 PID 存活；Claude 额外校验进程名 |
+| 审批 | oneshot 回传 | 仅 hook 等待中的请求；过期/已处理不会重复响应 |
+| 恢复 | 生成恢复命令复制到剪贴板 | 不自动注入终端 |
+| 暂停/恢复 | 当前版本不注入 PTY，返回不支持 | 避免误杀或冻结共享进程 |
+
+## 数据位置
+
+| 路径 | 内容 |
+| --- | --- |
+| `~/.agentdeck/settings.json` | 本地设置 |
+| `~/.agentdeck/bin/` | 自动生成的 hook/statusline 脚本 |
+| `~/.agentdeck/backups/` | Claude settings 备份 |
+| `~/.agentdeck/statusline/claude/` | 最近一次 statusLine 快照 |
+| `~/.agentdeck/integrations/claude.json` | 安装元数据 |
+
+各 Agent 的原始数据始终保持在其原位置，AgentDeck 只读。
+
+## 新增适配器
+
+1. 在 `src-tauri/src/adapters/` 新建模块，实现 `Adapter`：
+   ```rust
+   fn provider(&self) -> ProviderId;
+   fn scan(&mut self, ctx: &ScanContext) -> AdapterOutput;
+   ```
+2. 返回 `AdapterOutput { agents, status, note }`；`Agent` 的 `id` 使用 `provider:session_id`（聚合层会兜底重写）。
+3. 防御式解析，缺失目录返回 `NotInstalled`，不要 panic。
+4. 在 `adapters/mod.rs` 注册；补 2-3 个解析/状态单测。
+5. 在 `ProviderId`、`PROVIDERS`（前端）与支持矩阵文档中补名称、颜色和说明。
+
+## 测试策略
+
+- Rust：每个适配器至少覆盖「正常解析 + 防御式空数据 + 缺失目录」；`cargo test --lib`。
+- 聚合层：事件 diff、风险判断、generic 接入、审批状态。
+- 前端：`pnpm typecheck` + `pnpm build`；UI 以演示数据做回归截图（`docs/screenshots`）。
+- 端到端：本地网关真实 HTTP 请求验证事件接入、审批等待与放行（开发时已手动验收）。

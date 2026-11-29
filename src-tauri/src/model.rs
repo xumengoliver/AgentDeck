@@ -1,0 +1,624 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+pub const APP_VERSION: &str = "0.1.0";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderId {
+    Claude,
+    Codex,
+    Dsh,
+    Opencode,
+    Gemini,
+    Zcode,
+    Cursor,
+    Generic,
+}
+
+impl ProviderId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Dsh => "dsh",
+            Self::Opencode => "opencode",
+            Self::Gemini => "gemini",
+            Self::Zcode => "zcode",
+            Self::Cursor => "cursor",
+            Self::Generic => "generic",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex CLI",
+            Self::Dsh => "DeepSeek Harness",
+            Self::Opencode => "OpenCode",
+            Self::Gemini => "Gemini CLI",
+            Self::Zcode => "ZCode",
+            Self::Cursor => "Cursor",
+            Self::Generic => "通用 Agent",
+        }
+    }
+
+    pub fn vendor(self) -> &'static str {
+        match self {
+            Self::Claude => "Anthropic",
+            Self::Codex => "OpenAI",
+            Self::Dsh => "DeepSeek",
+            Self::Opencode => "OpenCode",
+            Self::Gemini => "Google",
+            Self::Zcode => "Z.ai",
+            Self::Cursor => "Anysphere",
+            Self::Generic => "AgentDeck",
+        }
+    }
+
+    pub fn tagline(self) -> &'static str {
+        match self {
+            Self::Claude => "Hooks + 会话 JSONL + statusLine",
+            Self::Codex => "rollout JSONL + 额度快照",
+            Self::Dsh => "会话投影 + 事件日志",
+            Self::Opencode => "本地 SQLite + HTTP 事件",
+            Self::Gemini => "Hooks + JSONL 会话",
+            Self::Zcode => "只读 SQLite + 运行态表",
+            Self::Cursor => "Hooks + transcript（实验性）",
+            Self::Generic => "HTTP / Hook 通用上报",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Claude => {
+                "通过官方 hooks 实时接收会话与工具事件，读取 transcript 获取 token、任务与结果；可选 statusLine 采集额度与成本。"
+            }
+            Self::Codex => {
+                "尾随 ~/.codex/sessions 下的 rollout 事件，读取 token_count 与 rate_limits，展示 5 小时与周额度。"
+            }
+            Self::Dsh => {
+                "读取 DSH 的会话投影缓存与持久化事件日志，展示 turn、任务、token、审批与子代理状态。"
+            }
+            Self::Opencode => {
+                "只读读取 OpenCode 本地 SQLite，发现会话、消息、todo、成本与模型信息；服务运行时自动判定活跃。"
+            }
+            Self::Gemini => {
+                "解析 ~/.gemini/tmp 下的 append-only 会话日志，结合文件活跃度推断状态；额度不落盘。"
+            }
+            Self::Zcode => {
+                "只读读取 ZCode CLI 的 SQLite 数据库，通过 session_runtime_presence 与 model_usage 判断权威运行态。"
+            }
+            Self::Cursor => {
+                "计划通过 Cursor hooks 获取 conversation 与 tool 事件；当前版本仅展示检测状态，不读取本地 IDE 数据。"
+            }
+            Self::Generic => {
+                "任何 Agent 都可以向本地网关 POST 标准化事件，接入自研 Agent、脚本或其它 CLI 工具。"
+            }
+        }
+    }
+
+    pub fn docs_url(self) -> &'static str {
+        match self {
+            Self::Claude => "https://code.claude.com/docs/en/hooks",
+            Self::Codex => "https://github.com/openai/codex",
+            Self::Dsh => "https://deepseek.com",
+            Self::Opencode => "https://opencode.ai/docs",
+            Self::Gemini => "https://geminicli.com/docs",
+            Self::Zcode => "https://z.ai",
+            Self::Cursor => "https://cursor.com/docs",
+            Self::Generic => "https://github.com/agentdeck",
+        }
+    }
+
+    pub fn accent(self) -> &'static str {
+        match self {
+            Self::Claude => "#d97757",
+            Self::Codex => "#19b894",
+            Self::Dsh => "#5b8dff",
+            Self::Opencode => "#a78bfa",
+            Self::Gemini => "#6e8bff",
+            Self::Zcode => "#f0b429",
+            Self::Cursor => "#cbd5e1",
+            Self::Generic => "#34d399",
+        }
+    }
+
+    pub fn installable(self) -> bool {
+        matches!(self, Self::Claude)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStatus {
+    Working,
+    Approval,
+    Waiting,
+    Idle,
+    Error,
+    Paused,
+    Offline,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsage {
+    pub input: u64,
+    pub output: u64,
+    pub cached: u64,
+    pub total: u64,
+}
+
+impl TokenUsage {
+    pub fn new(input: u64, output: u64, cached: u64) -> Self {
+        Self {
+            input,
+            output,
+            cached,
+            total: input.saturating_add(output).saturating_add(cached),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextUsage {
+    pub used_pct: f32,
+    pub used_tokens: u64,
+    pub window: u64,
+}
+
+impl ContextUsage {
+    pub fn from_tokens(used_tokens: u64, window: u64) -> Self {
+        let used_pct = if window == 0 {
+            0.0
+        } else {
+            ((used_tokens as f64 / window as f64) * 100.0).clamp(0.0, 100.0) as f32
+        };
+        Self {
+            used_pct: (used_pct * 10.0).round() / 10.0,
+            used_tokens,
+            window,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuotaKind {
+    Session,
+    Weekly,
+    Credits,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaWindow {
+    pub id: String,
+    pub label: String,
+    pub used_pct: f32,
+    pub resets_at: Option<String>,
+    pub detail: Option<String>,
+    pub kind: QuotaKind,
+}
+
+impl QuotaWindow {
+    pub fn new(id: &str, label: &str, used_pct: f32, kind: QuotaKind) -> Self {
+        Self {
+            id: id.to_string(),
+            label: label.to_string(),
+            used_pct: (used_pct.clamp(0.0, 100.0) * 10.0).round() / 10.0,
+            resets_at: None,
+            detail: None,
+            kind,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Todo {
+    pub id: String,
+    pub text: String,
+    pub status: TodoStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCapabilities {
+    pub stop: bool,
+    pub approve: bool,
+    pub open_folder: bool,
+    pub resume: bool,
+    pub message: bool,
+    pub focus: bool,
+}
+
+impl Default for AgentCapabilities {
+    fn default() -> Self {
+        Self {
+            stop: false,
+            approve: false,
+            open_folder: true,
+            resume: true,
+            message: false,
+            focus: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSource {
+    Live,
+    History,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    pub id: String,
+    pub provider: ProviderId,
+    pub session_id: String,
+    pub name: String,
+    pub status: AgentStatus,
+    pub activity: String,
+    pub project: String,
+    pub project_path: String,
+    pub model: String,
+    pub started_at: String,
+    pub updated_at: String,
+    pub tokens: TokenUsage,
+    pub context: ContextUsage,
+    pub cost_usd: Option<f64>,
+    pub quota: Vec<QuotaWindow>,
+    pub todos: Vec<Todo>,
+    pub progress_pct: u32,
+    pub tool_calls: u32,
+    pub last_tool: Option<String>,
+    pub last_result: Option<String>,
+    pub pid: Option<u32>,
+    pub source: AgentSource,
+    pub capabilities: AgentCapabilities,
+    pub muted: bool,
+    pub error: Option<String>,
+    pub transcript_path: Option<String>,
+    pub resume_command: Option<String>,
+}
+
+impl Agent {
+    pub fn progress_from_todos(todos: &[Todo]) -> u32 {
+        if todos.is_empty() {
+            return 0;
+        }
+        let completed = todos
+            .iter()
+            .filter(|todo| todo.status == TodoStatus::Completed)
+            .count();
+        ((completed as f64 / todos.len() as f64) * 100.0).round() as u32
+    }
+
+    pub fn normalize(&mut self) {
+        self.progress_pct = Self::progress_from_todos(&self.todos);
+        if self.tokens.total == 0 {
+            self.tokens.total = self
+                .tokens
+                .input
+                .saturating_add(self.tokens.output)
+                .saturating_add(self.tokens.cached);
+        }
+        if self.name.trim().is_empty() {
+            self.name = self.project.clone();
+        }
+        if self.project.is_empty() {
+            self.project = self
+                .project_path
+                .rsplit('/')
+                .next()
+                .unwrap_or("workspace")
+                .to_string();
+        }
+        self.quota
+            .iter_mut()
+            .for_each(|quota| quota.used_pct = quota.used_pct.clamp(0.0, 100.0));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventKind {
+    Status,
+    Tool,
+    Todo,
+    Message,
+    Result,
+    Error,
+    Quota,
+    Approval,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventLevel {
+    Info,
+    Success,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeckEvent {
+    pub id: String,
+    pub agent_id: String,
+    pub provider: ProviderId,
+    pub kind: EventKind,
+    pub title: String,
+    pub detail: Option<String>,
+    pub at: String,
+    pub level: EventLevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalRisk {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalStatus {
+    Pending,
+    Approved,
+    Denied,
+    Expired,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Approval {
+    pub id: String,
+    pub agent_id: String,
+    pub provider: ProviderId,
+    pub session_id: String,
+    pub tool: String,
+    pub command: String,
+    pub reason: Option<String>,
+    pub risk: ApprovalRisk,
+    pub cwd: String,
+    pub created_at: String,
+    pub expires_at: Option<String>,
+    pub status: ApprovalStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrationStatus {
+    Connected,
+    NeedsSetup,
+    NotInstalled,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Integration {
+    pub id: ProviderId,
+    pub name: String,
+    pub vendor: String,
+    pub tagline: String,
+    pub description: String,
+    pub status: IntegrationStatus,
+    pub sessions: u32,
+    pub events: u32,
+    pub last_event_at: Option<String>,
+    pub installable: bool,
+    pub docs_url: String,
+    pub accent: String,
+    pub note: Option<String>,
+}
+
+impl Integration {
+    pub fn build(provider: ProviderId, status: IntegrationStatus) -> Self {
+        Self {
+            id: provider,
+            name: provider.display_name().to_string(),
+            vendor: provider.vendor().to_string(),
+            tagline: provider.tagline().to_string(),
+            description: provider.description().to_string(),
+            status,
+            sessions: 0,
+            events: 0,
+            last_event_at: None,
+            installable: provider.installable(),
+            docs_url: provider.docs_url().to_string(),
+            accent: provider.accent().to_string(),
+            note: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalMode {
+    Ask,
+    Auto,
+    Off,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub port: u16,
+    pub approval_mode: ApprovalMode,
+    pub notifications: bool,
+    pub sound: bool,
+    pub launch_at_login: bool,
+    pub demo_mode: bool,
+    pub retention_days: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            port: 47823,
+            approval_mode: ApprovalMode::Ask,
+            notifications: true,
+            sound: false,
+            launch_at_login: false,
+            demo_mode: false,
+            retention_days: 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub running: bool,
+    pub host: String,
+    pub port: u16,
+    pub version: String,
+    pub uptime_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardSnapshot {
+    pub agents: Vec<Agent>,
+    pub events: Vec<DeckEvent>,
+    pub approvals: Vec<Approval>,
+    pub integrations: Vec<Integration>,
+    pub settings: Settings,
+    pub server: ServerInfo,
+    pub updated_at: String,
+    pub demo: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlAction {
+    Stop,
+    Pause,
+    Resume,
+    OpenFolder,
+    Focus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlRequest {
+    pub agent_id: String,
+    pub action: ControlAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalDecisionKind {
+    Approved,
+    Denied,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalDecision {
+    pub approval_id: String,
+    pub decision: ApprovalDecisionKind,
+    pub remember: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlResult {
+    pub ok: bool,
+    pub message: String,
+}
+
+impl ControlResult {
+    pub fn ok(message: impl Into<String>) -> Self {
+        Self {
+            ok: true,
+            message: message.into(),
+        }
+    }
+
+    pub fn err(message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            message: message.into(),
+        }
+    }
+}
+
+/// A generic event accepted by the local HTTP ingestion API.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestEvent {
+    #[serde(default)]
+    pub provider: Option<ProviderId>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub event: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub tokens: Option<TokenUsage>,
+    #[serde(default)]
+    pub context: Option<ContextUsage>,
+    #[serde(default)]
+    pub last_result: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub todos: Option<Vec<Todo>>,
+    #[serde(default)]
+    pub quota: Option<Vec<QuotaWindow>>,
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub progress_pct: Option<u32>,
+}
+
+/// Extra raw hook payload preserved for provider-specific handling.
+#[derive(Debug, Clone, Default)]
+pub struct HookOverlay {
+    pub status: Option<AgentStatus>,
+    pub activity: Option<String>,
+    pub last_tool: Option<String>,
+    pub last_result: Option<String>,
+    pub error: Option<String>,
+    pub model: Option<String>,
+    pub name: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub context: Option<ContextUsage>,
+    pub quota: Vec<QuotaWindow>,
+    pub tokens: Option<TokenUsage>,
+    pub updated_at: Option<String>,
+    pub extra: HashMap<String, serde_json::Value>,
+}

@@ -1,0 +1,148 @@
+use crate::control;
+use crate::model::*;
+use crate::state::SharedState;
+use crate::util;
+use tauri::State;
+
+#[tauri::command]
+pub async fn get_snapshot(state: State<'_, SharedState>) -> Result<DashboardSnapshot, String> {
+    state.note_snapshot_read();
+    Ok(state.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn refresh(state: State<'_, SharedState>) -> Result<DashboardSnapshot, String> {
+    Ok(state.scan_and_emit().await)
+}
+
+#[tauri::command]
+pub async fn control_agent(
+    state: State<'_, SharedState>,
+    request: ControlRequest,
+) -> Result<ControlResult, String> {
+    Ok(control::control(&state, request).await)
+}
+
+#[tauri::command]
+pub async fn resolve_approval(
+    state: State<'_, SharedState>,
+    decision: ApprovalDecision,
+) -> Result<ControlResult, String> {
+    let resolved = {
+        let mut inner = state.inner.lock().await;
+        inner.resolve_approval(&decision.approval_id, decision.decision)
+    };
+    let Some(approval) = resolved else {
+        return Ok(ControlResult::err("审批请求不存在或已被处理"));
+    };
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(match approval.status {
+        ApprovalStatus::Approved => "已批准，Agent 将继续执行",
+        ApprovalStatus::Denied => "已拒绝该操作",
+        _ => "审批请求已处理",
+    }))
+}
+
+#[tauri::command]
+pub async fn save_settings(
+    state: State<'_, SharedState>,
+    settings: Settings,
+) -> Result<ControlResult, String> {
+    if settings.port < 1024 {
+        return Ok(ControlResult::err("端口必须大于 1023"));
+    }
+    let old_port = {
+        let inner = state.inner.lock().await;
+        inner.settings.port
+    };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.settings = settings.clone();
+        if let Err(error) = inner.save_settings() {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    if old_port != settings.port {
+        Ok(ControlResult::ok(format!(
+            "设置已保存。端口从 {old_port} 改为 {}，重启 AgentDeck 后生效",
+            settings.port
+        )))
+    } else {
+        Ok(ControlResult::ok("设置已保存"))
+    }
+}
+
+#[tauri::command]
+pub async fn install_integration(
+    state: State<'_, SharedState>,
+    provider: ProviderId,
+) -> Result<ControlResult, String> {
+    let (home, app_home, port, settings) = {
+        let inner = state.inner.lock().await;
+        (
+            inner.home.clone(),
+            inner.app_home.clone(),
+            inner.settings.port,
+            inner.settings.clone(),
+        )
+    };
+    let ctx = crate::adapter::InstallContext::new(home, app_home, port, settings);
+    let result = crate::integrations::install(provider, &ctx);
+    state.scan_and_emit().await;
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn uninstall_integration(
+    state: State<'_, SharedState>,
+    provider: ProviderId,
+) -> Result<ControlResult, String> {
+    let (home, app_home, port, settings) = {
+        let inner = state.inner.lock().await;
+        (
+            inner.home.clone(),
+            inner.app_home.clone(),
+            inner.settings.port,
+            inner.settings.clone(),
+        )
+    };
+    let ctx = crate::adapter::InstallContext::new(home, app_home, port, settings);
+    let result = crate::integrations::uninstall(provider, &ctx);
+    state.scan_and_emit().await;
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn open_path(path: String) -> Result<ControlResult, String> {
+    Ok(control::open_folder(&path))
+}
+
+#[tauri::command]
+pub async fn clear_events(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    {
+        let mut inner = state.inner.lock().await;
+        inner.events.clear();
+        inner.previous.clear();
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("活动记录已清空"))
+}
+
+#[tauri::command]
+pub async fn get_app_home(state: State<'_, SharedState>) -> Result<String, String> {
+    let inner = state.inner.lock().await;
+    Ok(inner.app_home.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn reveal_data_dir(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    let path = {
+        let inner = state.inner.lock().await;
+        inner.app_home.clone()
+    };
+    if let Err(error) = util::ensure_dir(&path) {
+        return Ok(ControlResult::err(format!("无法创建数据目录：{error}")));
+    }
+    Ok(control::open_folder(&path.to_string_lossy()))
+}

@@ -1,0 +1,198 @@
+export type ProviderId =
+  | "claude"
+  | "codex"
+  | "dsh"
+  | "opencode"
+  | "gemini"
+  | "zcode"
+  | "cursor"
+  | "generic";
+
+export type AgentStatus =
+  | "working"
+  | "waiting"
+  | "approval"
+  | "idle"
+  | "error"
+  | "paused"
+  | "offline";
+
+export type EventKind =
+  | "status"
+  | "tool"
+  | "todo"
+  | "message"
+  | "result"
+  | "error"
+  | "quota"
+  | "approval"
+  | "system";
+
+export type EventLevel = "info" | "success" | "warn" | "error";
+
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cached: number;
+  total: number;
+}
+
+export interface ContextUsage {
+  usedPct: number;
+  usedTokens: number;
+  window: number;
+}
+
+export interface QuotaWindow {
+  id: string;
+  label: string;
+  usedPct: number;
+  resetsAt?: string | null;
+  detail?: string | null;
+  kind: "session" | "weekly" | "credits" | "unknown";
+}
+
+export type TodoStatus = "pending" | "in_progress" | "completed";
+
+export interface Todo {
+  id: string;
+  text: string;
+  status: TodoStatus;
+}
+
+export interface AgentCapabilities {
+  stop: boolean;
+  approve: boolean;
+  openFolder: boolean;
+  resume: boolean;
+  message: boolean;
+  focus: boolean;
+}
+
+export interface Agent {
+  id: string;
+  provider: ProviderId;
+  sessionId: string;
+  name: string;
+  status: AgentStatus;
+  activity: string;
+  project: string;
+  projectPath: string;
+  model: string;
+  startedAt: string;
+  updatedAt: string;
+  tokens: TokenUsage;
+  context: ContextUsage;
+  costUsd: number | null;
+  quota: QuotaWindow[];
+  todos: Todo[];
+  progressPct: number;
+  toolCalls: number;
+  lastTool: string | null;
+  lastResult: string | null;
+  pid: number | null;
+  source: "live" | "history" | "demo";
+  capabilities: AgentCapabilities;
+  muted: boolean;
+  error: string | null;
+  transcriptPath: string | null;
+  resumeCommand: string | null;
+}
+
+export interface DeckEvent {
+  id: string;
+  agentId: string;
+  provider: ProviderId;
+  kind: EventKind;
+  title: string;
+  detail: string | null;
+  at: string;
+  level: EventLevel;
+}
+
+export type ApprovalRisk = "low" | "medium" | "high";
+export type ApprovalStatus = "pending" | "approved" | "denied" | "expired";
+
+export interface Approval {
+  id: string;
+  agentId: string;
+  provider: ProviderId;
+  sessionId: string;
+  tool: string;
+  command: string;
+  reason: string | null;
+  risk: ApprovalRisk;
+  cwd: string;
+  createdAt: string;
+  expiresAt: string | null;
+  status: ApprovalStatus;
+}
+
+export type IntegrationStatus =
+  | "connected"
+  | "needs_setup"
+  | "not_installed"
+  | "unsupported";
+
+export interface Integration {
+  id: ProviderId;
+  name: string;
+  vendor: string;
+  tagline: string;
+  description: string;
+  status: IntegrationStatus;
+  sessions: number;
+  events: number;
+  lastEventAt: string | null;
+  installable: boolean;
+  docsUrl: string;
+  accent: string;
+  note: string | null;
+}
+
+export interface DeckSettings {
+  port: number;
+  approvalMode: "ask" | "auto" | "off";
+  notifications: boolean;
+  sound: boolean;
+  launchAtLogin: boolean;
+  demoMode: boolean;
+  retentionDays: number;
+}
+
+export interface ServerInfo {
+  running: boolean;
+  host: string;
+  port: number;
+  version: string;
+  uptimeSec: number;
+}
+
+export interface DashboardSnapshot {
+  agents: Agent[];
+  events: DeckEvent[];
+  approvals: Approval[];
+  integrations: Integration[];
+  settings: DeckSettings;
+  server: ServerInfo;
+  updatedAt: string;
+  demo: boolean;
+}
+
+export type ControlAction = "stop" | "pause" | "resume" | "open_folder" | "focus";
+
+export interface ControlRequest {
+  agentId: string;
+  action: ControlAction;
+}
+
+export interface ControlResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface ApprovalDecision {
+  approvalId: string;
+  decision: "approved" | "denied";
+  remember?: boolean;
+}

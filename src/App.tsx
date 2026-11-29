@@ -1,0 +1,362 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Agent, Approval, DashboardSnapshot, DeckSettings, Integration, ProviderId } from "./types";
+import { deck } from "./lib/deckClient";
+import { TopBar } from "./components/TopBar";
+import { Sidebar, type ViewId } from "./components/Sidebar";
+import { AgentDetail } from "./components/AgentDetail";
+import { CommandPalette } from "./components/CommandPalette";
+import { Toasts, type ToastItem } from "./components/Toasts";
+import { Overview } from "./views/Overview";
+import { Sessions } from "./views/Sessions";
+import { Approvals } from "./views/Approvals";
+import { Activity } from "./views/Activity";
+import { Integrations } from "./views/Integrations";
+import { Settings } from "./views/Settings";
+
+export default function App() {
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<ViewId>("overview");
+  const [activeProvider, setActiveProvider] = useState<ProviderId | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [focusApprovalId, setFocusApprovalId] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const toast = useCallback((message: string, tone: ToastItem["tone"] = "info") => {
+    const id = Date.now() + Math.random();
+    setToasts((current) => [...current, { id, message, tone }].slice(-4));
+    window.setTimeout(() => {
+      setToasts((current) => current.filter((item) => item.id !== id));
+    }, 3_800);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((current) => current.filter((item) => item.id !== id));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
+    (async () => {
+      try {
+        const initial = await deck.getSnapshot();
+        if (cancelled) return;
+        setSnapshot(initial);
+        unsubscribe = await deck.subscribe((next) => {
+          if (!cancelled) setSnapshot(next);
+        });
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen((current) => !current);
+      }
+      if (event.key === "Escape") {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const next = await deck.refresh();
+      setSnapshot(next);
+      toast("数据已刷新", "success");
+    } catch (cause) {
+      toast(`刷新失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+    } finally {
+      window.setTimeout(() => setRefreshing(false), 500);
+    }
+  }, [toast]);
+
+  const openAgent = useCallback((agent: Agent) => {
+    setSelectedAgentId(agent.id);
+  }, []);
+
+  const openAgentById = useCallback(
+    (agentId: string) => {
+      const agent = snapshot?.agents.find((item) => item.id === agentId);
+      if (agent) setSelectedAgentId(agent.id);
+    },
+    [snapshot]
+  );
+
+  const navigate = useCallback((next: ViewId) => {
+    setView(next);
+    if (next === "approvals") setFocusApprovalId(null);
+  }, []);
+
+  const openApproval = useCallback((approval: Approval) => {
+    setFocusApprovalId(approval.id);
+    setView("approvals");
+  }, []);
+
+  const control = useCallback(
+    async (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => {
+      try {
+        const result =
+          action === "open_folder"
+            ? await deck.openPath(agent.projectPath)
+            : await deck.control({ agentId: agent.id, action });
+        toast(result.message, result.ok ? "success" : "error");
+      } catch (cause) {
+        toast(`操作失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      }
+    },
+    [toast]
+  );
+
+  const resolveApproval = useCallback(
+    async (approval: Approval, decision: "approved" | "denied") => {
+      try {
+        const result = await deck.resolveApproval({ approvalId: approval.id, decision });
+        toast(result.message, result.ok ? (decision === "approved" ? "success" : "warn") : "error");
+        const next = await deck.refresh();
+        setSnapshot(next);
+      } catch (cause) {
+        toast(`审批失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      }
+    },
+    [toast]
+  );
+
+  const saveSettings = useCallback(
+    async (settings: DeckSettings) => {
+      try {
+        const result = await deck.saveSettings(settings);
+        toast(result.message, result.ok ? "success" : "error");
+        const next = await deck.refresh();
+        setSnapshot(next);
+      } catch (cause) {
+        toast(`保存失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      }
+    },
+    [toast]
+  );
+
+  const toggleDemo = useCallback(
+    async (enabled?: boolean) => {
+      const nextValue = enabled ?? !(snapshot?.demo ?? false);
+      if (!("__TAURI_INTERNALS__" in window) && !nextValue) {
+        toast("浏览器预览始终使用演示数据；桌面版可切换实时数据", "warn");
+        return;
+      }
+      try {
+        deck.setDemoMode(nextValue);
+        const next = await deck.getSnapshot();
+        setSnapshot(next);
+        toast(nextValue ? "已切换到演示数据" : "已切换到实时数据", "success");
+      } catch (cause) {
+        toast(`切换失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      }
+    },
+    [snapshot?.demo, toast]
+  );
+
+  const installIntegration = useCallback(
+    async (integration: Integration) => {
+      try {
+        const result = await deck.installIntegration(integration);
+        toast(result.message, result.ok ? "success" : "error");
+        const next = await deck.refresh();
+        setSnapshot(next);
+      } catch (cause) {
+        toast(`接入失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      }
+    },
+    [toast]
+  );
+
+  const uninstallIntegration = useCallback(
+    async (integration: Integration) => {
+      try {
+        const result = await deck.uninstallIntegration(integration);
+        toast(result.message, result.ok ? "success" : "error");
+        const next = await deck.refresh();
+        setSnapshot(next);
+      } catch (cause) {
+        toast(`移除失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      }
+    },
+    [toast]
+  );
+
+  const openPath = useCallback(
+    async (path: string) => {
+      try {
+        const result = await deck.openPath(path);
+        toast(result.message, result.ok ? "success" : "error");
+      } catch (cause) {
+        toast(`打开目录失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+      }
+    },
+    [toast]
+  );
+
+  const clearEvents = useCallback(async () => {
+    try {
+      const result = await deck.clearEvents();
+      toast(result.message, result.ok ? "success" : "error");
+      const next = await deck.refresh();
+      setSnapshot(next);
+    } catch (cause) {
+      toast(`清空失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+    }
+  }, [toast]);
+
+  const selectedAgent = useMemo(
+    () => snapshot?.agents.find((agent) => agent.id === selectedAgentId) ?? null,
+    [snapshot?.agents, selectedAgentId]
+  );
+
+  if (error) {
+    return (
+      <div className="fatal-screen">
+        <div className="fatal-card">
+          <span className="fatal-mark">!</span>
+          <h1>无法连接本地 Agent 网关</h1>
+          <p>{error}</p>
+          <div className="fatal-actions">
+            <button type="button" className="button button-primary" onClick={() => window.location.reload()}>
+              重试连接
+            </button>
+            <button type="button" className="button button-ghost" onClick={() => toggleDemo(true)}>
+              使用演示数据
+            </button>
+          </div>
+          <span className="fatal-hint">请确认 AgentDeck 桌面应用正在运行。浏览器预览请直接访问演示模式。</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!snapshot) {
+    return (
+      <div className="loading-screen">
+        <div className="loading-brand">
+          <span className="loading-mark" />
+          <span className="loading-name">AgentDeck</span>
+        </div>
+        <span className="loading-text">正在连接本地 Agent 网关…</span>
+        <div className="loading-bar">
+          <span />
+        </div>
+      </div>
+    );
+  }
+
+  const pendingCount = snapshot.approvals.filter((approval) => approval.status === "pending").length;
+
+  return (
+    <div className="app-shell">
+      <div className="ambient ambient-one" />
+      <div className="ambient ambient-two" />
+      <TopBar
+        snapshot={snapshot}
+        refreshing={refreshing}
+        pendingCount={pendingCount}
+        onRefresh={refresh}
+        onOpenSearch={() => setSearchOpen(true)}
+        onOpenNotifications={() => setView("approvals")}
+      />
+      <div className="app-body">
+        <Sidebar
+          view={view}
+          snapshot={snapshot}
+          activeProvider={activeProvider}
+          onNavigate={navigate}
+          onProvider={(provider) => {
+            setActiveProvider(provider);
+            setView("overview");
+          }}
+        />
+        <main className="main-scroll">
+          {view === "overview" && (
+            <Overview
+              snapshot={snapshot}
+              activeProvider={activeProvider}
+              onClearProvider={() => setActiveProvider(null)}
+              onOpenAgent={openAgent}
+              onControl={control}
+              onNavigate={navigate}
+              onOpenApproval={openApproval}
+              onTryDemo={() => void toggleDemo(true)}
+            />
+          )}
+          {view === "sessions" && (
+            <Sessions snapshot={snapshot} onOpenAgent={openAgent} onControl={control} />
+          )}
+          {view === "approvals" && (
+            <Approvals
+              snapshot={snapshot}
+              onResolve={resolveApproval}
+              onOpenAgent={openAgentById}
+              focusId={focusApprovalId}
+            />
+          )}
+          {view === "activity" && (
+            <Activity snapshot={snapshot} onOpenAgent={openAgent} onClear={clearEvents} />
+          )}
+          {view === "integrations" && (
+            <Integrations
+              snapshot={snapshot}
+              onInstall={installIntegration}
+              onUninstall={uninstallIntegration}
+              onCopy={(message) => toast(message, "success")}
+              onOpenPath={openPath}
+            />
+          )}
+          {view === "settings" && (
+            <Settings
+              snapshot={snapshot}
+              onSave={saveSettings}
+              onToggleDemo={(enabled) => void toggleDemo(enabled)}
+              onOpenPath={openPath}
+              onClearEvents={() => void clearEvents()}
+              onToast={toast}
+            />
+          )}
+        </main>
+      </div>
+
+      {selectedAgent && (
+        <AgentDetail
+          agent={selectedAgent}
+          approvals={snapshot.approvals}
+          events={snapshot.events}
+          onClose={() => setSelectedAgentId(null)}
+          onControl={control}
+          onResolve={resolveApproval}
+          onCopy={(message) => toast(message, "success")}
+        />
+      )}
+
+      <CommandPalette
+        open={searchOpen}
+        snapshot={snapshot}
+        onClose={() => setSearchOpen(false)}
+        onAgent={openAgent}
+        onNavigate={navigate}
+        onRefresh={() => void refresh()}
+        onToggleDemo={() => void toggleDemo()}
+      />
+
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}

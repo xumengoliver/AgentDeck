@@ -1,0 +1,347 @@
+import type {
+  ApprovalDecision,
+  ControlRequest,
+  ControlResult,
+  DashboardSnapshot,
+  DeckSettings,
+  Integration
+} from "../types";
+import { demoSnapshot } from "../demo/demoSnapshot";
+
+const DEMO_KEY = "agentdeck:demo";
+const HTTP_API = "/agentdeck-api";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function prefersHttpLive(): boolean {
+  if (isTauriRuntime()) return false;
+  return new URLSearchParams(window.location.search).get("source") === "live";
+}
+
+function prefersDemo(): boolean {
+  if (prefersHttpLive()) return false;
+  if (!isTauriRuntime()) return true;
+  if (new URLSearchParams(window.location.search).has("demo")) return true;
+  try {
+    return window.localStorage.getItem(DEMO_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+type Listener = (snapshot: DashboardSnapshot) => void;
+
+class DeckClient {
+  private listeners = new Set<Listener>();
+  private demo = prefersDemo();
+  private httpLive = prefersHttpLive();
+  private state: DashboardSnapshot = clone(demoSnapshot);
+  private timer: number | null = null;
+  private tick = 0;
+  private initialized = false;
+
+  get isDemo(): boolean {
+    return this.demo;
+  }
+
+  async getSnapshot(): Promise<DashboardSnapshot> {
+    if (this.demo) {
+      if (!this.initialized) {
+        this.initialized = true;
+        this.startDemoLoop();
+      }
+      const snapshot = clone(this.state);
+      if (new URLSearchParams(window.location.search).has("empty")) {
+        snapshot.agents = [];
+        snapshot.approvals = [];
+        snapshot.events = [];
+      }
+      return snapshot;
+    }
+    if (this.httpLive) {
+      const response = await fetch(`${HTTP_API}/api/v1/state`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`本地网关返回 ${response.status}`);
+      const snapshot = (await response.json()) as DashboardSnapshot;
+      return { ...snapshot, demo: false, settings: { ...snapshot.settings, demoMode: false } };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    const snapshot = await invoke<DashboardSnapshot>("get_snapshot");
+    return { ...snapshot, demo: false, settings: { ...snapshot.settings, demoMode: false } };
+  }
+
+  async subscribe(listener: Listener): Promise<() => void> {
+    this.listeners.add(listener);
+    if (this.httpLive) {
+      const timer = window.setInterval(() => {
+        void this.getSnapshot()
+          .then((snapshot) => listener(snapshot))
+          .catch(() => undefined);
+      }, 3_000);
+      return () => {
+        this.listeners.delete(listener);
+        window.clearInterval(timer);
+      };
+    }
+    if (!this.demo) {
+      const { listen } = await import("@tauri-apps/api/event");
+      const unlisten = await listen<DashboardSnapshot>("deck://snapshot", (event) => {
+        listener({ ...event.payload, demo: false, settings: { ...event.payload.settings, demoMode: false } });
+      });
+      return () => {
+        this.listeners.delete(listener);
+        unlisten();
+      };
+    }
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    const snapshot = clone(this.state);
+    this.listeners.forEach((listener) => listener(snapshot));
+  }
+
+  private startDemoLoop(): void {
+    if (this.timer != null) window.clearInterval(this.timer);
+    this.timer = window.setInterval(() => {
+      this.tick += 1;
+      const working = this.state.agents.filter((agent) => agent.status === "working");
+      if (!working.length) return;
+      const agent = working[this.tick % working.length];
+      agent.updatedAt = new Date().toISOString();
+      agent.tokens.output += 180 + ((this.tick * 137) % 420);
+      agent.tokens.total += 180 + ((this.tick * 137) % 420);
+      agent.toolCalls += this.tick % 3 === 0 ? 1 : 0;
+      if (this.tick % 4 === 0) {
+        const labels = [
+          "读取测试失败日志",
+          "更新实现并运行局部测试",
+          "检查类型定义",
+          "分析变更影响面"
+        ];
+        agent.activity = labels[this.tick % labels.length];
+        this.state.events.unshift({
+          id: `ev_demo_${Date.now()}`,
+          agentId: agent.id,
+          provider: agent.provider,
+          kind: "tool",
+          title: `${agent.lastTool ?? "tool"} · ${agent.project}`,
+          detail: agent.activity,
+          at: new Date().toISOString(),
+          level: "info"
+        });
+        this.state.events = this.state.events.slice(0, 120);
+      }
+      this.emit();
+    }, 9_000);
+  }
+
+  setDemoMode(enabled: boolean): void {
+    this.demo = enabled || !isTauriRuntime();
+    this.httpLive = false;
+    try {
+      window.localStorage.setItem(DEMO_KEY, enabled ? "1" : "0");
+    } catch {
+      /* storage may be unavailable */
+    }
+    if (this.demo) {
+      this.state = clone(demoSnapshot);
+      this.startDemoLoop();
+      this.emit();
+    }
+  }
+
+  async refresh(): Promise<DashboardSnapshot> {
+    if (this.httpLive) {
+      const snapshot = await this.getSnapshot();
+      this.listeners.forEach((listener) => listener(snapshot));
+      return snapshot;
+    }
+    if (this.demo) {
+      const snapshot = await this.getSnapshot();
+      this.emit();
+      return snapshot;
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    const snapshot = await invoke<DashboardSnapshot>("refresh");
+    return { ...snapshot, demo: false, settings: { ...snapshot.settings, demoMode: false } };
+  }
+
+  async control(request: ControlRequest): Promise<ControlResult> {
+    if (this.demo) return this.controlDemo(request);
+    if (this.httpLive) {
+      return { ok: false, message: "浏览器实时预览为只读模式，控制操作请在桌面 App 中执行" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("control_agent", { request });
+  }
+
+  private controlDemo(request: ControlRequest): ControlResult {
+    const agent = this.state.agents.find((item) => item.id === request.agentId);
+    if (!agent) return { ok: false, message: "未找到该 Agent 会话" };
+    const now = new Date().toISOString();
+    const actionLabel: Record<string, string> = {
+      stop: "已请求停止",
+      pause: "已暂停",
+      resume: "已恢复",
+      open_folder: "已打开项目目录",
+      focus: "已聚焦终端窗口"
+    };
+    switch (request.action) {
+      case "stop":
+        agent.status = "offline";
+        agent.activity = "进程已被终止";
+        agent.updatedAt = now;
+        break;
+      case "pause":
+        agent.status = "paused";
+        agent.activity = "监控与控制已暂停";
+        agent.updatedAt = now;
+        break;
+      case "resume":
+        agent.status = "working";
+        agent.activity = "已恢复运行";
+        agent.updatedAt = now;
+        break;
+      case "open_folder":
+      case "focus":
+        break;
+    }
+    this.state.events.unshift({
+      id: `ev_ctl_${Date.now()}`,
+      agentId: agent.id,
+      provider: agent.provider,
+      kind: "system",
+      title: `${actionLabel[request.action]} · ${agent.project}`,
+      detail: request.action === "stop" ? "进程收到终止信号；会话记录已保留" : null,
+      at: now,
+      level: request.action === "stop" ? "warn" : "info"
+    });
+    this.emit();
+    return { ok: true, message: `${actionLabel[request.action]}：${agent.project}` };
+  }
+
+  async resolveApproval(decision: ApprovalDecision): Promise<ControlResult> {
+    if (this.httpLive) {
+      const response = await fetch(`${HTTP_API}/api/v1/approvals/${decision.approvalId}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision: decision.decision })
+      });
+      if (!response.ok) return { ok: false, message: `审批失败：HTTP ${response.status}` };
+      const next = await this.getSnapshot();
+      this.listeners.forEach((listener) => listener(next));
+      return {
+        ok: true,
+        message: decision.decision === "approved" ? "已批准，Agent 将继续执行" : "已拒绝该操作"
+      };
+    }
+    if (this.demo) {
+      const approval = this.state.approvals.find((item) => item.id === decision.approvalId);
+      if (!approval) return { ok: false, message: "审批请求不存在或已过期" };
+      approval.status = decision.decision;
+      const agent = this.state.agents.find((item) => item.id === approval.agentId);
+      if (agent) {
+        agent.status = decision.decision === "approved" ? "working" : "paused";
+        agent.activity =
+          decision.decision === "approved" ? "审批通过，继续执行任务" : "审批被拒绝，任务已暂停";
+        agent.updatedAt = new Date().toISOString();
+      }
+      this.state.events.unshift({
+        id: `ev_ap_${Date.now()}`,
+        agentId: approval.agentId,
+        provider: approval.provider,
+        kind: "approval",
+        title: decision.decision === "approved" ? "审批通过" : "审批已拒绝",
+        detail: `${approval.tool} · ${approval.command}`,
+        at: new Date().toISOString(),
+        level: decision.decision === "approved" ? "success" : "warn"
+      });
+      this.emit();
+      return {
+        ok: true,
+        message: decision.decision === "approved" ? "已放行，Agent 将继续执行" : "已拒绝该操作"
+      };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("resolve_approval", { decision });
+  }
+
+  async saveSettings(settings: DeckSettings): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) {
+      this.state.settings = { ...settings, demoMode: this.demo };
+      this.emit();
+      return { ok: true, message: "设置已保存（演示模式）" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("save_settings", { settings });
+  }
+
+  async installIntegration(integration: Integration): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) {
+      const target = this.state.integrations.find((item) => item.id === integration.id);
+      if (target) {
+        target.status = "connected";
+        target.note = `${integration.name} 已接入 · 监听中`;
+      }
+      this.emit();
+      return { ok: true, message: `${integration.name} 接入完成（演示）` };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("install_integration", { provider: integration.id });
+  }
+
+  async uninstallIntegration(integration: Integration): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) {
+      const target = this.state.integrations.find((item) => item.id === integration.id);
+      if (target) {
+        target.status = "not_installed";
+        target.note = "接入已移除";
+      }
+      this.emit();
+      return { ok: true, message: `已移除 ${integration.name} 接入（演示）` };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("uninstall_integration", { provider: integration.id });
+  }
+
+  async openPath(path: string): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: true, message: `已打开 ${path}（演示）` };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("open_path", { path });
+  }
+
+  async clearEvents(): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) {
+      this.state.events = [];
+      this.emit();
+      return { ok: true, message: "活动记录已清空" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("clear_events");
+  }
+}
+
+export const deck = new DeckClient();
+
+export function applySnapshotSettings(
+  snapshot: DashboardSnapshot,
+  demo: boolean
+): DashboardSnapshot {
+  return { ...snapshot, demo, settings: { ...snapshot.settings, demoMode: demo } };
+}
+
+export function copyToClipboard(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+  return Promise.resolve();
+}

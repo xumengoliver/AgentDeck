@@ -1,0 +1,970 @@
+use crate::adapter::{Adapter, ScanContext};
+use crate::adapters;
+use crate::model::*;
+use crate::util;
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{oneshot, Mutex};
+
+pub const EVENT_LIMIT: usize = 240;
+pub const APPROVAL_LIMIT: usize = 30;
+
+pub type SharedState = Arc<AppCtx>;
+
+pub struct AppCtx {
+    pub app: AppHandle,
+    pub started: Instant,
+    pub inner: Mutex<AppState>,
+    pub snapshot_reads: AtomicU64,
+}
+
+pub struct AppState {
+    pub home: PathBuf,
+    pub app_home: PathBuf,
+    pub settings: Settings,
+    pub adapters: Vec<Box<dyn Adapter>>,
+    pub agents: Vec<Agent>,
+    pub events: VecDeque<DeckEvent>,
+    pub approvals: Vec<Approval>,
+    pub waiters: HashMap<String, oneshot::Sender<ApprovalDecisionKind>>,
+    pub hook_overlays: HashMap<String, HookOverlay>,
+    pub generic_agents: HashMap<String, Agent>,
+    pub previous: HashMap<String, Agent>,
+    pub integrations: Vec<Integration>,
+    pub server_running: bool,
+    pub server_port: u16,
+    pub server_error: Option<String>,
+    pub scan_count: u64,
+}
+
+impl AppCtx {
+    pub fn new(app: AppHandle) -> Self {
+        let home = util::home_dir();
+        let app_home = util::app_home();
+        let state = AppState::new(home, app_home);
+        Self {
+            app,
+            started: Instant::now(),
+            inner: Mutex::new(state),
+            snapshot_reads: AtomicU64::new(0),
+        }
+    }
+
+    pub fn note_snapshot_read(&self) {
+        self.snapshot_reads.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub async fn snapshot(&self) -> DashboardSnapshot {
+        let inner = self.inner.lock().await;
+        inner.snapshot(self.started.elapsed().as_secs())
+    }
+
+    pub async fn emit_snapshot(&self) {
+        let snapshot = self.snapshot().await;
+        let _ = self.app.emit("deck://snapshot", snapshot);
+    }
+
+    pub async fn scan_and_emit(&self) -> DashboardSnapshot {
+        let snapshot = {
+            let mut inner = self.inner.lock().await;
+            inner.scan();
+            inner.snapshot(self.started.elapsed().as_secs())
+        };
+        let _ = self.app.emit("deck://snapshot", snapshot.clone());
+        snapshot
+    }
+}
+
+impl AppState {
+    pub fn new(home: PathBuf, app_home: PathBuf) -> Self {
+        let settings = load_settings(&app_home);
+        let install_ctx = crate::adapter::InstallContext::new(
+            home.clone(),
+            app_home.clone(),
+            settings.port,
+            settings.clone(),
+        );
+        crate::integrations::sync_ports(&install_ctx);
+        let mut integrations = Vec::new();
+        for provider in [
+            ProviderId::Claude,
+            ProviderId::Codex,
+            ProviderId::Dsh,
+            ProviderId::Opencode,
+            ProviderId::Zcode,
+            ProviderId::Gemini,
+            ProviderId::Cursor,
+        ] {
+            integrations.push(Integration::build(
+                provider,
+                IntegrationStatus::NotInstalled,
+            ));
+        }
+        integrations.push(Integration::build(
+            ProviderId::Generic,
+            IntegrationStatus::Connected,
+        ));
+        Self {
+            home,
+            app_home,
+            settings: settings.clone(),
+            adapters: adapters::default_adapters(),
+            agents: Vec::new(),
+            events: VecDeque::new(),
+            approvals: Vec::new(),
+            waiters: HashMap::new(),
+            hook_overlays: HashMap::new(),
+            generic_agents: HashMap::new(),
+            previous: HashMap::new(),
+            integrations,
+            server_running: false,
+            server_port: settings.port,
+            server_error: None,
+            scan_count: 0,
+        }
+    }
+
+    pub fn settings_path(&self) -> PathBuf {
+        self.app_home.join("settings.json")
+    }
+
+    pub fn save_settings(&self) -> Result<(), String> {
+        util::write_json(&self.settings_path(), &self.settings)
+            .map_err(|error| format!("无法保存设置：{error}"))
+    }
+
+    pub fn snapshot(&self, uptime_sec: u64) -> DashboardSnapshot {
+        DashboardSnapshot {
+            agents: self.agents.clone(),
+            events: self.events.iter().cloned().collect(),
+            approvals: self.approvals.clone(),
+            integrations: self.integrations.clone(),
+            settings: self.settings.clone(),
+            server: ServerInfo {
+                running: self.server_running,
+                host: "127.0.0.1".to_string(),
+                port: self.server_port,
+                version: APP_VERSION.to_string(),
+                uptime_sec,
+            },
+            updated_at: util::iso_now(),
+            demo: false,
+        }
+    }
+
+    pub fn scan(&mut self) {
+        self.scan_count = self.scan_count.saturating_add(1);
+        let ctx = ScanContext {
+            now: Utc::now(),
+            home: self.home.clone(),
+            app_home: self.app_home.clone(),
+            settings: self.settings.clone(),
+        };
+
+        let mut merged: HashMap<String, Agent> = HashMap::new();
+        let mut provider_states: Vec<(ProviderId, IntegrationStatus, Option<String>)> = Vec::new();
+
+        for adapter in self.adapters.iter_mut() {
+            let provider = adapter.provider();
+            let output = adapter.scan(&ctx);
+            for mut agent in output.agents {
+                if agent.session_id.trim().is_empty() {
+                    continue;
+                }
+                agent.id = util::agent_id(agent.provider, &agent.session_id);
+                agent.normalize();
+                merged.insert(agent.id.clone(), agent);
+            }
+            provider_states.push((provider, output.status, output.note));
+        }
+
+        for agent in self.generic_agents.values() {
+            if !merged.contains_key(&agent.id) {
+                let mut agent = agent.clone();
+                agent.normalize();
+                merged.insert(agent.id.clone(), agent);
+            }
+        }
+
+        let overlays = self.hook_overlays.clone();
+        for agent in merged.values_mut() {
+            apply_overlay(agent, &overlays);
+        }
+
+        self.expire_approvals();
+        self.agents = merged.into_values().collect();
+        self.sort_agents();
+
+        let old = std::mem::take(&mut self.previous);
+        let new_events = diff_events(&old, &self.agents);
+        self.previous = self
+            .agents
+            .iter()
+            .map(|agent| (agent.id.clone(), agent.clone()))
+            .collect();
+        self.push_events(new_events);
+
+        self.rebuild_integrations(provider_states);
+    }
+
+    fn sort_agents(&mut self) {
+        self.agents.sort_by(|a, b| {
+            status_weight(a.status)
+                .cmp(&status_weight(b.status))
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+    }
+
+    fn expire_approvals(&mut self) {
+        let now = Utc::now();
+        let mut expired: Vec<(String, String, ProviderId, String)> = Vec::new();
+        for approval in self.approvals.iter_mut() {
+            if approval.status != ApprovalStatus::Pending {
+                continue;
+            }
+            let is_expired = approval
+                .expires_at
+                .as_deref()
+                .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                .map(|expires| now > expires.with_timezone(&Utc))
+                .unwrap_or(false);
+            if is_expired {
+                approval.status = ApprovalStatus::Expired;
+                expired.push((
+                    approval.id.clone(),
+                    approval.agent_id.clone(),
+                    approval.provider,
+                    approval.command.clone(),
+                ));
+            }
+        }
+        for (approval_id, agent_id, provider, command) in expired {
+            self.waiters.remove(&approval_id);
+            self.add_event(
+                &agent_id,
+                provider,
+                EventKind::Approval,
+                "审批请求已过期",
+                Some(command),
+                EventLevel::Warn,
+            );
+        }
+        // Drop very old resolved approvals, keep the list readable.
+        if self.approvals.len() > APPROVAL_LIMIT {
+            let mut resolved: Vec<usize> = self
+                .approvals
+                .iter()
+                .enumerate()
+                .filter(|(_, approval)| approval.status != ApprovalStatus::Pending)
+                .map(|(index, _)| index)
+                .collect();
+            resolved.reverse();
+            for index in resolved {
+                if self.approvals.len() <= APPROVAL_LIMIT {
+                    break;
+                }
+                self.approvals.remove(index);
+            }
+        }
+    }
+
+    fn rebuild_integrations(
+        &mut self,
+        provider_states: Vec<(ProviderId, IntegrationStatus, Option<String>)>,
+    ) {
+        let mut integrations = Vec::new();
+        for (provider, status, note) in provider_states {
+            let mut integration = Integration::build(provider, status);
+            integration.note = note;
+            integration.sessions = self
+                .agents
+                .iter()
+                .filter(|agent| agent.provider == provider)
+                .count() as u32;
+            let provider_events: Vec<&DeckEvent> = self
+                .events
+                .iter()
+                .filter(|event| event.provider == provider)
+                .collect();
+            integration.events = provider_events.len() as u32;
+            integration.last_event_at = provider_events.iter().map(|event| event.at.clone()).max();
+            integrations.push(integration);
+        }
+
+        let mut generic = Integration::build(ProviderId::Generic, IntegrationStatus::Connected);
+        generic.sessions = self
+            .agents
+            .iter()
+            .filter(|agent| agent.provider == ProviderId::Generic)
+            .count() as u32;
+        generic.events = self
+            .events
+            .iter()
+            .filter(|event| event.provider == ProviderId::Generic)
+            .count() as u32;
+        generic.last_event_at = self
+            .events
+            .iter()
+            .filter(|event| event.provider == ProviderId::Generic)
+            .map(|event| event.at.clone())
+            .max();
+        generic.note = Some(if self.server_running {
+            format!(
+                "端点已就绪 · POST 127.0.0.1:{}/api/v1/events",
+                self.server_port
+            )
+        } else {
+            self.server_error
+                .clone()
+                .unwrap_or_else(|| "本地网关未启动".to_string())
+        });
+        integrations.push(generic);
+        self.integrations = integrations;
+    }
+
+    pub fn add_event(
+        &mut self,
+        agent_id: &str,
+        provider: ProviderId,
+        kind: EventKind,
+        title: impl Into<String>,
+        detail: Option<String>,
+        level: EventLevel,
+    ) -> String {
+        let event = DeckEvent {
+            id: uuid::Uuid::now_v7().to_string(),
+            agent_id: agent_id.to_string(),
+            provider,
+            kind,
+            title: title.into(),
+            detail: detail.map(|value| util::truncate_chars(&value, 360)),
+            at: util::iso_now(),
+            level,
+        };
+        let id = event.id.clone();
+        self.events.push_front(event);
+        while self.events.len() > EVENT_LIMIT {
+            self.events.pop_back();
+        }
+        id
+    }
+
+    fn push_events(&mut self, events: Vec<DeckEvent>) {
+        for event in events {
+            self.events.push_front(event);
+        }
+        while self.events.len() > EVENT_LIMIT {
+            self.events.pop_back();
+        }
+    }
+
+    pub fn set_integration_note(&mut self, provider: ProviderId, note: String) {
+        if let Some(integration) = self
+            .integrations
+            .iter_mut()
+            .find(|item| item.id == provider)
+        {
+            integration.note = Some(note);
+        }
+    }
+
+    pub fn create_approval(
+        &mut self,
+        provider: ProviderId,
+        session_id: &str,
+        tool: String,
+        command: String,
+        reason: Option<String>,
+        cwd: String,
+    ) -> (Approval, oneshot::Receiver<ApprovalDecisionKind>) {
+        let (sender, receiver) = oneshot::channel();
+        let id = uuid::Uuid::now_v7().to_string();
+        let now = Utc::now();
+        let approval = Approval {
+            id: id.clone(),
+            agent_id: util::agent_id(provider, session_id),
+            provider,
+            session_id: session_id.to_string(),
+            tool,
+            command: command.clone(),
+            reason,
+            risk: assess_risk(&command),
+            cwd,
+            created_at: util::iso_from(now),
+            expires_at: Some(util::iso_from(now + ChronoDuration::seconds(60))),
+            status: ApprovalStatus::Pending,
+        };
+        self.waiters.insert(id.clone(), sender);
+        self.approvals.push(approval.clone());
+        let overlay = self
+            .hook_overlays
+            .entry(overlay_key(provider, session_id))
+            .or_default();
+        overlay.status = Some(AgentStatus::Approval);
+        overlay.updated_at = Some(util::iso_now());
+        overlay.activity = Some(format!("等待审批：{}", util::truncate_chars(&command, 80)));
+        (approval, receiver)
+    }
+
+    pub fn resolve_approval(
+        &mut self,
+        approval_id: &str,
+        decision: ApprovalDecisionKind,
+    ) -> Option<Approval> {
+        let approval = self
+            .approvals
+            .iter_mut()
+            .find(|approval| approval.id == approval_id)?;
+        if approval.status != ApprovalStatus::Pending {
+            return Some(approval.clone());
+        }
+        approval.status = match decision {
+            ApprovalDecisionKind::Approved => ApprovalStatus::Approved,
+            ApprovalDecisionKind::Denied => ApprovalStatus::Denied,
+        };
+        let approval = approval.clone();
+        if let Some(sender) = self.waiters.remove(approval_id) {
+            let _ = sender.send(decision);
+        }
+        let overlay = self
+            .hook_overlays
+            .entry(overlay_key(approval.provider, &approval.session_id))
+            .or_default();
+        overlay.status = Some(match decision {
+            ApprovalDecisionKind::Approved => AgentStatus::Working,
+            ApprovalDecisionKind::Denied => AgentStatus::Paused,
+        });
+        overlay.updated_at = Some(util::iso_now());
+        overlay.activity = Some(match decision {
+            ApprovalDecisionKind::Approved => "审批通过，继续执行".to_string(),
+            ApprovalDecisionKind::Denied => "审批被拒绝，已暂停".to_string(),
+        });
+        let (title, level) = match decision {
+            ApprovalDecisionKind::Approved => ("审批通过", EventLevel::Success),
+            ApprovalDecisionKind::Denied => ("审批已拒绝", EventLevel::Warn),
+        };
+        self.add_event(
+            &approval.agent_id,
+            approval.provider,
+            EventKind::Approval,
+            title,
+            Some(format!("{} · {}", approval.tool, approval.command)),
+            level,
+        );
+        Some(approval)
+    }
+
+    pub fn update_overlay(
+        &mut self,
+        provider: ProviderId,
+        session_id: &str,
+        f: impl FnOnce(&mut HookOverlay),
+    ) {
+        let overlay = self
+            .hook_overlays
+            .entry(overlay_key(provider, session_id))
+            .or_default();
+        f(overlay);
+        overlay.updated_at = Some(util::iso_now());
+    }
+
+    pub fn ingest_generic(&mut self, event: IngestEvent) -> (String, ProviderId) {
+        let provider = event.provider.unwrap_or(ProviderId::Generic);
+        let session_id = event
+            .session_id
+            .clone()
+            .unwrap_or_else(|| "main".to_string());
+        let id = util::agent_id(provider, &session_id);
+        let now = util::iso_now();
+        let project_path = event
+            .cwd
+            .clone()
+            .or_else(|| event.project.clone())
+            .unwrap_or_default();
+        let project = event
+            .project
+            .clone()
+            .unwrap_or_else(|| util::project_name(&project_path));
+        let status = event
+            .status
+            .as_deref()
+            .and_then(status_from_str)
+            .unwrap_or(AgentStatus::Working);
+        let agent = self
+            .generic_agents
+            .entry(id.clone())
+            .or_insert_with(|| Agent {
+                id: id.clone(),
+                provider,
+                session_id: session_id.clone(),
+                name: event.title.clone().unwrap_or_else(|| project.clone()),
+                status,
+                activity: event
+                    .title
+                    .clone()
+                    .or_else(|| event.detail.clone())
+                    .unwrap_or_else(|| "收到事件".to_string()),
+                project: project.clone(),
+                project_path: project_path.clone(),
+                model: event.model.clone().unwrap_or_else(|| "unknown".to_string()),
+                started_at: now.clone(),
+                updated_at: now.clone(),
+                tokens: TokenUsage::default(),
+                context: ContextUsage::default(),
+                cost_usd: None,
+                quota: Vec::new(),
+                todos: Vec::new(),
+                progress_pct: 0,
+                tool_calls: 0,
+                last_tool: None,
+                last_result: None,
+                pid: event.pid,
+                source: AgentSource::Live,
+                capabilities: AgentCapabilities {
+                    open_folder: true,
+                    ..Default::default()
+                },
+                muted: false,
+                error: None,
+                transcript_path: None,
+                resume_command: None,
+            });
+        agent.status = status;
+        agent.updated_at = now.clone();
+        if let Some(tokens) = event.tokens {
+            agent.tokens = tokens;
+        }
+        if let Some(context) = event.context {
+            agent.context = context;
+        }
+        if let Some(quota) = event.quota {
+            agent.quota = quota;
+        }
+        if let Some(todos) = event.todos {
+            agent.todos = todos;
+            agent.progress_pct = Agent::progress_from_todos(&agent.todos);
+        }
+        if let Some(progress) = event.progress_pct {
+            agent.progress_pct = progress.min(100);
+        }
+        if let Some(result) = event.last_result.clone() {
+            agent.last_result = Some(result);
+        }
+        if let Some(error) = event.error.clone() {
+            agent.error = Some(error);
+            agent.status = AgentStatus::Error;
+        }
+        if let Some(cost) = event.cost_usd {
+            agent.cost_usd = Some(cost);
+        }
+        if let Some(model) = event.model.clone() {
+            agent.model = model;
+        }
+        if let Some(pid) = event.pid {
+            agent.pid = Some(pid);
+        }
+        if let Some(title) = event.title.clone() {
+            agent.activity = title;
+        } else if let Some(detail) = event.detail.clone() {
+            agent.activity = detail;
+        }
+        if let Some(tool) = event.event.as_deref() {
+            if matches!(tool, "tool" | "tool_use" | "tool_call") {
+                agent.last_tool = event.title.clone();
+                agent.tool_calls = agent.tool_calls.saturating_add(1);
+            }
+        }
+        agent.name = if agent.name.trim().is_empty() {
+            project
+        } else {
+            agent.name.clone()
+        };
+        agent.normalize();
+
+        if let Some(title) = event.title.clone().or_else(|| event.event.clone()) {
+            let kind = match event.event.as_deref() {
+                Some("tool") | Some("tool_use") | Some("tool_call") => EventKind::Tool,
+                Some("result") | Some("done") | Some("completed") => EventKind::Result,
+                Some("error") | Some("failed") => EventKind::Error,
+                Some("approval") => EventKind::Approval,
+                Some("quota") => EventKind::Quota,
+                Some("todo") | Some("task") => EventKind::Todo,
+                Some("status") => EventKind::Status,
+                _ => EventKind::Message,
+            };
+            let level = match kind {
+                EventKind::Error => EventLevel::Error,
+                EventKind::Approval => EventLevel::Warn,
+                EventKind::Result => EventLevel::Success,
+                _ => EventLevel::Info,
+            };
+            self.add_event(
+                &id,
+                provider,
+                kind,
+                title,
+                event.detail.clone().or_else(|| event.last_result.clone()),
+                level,
+            );
+        }
+        (id, provider)
+    }
+}
+
+fn load_settings(app_home: &PathBuf) -> Settings {
+    let path = app_home.join("settings.json");
+    let mut settings: Settings = util::read_json(&path).unwrap_or_default();
+    if settings.port < 1024 {
+        settings.port = Settings::default().port;
+    }
+    if settings.retention_days == 0 {
+        settings.retention_days = 30;
+    }
+    settings
+}
+
+pub fn overlay_key(provider: ProviderId, session_id: &str) -> String {
+    format!("{}:{}", provider.as_str(), session_id)
+}
+
+fn status_weight(status: AgentStatus) -> u8 {
+    match status {
+        AgentStatus::Approval => 0,
+        AgentStatus::Error => 1,
+        AgentStatus::Working => 2,
+        AgentStatus::Waiting => 3,
+        AgentStatus::Paused => 4,
+        AgentStatus::Idle => 5,
+        AgentStatus::Offline => 6,
+    }
+}
+
+pub fn status_from_str(value: &str) -> Option<AgentStatus> {
+    match value.trim().to_lowercase().as_str() {
+        "working" | "running" | "busy" | "active" | "in_progress" => Some(AgentStatus::Working),
+        "approval" | "waiting_approval" | "needs_approval" | "permission" => {
+            Some(AgentStatus::Approval)
+        }
+        "waiting" | "input" | "needs_input" => Some(AgentStatus::Waiting),
+        "idle" | "done" | "completed" | "finished" => Some(AgentStatus::Idle),
+        "error" | "failed" | "failure" => Some(AgentStatus::Error),
+        "paused" | "stopped" => Some(AgentStatus::Paused),
+        "offline" | "ended" | "exited" => Some(AgentStatus::Offline),
+        _ => None,
+    }
+}
+
+fn apply_overlay(agent: &mut Agent, overlays: &HashMap<String, HookOverlay>) {
+    let Some(overlay) = overlays.get(&overlay_key(agent.provider, &agent.session_id)) else {
+        return;
+    };
+    let fresh = overlay
+        .updated_at
+        .as_deref()
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|updated| Utc::now() - updated.with_timezone(&Utc) < ChronoDuration::minutes(10))
+        .unwrap_or(false);
+    if !fresh {
+        return;
+    }
+    if let Some(status) = overlay.status {
+        if agent.status != AgentStatus::Offline || status == AgentStatus::Offline {
+            agent.status = status;
+        }
+    }
+    if let Some(activity) = &overlay.activity {
+        agent.activity = activity.clone();
+    }
+    if let Some(last_tool) = &overlay.last_tool {
+        agent.last_tool = Some(last_tool.clone());
+    }
+    if let Some(last_result) = &overlay.last_result {
+        agent.last_result = Some(last_result.clone());
+    }
+    if let Some(error) = &overlay.error {
+        agent.error = Some(error.clone());
+    }
+    if let Some(model) = &overlay.model {
+        agent.model = model.clone();
+    }
+    if let Some(name) = &overlay.name {
+        if !name.trim().is_empty() {
+            agent.name = name.clone();
+        }
+    }
+    if let Some(cost) = overlay.cost_usd {
+        agent.cost_usd = Some(cost);
+    }
+    if let Some(context) = &overlay.context {
+        agent.context = context.clone();
+    }
+    if let Some(tokens) = &overlay.tokens {
+        agent.tokens = tokens.clone();
+    }
+    if !overlay.quota.is_empty() {
+        agent.quota = overlay.quota.clone();
+    }
+    if let Some(updated_at) = &overlay.updated_at {
+        if updated_at > &agent.updated_at {
+            agent.updated_at = updated_at.clone();
+        }
+    }
+    if let Some(todos) = overlay
+        .extra
+        .get("todos")
+        .and_then(|value| value.as_array())
+    {
+        let mapped: Vec<Todo> = todos
+            .iter()
+            .filter_map(|todo| {
+                Some(Todo {
+                    id: todo.get("id")?.as_str()?.to_string(),
+                    text: todo.get("text")?.as_str()?.to_string(),
+                    status: match todo.get("status")?.as_str()? {
+                        "completed" => TodoStatus::Completed,
+                        "in_progress" => TodoStatus::InProgress,
+                        _ => TodoStatus::Pending,
+                    },
+                })
+            })
+            .collect();
+        if !mapped.is_empty() {
+            agent.todos = mapped;
+        }
+    }
+    agent.progress_pct = Agent::progress_from_todos(&agent.todos);
+}
+
+fn diff_events(old: &HashMap<String, Agent>, current: &[Agent]) -> Vec<DeckEvent> {
+    let mut events = Vec::new();
+    let now = util::iso_now();
+    for agent in current {
+        let Some(previous) = old.get(&agent.id) else {
+            events.push(make_event(
+                agent,
+                EventKind::Status,
+                format!("接入会话 · {}", agent.name),
+                Some(format!(
+                    "{} · {}{}",
+                    agent.provider.display_name(),
+                    agent.project,
+                    if agent.pid.is_some() {
+                        format!(" · PID {}", agent.pid.unwrap_or_default())
+                    } else {
+                        String::new()
+                    }
+                )),
+                EventLevel::Info,
+                &now,
+            ));
+            continue;
+        };
+        if previous.status != agent.status {
+            let (title, level) = match agent.status {
+                AgentStatus::Working => ("恢复执行".to_string(), EventLevel::Info),
+                AgentStatus::Approval => ("等待审批".to_string(), EventLevel::Warn),
+                AgentStatus::Waiting => ("等待输入".to_string(), EventLevel::Warn),
+                AgentStatus::Error => ("出现异常".to_string(), EventLevel::Error),
+                AgentStatus::Idle => ("任务完成，会话空闲".to_string(), EventLevel::Success),
+                AgentStatus::Paused => ("已暂停".to_string(), EventLevel::Warn),
+                AgentStatus::Offline => ("会话已离线".to_string(), EventLevel::Info),
+            };
+            events.push(make_event(
+                agent,
+                EventKind::Status,
+                title,
+                agent.error.clone().or_else(|| Some(agent.activity.clone())),
+                level,
+                &now,
+            ));
+        }
+        if agent.tool_calls > previous.tool_calls || agent.last_tool != previous.last_tool {
+            if let Some(tool) = &agent.last_tool {
+                events.push(make_event(
+                    agent,
+                    EventKind::Tool,
+                    format!("工具调用 · {tool}"),
+                    Some(agent.activity.clone()),
+                    EventLevel::Info,
+                    &now,
+                ));
+            }
+        }
+        let previous_done = previous
+            .todos
+            .iter()
+            .filter(|todo| todo.status == TodoStatus::Completed)
+            .count();
+        let current_done = agent
+            .todos
+            .iter()
+            .filter(|todo| todo.status == TodoStatus::Completed)
+            .count();
+        if current_done > previous_done {
+            if let Some(done) = agent
+                .todos
+                .iter()
+                .find(|todo| todo.status == TodoStatus::Completed)
+            {
+                events.push(make_event(
+                    agent,
+                    EventKind::Todo,
+                    format!("任务完成 · {}", done.text),
+                    Some(format!("{}/{} 项已完成", current_done, agent.todos.len())),
+                    EventLevel::Success,
+                    &now,
+                ));
+            }
+        }
+        if agent.last_result != previous.last_result {
+            if let Some(result) = &agent.last_result {
+                events.push(make_event(
+                    agent,
+                    EventKind::Result,
+                    "产生新的任务结果".to_string(),
+                    Some(result.clone()),
+                    EventLevel::Success,
+                    &now,
+                ));
+            }
+        }
+        if agent.error != previous.error {
+            if let Some(error) = &agent.error {
+                events.push(make_event(
+                    agent,
+                    EventKind::Error,
+                    "Agent 报错".to_string(),
+                    Some(error.clone()),
+                    EventLevel::Error,
+                    &now,
+                ));
+            }
+        }
+        for quota in &agent.quota {
+            if quota.used_pct < 90.0 {
+                continue;
+            }
+            let previous_pct = previous
+                .quota
+                .iter()
+                .find(|old| old.id == quota.id)
+                .map(|old| old.used_pct)
+                .unwrap_or(0.0);
+            if previous_pct < 90.0 {
+                events.push(make_event(
+                    agent,
+                    EventKind::Quota,
+                    format!("额度告警 · {} {:.0}%", quota.label, quota.used_pct),
+                    quota.detail.clone().or_else(|| quota.resets_at.clone()),
+                    EventLevel::Warn,
+                    &now,
+                ));
+            }
+        }
+    }
+    events.sort_by(|a, b| a.at.cmp(&b.at));
+    events
+}
+
+fn make_event(
+    agent: &Agent,
+    kind: EventKind,
+    title: String,
+    detail: Option<String>,
+    level: EventLevel,
+    at: &str,
+) -> DeckEvent {
+    DeckEvent {
+        id: uuid::Uuid::now_v7().to_string(),
+        agent_id: agent.id.clone(),
+        provider: agent.provider,
+        kind,
+        title,
+        detail: detail.map(|value| util::truncate_chars(&value, 320)),
+        at: at.to_string(),
+        level,
+    }
+}
+
+pub fn assess_risk(command: &str) -> ApprovalRisk {
+    let lower = command.to_lowercase();
+    let high_markers = [
+        "rm -rf",
+        "sudo ",
+        "git push --force",
+        "git reset --hard",
+        "drop table",
+        "truncate table",
+        "mkfs",
+        "dd if=",
+        "chmod 777",
+        "> /dev/",
+        "shutdown",
+        "reboot",
+        "| sh",
+        "| bash",
+    ];
+    if high_markers.iter().any(|marker| lower.contains(marker)) {
+        return ApprovalRisk::High;
+    }
+    let medium_markers = [
+        "write",
+        "edit",
+        "multi_edit",
+        "notebook",
+        "curl ",
+        "wget ",
+        "npm install",
+        "pnpm add",
+        "pip install",
+        "git ",
+    ];
+    if medium_markers.iter().any(|marker| lower.contains(marker)) {
+        return ApprovalRisk::Medium;
+    }
+    ApprovalRisk::Low
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn risk_detection_catches_destructive_commands() {
+        assert_eq!(assess_risk("rm -rf ./dist"), ApprovalRisk::High);
+        assert_eq!(assess_risk("npm install lodash"), ApprovalRisk::Medium);
+        assert_eq!(assess_risk("ls -la"), ApprovalRisk::Low);
+    }
+
+    #[test]
+    fn status_parser_supports_common_aliases() {
+        assert_eq!(status_from_str("busy"), Some(AgentStatus::Working));
+        assert_eq!(status_from_str("done"), Some(AgentStatus::Idle));
+        assert_eq!(status_from_str("failed"), Some(AgentStatus::Error));
+        assert_eq!(status_from_str("nonsense"), None);
+    }
+
+    #[test]
+    fn generic_ingest_creates_agent_and_event() {
+        let temp = std::env::temp_dir().join(format!("agentdeck-test-{}", uuid::Uuid::now_v7()));
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        let (id, provider) = state.ingest_generic(IngestEvent {
+            provider: Some(ProviderId::Generic),
+            session_id: Some("job-1".to_string()),
+            title: Some("运行测试".to_string()),
+            status: Some("working".to_string()),
+            project: Some("demo".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(provider, ProviderId::Generic);
+        assert!(state.generic_agents.contains_key(&id));
+        assert_eq!(state.events.len(), 1);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+}
