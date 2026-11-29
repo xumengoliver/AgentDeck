@@ -7,6 +7,10 @@
 
 默认启动形态是一个贴边悬浮小组件：不抢焦点，鼠标移入展开，移开自动收起；需要时可直接在小组件里批准/拒绝审批，点击「打开控制台」进入完整面板。
 
+![AgentDeck Logo](docs/brand/logo.png)
+
+Logo 由层叠 Agent 面板、命令提示符和状态点组成，设计说明见 [docs/brand](docs/brand/README.md)。
+
 ![AgentDeck 指挥中心](docs/screenshots/overview.png)
 
 AgentDeck 是一个面向「多平台、多 Agent、多任务」场景的本地监控与控制台。它把 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode、Gemini CLI 以及任意自研 Agent 的本地会话，聚合成一条统一事件流：
@@ -190,6 +194,16 @@ pnpm desktop:build  # 构建当前平台安装包
 > 支持程度以本机实际数据源为准。很多平台没有官方本地事件 API，AgentDeck 会退回到「文件尾随 + 状态推断」，并在界面/文档中明确标注。
 
 ---
+
+## 数据来源与持久化
+
+AgentDeck **不保存自己的任务/会话数据库**，也不复制 Agent 的完整历史。
+
+- 每次扫描实时读取各 Agent 的原生数据：Claude Code JSONL/statusLine、Codex rollout、DSH `session_projcache` + 会话日志、ZCode/OpenCode SQLite、Gemini JSONL，以及通用 HTTP 事件。
+- App 本地只持久化配置与接入状态：`~/.agentdeck/settings.json`、`~/.agentdeck/integrations/`、`~/.agentdeck/backups/`；Claude statusLine 写入 `~/.agentdeck/statusline/claude/*.json` 作为轻量缓存。
+- 运行时的 Agent 快照、活动事件（最多 240 条）、审批请求（最多 30 条）都在内存中，App 重启后重新从各 Agent 数据源扫描；历史事件/审批不会由 AgentDeck 持久化。
+- 已完成的任务会留在对应 Agent 自己的历史记录中，完整控制台仍可看到；浮窗按设计只展示进行中的任务。
+- 当前没有“把任务结果写入 AgentDeck 本地 SQLite”的行为。若需要跨重启的历史分析、审计或统计，后续可以新增独立的 SQLite 存储层，而不改变现有只读数据源。
 
 ## 架构
 

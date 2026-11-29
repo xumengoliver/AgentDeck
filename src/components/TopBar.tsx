@@ -2,6 +2,7 @@ import { Bell, Command, RefreshCw, Search, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { DashboardSnapshot } from "../types";
 import { cn } from "../lib/format";
+import { AgentDeckLogo } from "./AgentDeckLogo";
 
 interface TopBarProps {
   snapshot: DashboardSnapshot;
@@ -30,22 +31,7 @@ export function TopBar({
     <header className="topbar" data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
         <span className="brand-mark">
-          <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-            <defs>
-              <linearGradient id="brand-grad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#d9ff8a" />
-                <stop offset="1" stopColor="#72e6c0" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M16 2.8 28.1 9.6v12.8L16 29.2 3.9 22.4V9.6L16 2.8Z"
-              fill="rgba(200, 245, 106, 0.05)"
-              stroke="rgba(200, 245, 106, 0.35)"
-              strokeWidth="1.1"
-            />
-            <path d="M9.5 12.2 16 8.5l6.5 3.7v3.1L16 19l-6.5-3.7v-3.1Z" fill="url(#brand-grad)" />
-            <path d="m9.5 19.4 6.5 3.7 6.5-3.7" stroke="#72e6c0" strokeWidth="1.4" strokeLinecap="round" opacity="0.65" />
-          </svg>
+          <AgentDeckLogo size={30} />
         </span>
         <div className="brand-text">
           <span className="brand-name">AgentDeck</span>
@@ -95,7 +81,7 @@ export function TopBar({
       </button>
 
       <div className="avatar" title="本地工作区">
-        <span>AD</span>
+        <AgentDeckLogo size={26} title="本地工作区" />
         <span className="avatar-presence" />
       </div>
     </header>

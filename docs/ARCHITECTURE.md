@@ -170,6 +170,8 @@ DSH 余额请求在独立 OS 线程执行，避免阻塞 3s 扫描循环；结�
 
 各 Agent 的原始数据始终保持在其原位置，AgentDeck 只读。
 
+AgentDeck 没有自己的任务/会话数据库：Agent 快照、事件（最多 240 条）、审批（最多 30 条）都在内存中，App 重启后重新扫描；已完成任务只保存在各 Agent 自己的历史记录里。上述文件只是设置、接入元数据、备份和 statusLine 缓存。
+
 ## 新增适配器
 
 1. 在 `src-tauri/src/adapters/` 新建模块，实现 `Adapter`：

@@ -20,6 +20,7 @@ import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
 import { cn, relativeTime, riskLabel } from "../lib/format";
 import { quotaTinyText } from "../lib/quotas";
 import { findQuotaAlerts, type QuotaAlert } from "../lib/quotaAlerts";
+import { AgentDeckLogo } from "../components/AgentDeckLogo";
 import { ProviderMark } from "../components/ProviderMark";
 import { ProgressRing } from "../components/Progress";
 import "./widget.css";
@@ -410,7 +411,9 @@ export function WidgetApp() {
   if (!snapshot) {
     return (
       <div className={cn("widget-shell", "widget-loading", `dock-${side}`)}>
-        <div className="widget-rail-loading">AD</div>
+        <div className="widget-rail-loading">
+          <AgentDeckLogo size={22} />
+        </div>
       </div>
     );
   }
@@ -494,7 +497,9 @@ export function WidgetApp() {
             title="拖动到屏幕边缘停靠"
           >
             <GripVertical size={12} className="widget-grip" />
-            <span className="widget-brand-mark">AD</span>
+            <span className="widget-brand-mark">
+              <AgentDeckLogo size={30} />
+            </span>
             <div className="widget-brand-copy">
               <span className="widget-brand-name">AgentDeck</span>
               <span className="widget-brand-sub">

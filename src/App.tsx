@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Agent, Approval, DashboardSnapshot, DeckSettings, Integration, ProviderId } from "./types";
 import { deck } from "./lib/deckClient";
+import { AgentDeckLogo } from "./components/AgentDeckLogo";
 import { TopBar } from "./components/TopBar";
 import { Sidebar, type ViewId } from "./components/Sidebar";
 import { AgentDetail } from "./components/AgentDetail";
@@ -249,7 +250,9 @@ export default function App() {
     return (
       <div className="loading-screen">
         <div className="loading-brand">
-          <span className="loading-mark" />
+          <span className="loading-mark">
+            <AgentDeckLogo size={26} />
+          </span>
           <span className="loading-name">AgentDeck</span>
         </div>
         <span className="loading-text">正在连接本地 Agent 网关…</span>
