@@ -1304,7 +1304,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .progress-ring-value {
-  stroke: var(--accent);
+  stroke: var(--ring-color, var(--accent));
   transition: stroke-dashoffset 0.35s ease;
 }
 
@@ -1323,6 +1323,18 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   font-size: 7px;
   line-height: 1;
   color: var(--text);
+}
+
+.progress-ring-label.has-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.widget-agent-glyph {
+  font-weight: 600;
+  line-height: 1;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.35));
 }
 
 .widget-agent-card .progress-ring-label {

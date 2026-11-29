@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { QuotaKind } from "../types";
 import { pct } from "../lib/format";
 
@@ -88,23 +88,32 @@ export function ProgressRing({
   stroke = 2.5,
   tone = "accent",
   label,
-  title
+  icon,
+  title,
+  ringColor
 }: {
   value: number;
   size?: number;
   stroke?: number;
   tone?: "accent" | "warn" | "danger" | "muted";
   label?: string;
+  icon?: ReactNode;
   title?: string;
+  ringColor?: string;
 }) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - clamped / 100);
+  const style = {
+    width: size,
+    height: size,
+    ...(ringColor ? { "--ring-color": ringColor } : {})
+  } as CSSProperties;
   return (
     <span
       className={`progress-ring tone-${tone}`}
-      style={{ width: size, height: size }}
+      style={style}
       title={title ?? `${clamped}%`}
     >
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
@@ -129,7 +138,9 @@ export function ProgressRing({
           transform={`rotate(-90 ${size / 2} ${size / 2})`}
         />
       </svg>
-      <span className="progress-ring-label">{label ?? `${clamped}%`}</span>
+      <span className={icon ? "progress-ring-label has-icon" : "progress-ring-label"}>
+        {icon ?? label ?? `${clamped}%`}
+      </span>
     </span>
   );
 }

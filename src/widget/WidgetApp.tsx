@@ -688,6 +688,19 @@ function effectiveGroupStatus(agent: Agent, children: Agent[]): Agent["status"] 
   return agent.status;
 }
 
+function AgentGlyph({ provider, size }: { provider: Agent["provider"]; size: number }) {
+  const meta = providerOf(provider);
+  return (
+    <span
+      className="widget-agent-glyph"
+      style={{ color: meta.color, fontSize: Math.max(8, Math.round(size * 0.5)) }}
+      aria-hidden="true"
+    >
+      {meta.monogram}
+    </span>
+  );
+}
+
 function WidgetAgentCard({
   group,
   pending,
@@ -727,6 +740,9 @@ function WidgetAgentCard({
         size={26}
         stroke={2.5}
         tone={tone as "accent" | "warn" | "danger"}
+        icon={<AgentGlyph provider={agent.provider} size={26} />}
+        title={`${meta.name} · ${Math.round(agent.progressPct)}%`}
+        ringColor={meta.color}
       />
       <span className="widget-agent-row-main">
         <span className="widget-agent-name">{agent.name}</span>
@@ -791,7 +807,9 @@ function WidgetFocus({
                 size={22}
                 stroke={2}
                 tone={STATUS[child.status].tone === "error" ? "danger" : "accent"}
-                label={`${Math.round(child.progressPct)}`}
+                icon={<AgentGlyph provider={child.provider} size={22} />}
+                title={`${providerOf(child.provider).name} · ${Math.round(child.progressPct)}%`}
+                ringColor={providerOf(child.provider).color}
               />
               <span className="widget-focus-child-main">
                 <span className="widget-focus-child-name">{child.name}</span>
