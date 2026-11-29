@@ -533,11 +533,24 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
                     .filter(|value| !value.trim().is_empty())
             });
 
+        // ZCode does not write session_runtime_presence for subagent_child
+        // sessions. An unfinished child that is still being updated is running;
+        // infer it from the durable row so a live child stays visible after the
+        // parent turn has already ended.
+        let inferred_child_active = inferred_subagent_active(
+            is_subagent,
+            presence_alive,
+            &last_outcome,
+            updated_ms,
+            now.timestamp_millis(),
+        );
         let status = if tool_approval {
             AgentStatus::Approval
-        } else if presence_alive && (tool_running || model_running) {
+        } else if (tool_running || model_running) && (presence_alive || is_subagent) {
             AgentStatus::Working
         } else if turn_open {
+            AgentStatus::Working
+        } else if inferred_child_active {
             AgentStatus::Working
         } else if (turn_error || outcome_error) && presence_alive {
             AgentStatus::Error
@@ -562,6 +575,8 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
                         .clone()
                         .unwrap_or_else(|| "工具".to_string())
                 )
+            } else if inferred_child_active {
+                "子智能体执行中".to_string()
             } else {
                 "模型生成中".to_string()
             }
@@ -630,7 +645,7 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
             last_tool: latest_tool_name,
             last_result: None,
             pid: presence_pid.and_then(|pid| if pid > 0 { Some(pid as u32) } else { None }),
-            source: if presence_alive {
+            source: if presence_alive || inferred_child_active {
                 AgentSource::Live
             } else {
                 AgentSource::History
@@ -663,8 +678,24 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
     Ok(AdapterOutput {
         agents,
         status: IntegrationStatus::NeedsSetup,
-        note: Some("只读 SQLite · 运行态来自 session_runtime_presence".to_string()),
+        note: Some("只读 SQLite · 运行态来自 runtime presence + 子代理最近活动".to_string()),
     })
+}
+
+fn inferred_subagent_active(
+    is_subagent: bool,
+    presence_alive: bool,
+    last_outcome: &str,
+    updated_ms: i64,
+    now_ms: i64,
+) -> bool {
+    if !is_subagent || presence_alive || !last_outcome.trim().is_empty() || updated_ms <= 0 {
+        return false;
+    }
+    let age = now_ms.saturating_sub(updated_ms);
+    // Keep an unfinished child visible across quiet stretches (long tool calls)
+    // for the same 30-minute window used to select subagent sessions.
+    (0..=30 * 60 * 1000).contains(&age)
 }
 
 fn read_log_quota(root: &Path) -> Option<Vec<QuotaWindow>> {
@@ -1044,7 +1075,8 @@ mod tests {
             .expect("recent child session");
         assert!(recent.is_subagent);
         assert_eq!(recent.parent_id.as_deref(), Some("sess_demo"));
-        assert_eq!(recent.source, AgentSource::History);
+        assert_eq!(recent.status, AgentStatus::Working);
+        assert_eq!(recent.source, AgentSource::Live);
         assert_eq!(recent.pid, None);
         assert!(!output
             .agents
@@ -1165,5 +1197,32 @@ mod tests {
         assert_eq!(quotas[0].kind, QuotaKind::Credits);
         assert_eq!(quotas[0].detail.as_deref(), Some("剩余 225万 / 300万"));
         assert!(quotas[0].resets_at.is_some());
+    }
+    #[test]
+    fn infers_unfinished_recent_subagent_as_active() {
+        let now = 1_800_000_000_000i64;
+        assert!(inferred_subagent_active(true, false, "", now - 30_000, now));
+        assert!(!inferred_subagent_active(
+            true,
+            false,
+            "completed",
+            now - 30_000,
+            now
+        ));
+        assert!(!inferred_subagent_active(
+            true,
+            false,
+            "",
+            now - 31 * 60_000,
+            now
+        ));
+        assert!(!inferred_subagent_active(
+            false,
+            false,
+            "",
+            now - 30_000,
+            now
+        ));
+        assert!(!inferred_subagent_active(true, true, "", now - 30_000, now));
     }
 }
