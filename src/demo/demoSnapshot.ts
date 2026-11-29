@@ -747,7 +747,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.1.1",
+    version: "0.1.2",
     uptimeSec: 5_423
   },
   updatedAt: new Date().toISOString(),
