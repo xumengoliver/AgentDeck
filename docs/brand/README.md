@@ -20,6 +20,7 @@ Logo 由三张层叠的 Agent 面板和一个命令行 `>` 组成：
 | `logo.svg` | 矢量源文件，可用于任意尺寸 |
 | `logo.png` | 512×512 PNG，社交媒体/文档预览 |
 | `assets/logo.svg` | 与 `docs/brand/logo.svg` 相同的源文件，供资源构建使用 |
+| `public/favicon.svg` | 浏览器/网页预览 favicon，与当前品牌标识保持一致 |
 
 桌面 App 图标由 `assets/logo.svg` 生成：
 

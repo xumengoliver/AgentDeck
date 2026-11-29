@@ -1,11 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="g" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#d9ff8a"/><stop offset="1" stop-color="#72e6c0"/>
+    <linearGradient id="g" x1="120" y1="100" x2="400" y2="420" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e4ff9d"/><stop offset="0.52" stop-color="#b9f76b"/><stop offset="1" stop-color="#58e0bd"/>
     </linearGradient>
+    <radialGradient id="bg" cx="0.36" cy="0.18" r="0.98">
+      <stop stop-color="#15231b"/><stop offset="0.55" stop-color="#0a1217"/><stop offset="1" stop-color="#050a0f"/>
+    </radialGradient>
   </defs>
-  <rect width="32" height="32" rx="8" fill="#0a0e14"/>
-  <path d="M16 4.5 27 10.7v10.6L16 27.5 5 21.3V10.7L16 4.5Z" fill="rgba(200,245,106,.06)" stroke="rgba(200,245,106,.4)" stroke-width="1"/>
-  <path d="M10 13.3 16 10l6 3.3v2.8L16 19.4l-6-3.3v-2.8Z" fill="url(#g)"/>
-  <path d="m10 20.2 6 3.3 6-3.3" stroke="#72e6c0" stroke-width="1.2" stroke-linecap="round" opacity=".7"/>
+  <rect x="12" y="12" width="488" height="488" rx="118" fill="url(#bg)"/>
+  <rect x="12.5" y="12.5" width="487" height="487" rx="117.5" fill="none" stroke="rgba(200,245,106,0.16)" stroke-width="3"/>
+  <rect x="164" y="174" width="184" height="224" rx="34" fill="#0b1419" stroke="rgba(200,245,106,0.2)" stroke-width="6" transform="rotate(-14 256 286)"/>
+  <rect x="184" y="160" width="184" height="224" rx="34" fill="#0c171b" stroke="rgba(200,245,106,0.34)" stroke-width="6" transform="rotate(-5 276 272)"/>
+  <rect x="206" y="176" width="184" height="224" rx="34" fill="url(#g)" stroke="#071014" stroke-width="10" transform="rotate(7 298 288)"/>
+  <path d="M248 244 286 276 248 308" fill="none" stroke="#071014" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" transform="rotate(7 298 288)"/>
+  <circle cx="330" cy="222" r="11" fill="#071014" transform="rotate(7 298 288)"/>
 </svg>
