@@ -320,6 +320,16 @@ class DeckClient {
     return invoke<ControlResult>("open_path", { path });
   }
 
+  async notifyQuotaWarning(title: string, body: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("notify_quota_warning", { title, body });
+    } catch {
+      /* notification is best-effort */
+    }
+  }
+
   async openDashboard(): Promise<ControlResult> {
     if (!isTauriRuntime()) return { ok: true, message: "桌面版中会打开完整控制台" };
     const { invoke } = await import("@tauri-apps/api/core");

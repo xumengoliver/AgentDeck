@@ -131,6 +131,13 @@ agentdeck-hook ──POST──▶ /hooks/claude
 
 DSH 余额请求在独立 OS 线程执行，避免阻塞 3s 扫描循环；结果缓存 2 分钟，失败静默降级。ZCode 余额缓存 60 秒，不发起外部请求。
 
+### 额度告警
+
+- 5h/周/credits 窗口：已用 ≥85% 为「注意」，≥95% 为「紧急」；ZCode 计划剩余 token ≤2 万为注意、≤5 千为紧急。
+- 账户余额：CNY ≤20 / USD ≤3 为注意，CNY ≤5 / USD ≤1 为紧急。
+- 新告警会打开浮窗的额度提醒条并自动展开 10 秒，同时通过 Tauri command 请求系统通知；同一额度 6 小时内不重复通知。
+- 告警条和导航栏警示点会一直保留到额度恢复或手动关闭。
+
 ## 子智能体
 
 - 适配器输出的 `Agent.parent_id` 是原始父 session id；聚合层统一转成 `provider:parent-session`，与前端 `Agent.id` 对齐。

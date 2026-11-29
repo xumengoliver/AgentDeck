@@ -180,6 +180,23 @@ pub async fn open_widget(state: State<'_, SharedState>) -> Result<ControlResult,
 }
 
 #[tauri::command]
+pub async fn notify_quota_warning(
+    state: State<'_, SharedState>,
+    title: String,
+    body: String,
+) -> Result<ControlResult, String> {
+    let enabled = { state.inner.lock().await.settings.notifications };
+    if enabled {
+        state.notify_native(None, &title, &body, false);
+    }
+    Ok(ControlResult::ok(if enabled {
+        "已发送额度提醒"
+    } else {
+        "系统通知已关闭"
+    }))
+}
+
+#[tauri::command]
 pub async fn quit_app(state: State<'_, SharedState>) -> Result<(), String> {
     state.app.exit(0);
     Ok(())

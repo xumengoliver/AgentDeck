@@ -1166,3 +1166,106 @@ body.widget-preview-collapsed .widget-shell.dock-top {
     transform: translateY(0);
   }
 }
+
+/* --- Quota warnings ---------------------------------------------------- */
+
+.widget-icon-button.is-warn {
+  color: #f0b429;
+}
+
+.widget-rail-warning {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #f0b429;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1;
+}
+
+.widget-quota-alert {
+  margin: 0 7px 7px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(240, 180, 41, 0.32);
+  background:
+    linear-gradient(135deg, rgba(240, 180, 41, 0.1), transparent 62%),
+    rgba(25, 20, 9, 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.widget-quota-alert-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #f0b429;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.widget-quota-alert-level {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(240, 180, 41, 0.14);
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.08em;
+}
+
+.widget-quota-alert-close {
+  width: 15px;
+  height: 15px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.widget-quota-alert-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.widget-quota-alert-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 8px;
+  color: var(--muted);
+}
+
+.widget-quota-alert-row strong {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.widget-quota-alert-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f0b429;
+  font-family: var(--font-mono);
+}
+
+.widget-quota-alert-more {
+  color: var(--faint);
+  font-size: 7px;
+}
+
+.widget-group.has-attention {
+  border-color: rgba(240, 180, 41, 0.22);
+}
+
+.widget-shell.is-collapsed .widget-rail-warning {
+  margin-top: 2px;
+}

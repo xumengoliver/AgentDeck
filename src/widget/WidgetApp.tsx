@@ -19,6 +19,7 @@ import { dockSideForBounds, type DockSide } from "../lib/dock";
 import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
 import { cn, relativeTime, riskLabel } from "../lib/format";
 import { quotaTinyText } from "../lib/quotas";
+import { findQuotaAlerts, type QuotaAlert } from "../lib/quotaAlerts";
 import { ProviderMark } from "../components/ProviderMark";
 import { ProgressBar } from "../components/Progress";
 import "./widget.css";
@@ -27,6 +28,17 @@ const EXPANDED = { width: 320, height: 430 };
 const SIDE_COLLAPSED = { width: 20, height: 170 };
 const TOP_COLLAPSED = { width: 260, height: 26 };
 const SIDE_KEY = "agentdeck:widget-side";
+const WARNED_KEY = "agentdeck:quota-warnings";
+const WARN_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+function loadWarnedQuotas(): Record<string, number> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(WARNED_KEY) ?? "{}") as Record<string, number>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 function isPreview(): boolean {
   return !isTauriRuntime();
@@ -116,6 +128,7 @@ export function WidgetApp() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [busyApproval, setBusyApproval] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [quotaBannerOpen, setQuotaBannerOpen] = useState(false);
   const collapseTimer = useRef<number | null>(null);
   const autoCollapseTimer = useRef<number | null>(null);
   const hovered = useRef(false);
@@ -125,6 +138,7 @@ export function WidgetApp() {
   const dragFinishTimer = useRef<number | null>(null);
   const sideRef = useRef(side);
   const expandedRef = useRef(expanded);
+  const warnedQuotas = useRef<Record<string, number>>(loadWarnedQuotas());
 
   sideRef.current = side;
   expandedRef.current = expanded;
@@ -270,6 +284,11 @@ export function WidgetApp() {
         (agent) => agent.status === "working" || agent.status === "approval"
       ).length
     : 0;
+  const quotaAlerts = useMemo<QuotaAlert[]>(
+    () => (snapshot ? findQuotaAlerts(snapshot.agents) : []),
+    [snapshot?.agents]
+  );
+  const alertSignature = quotaAlerts.map((alert) => alert.key).join("|");
 
   useEffect(() => {
     if (!snapshot) return;
@@ -306,6 +325,51 @@ export function WidgetApp() {
       }, 8_000);
     }
   }, [pending.length, expanded]);
+
+  useEffect(() => {
+    if (!alertSignature) {
+      setQuotaBannerOpen(false);
+      return;
+    }
+    const now = Date.now();
+    const fresh = quotaAlerts.filter((alert) => {
+      const warnedAt = warnedQuotas.current[alert.key];
+      return !warnedAt || now - warnedAt > WARN_COOLDOWN_MS;
+    });
+    setQuotaBannerOpen(true);
+    if (fresh.length === 0) return;
+    for (const alert of fresh) {
+      warnedQuotas.current[alert.key] = now;
+    }
+    try {
+      const pruned = Object.fromEntries(
+        Object.entries(warnedQuotas.current).filter(([, at]) => now - at < 24 * 60 * 60 * 1000)
+      );
+      window.localStorage.setItem(WARNED_KEY, JSON.stringify(pruned));
+    } catch {
+      /* storage is best-effort */
+    }
+    if (!expanded) {
+      setExpanded(true);
+      void applyWindowLayout(true, sideRef.current);
+    }
+    if (autoCollapseTimer.current) window.clearTimeout(autoCollapseTimer.current);
+    autoCollapseTimer.current = window.setTimeout(() => {
+      if (!hovered.current) {
+        suppressHoverUntil.current = Date.now() + 450;
+        setExpanded(false);
+        void applyWindowLayout(false, sideRef.current);
+      }
+    }, 10_000);
+    const title = fresh.some((alert) => alert.severity === "critical")
+      ? "额度告警 · 即将耗尽"
+      : "额度不足提醒";
+    const body = fresh
+      .slice(0, 2)
+      .map((alert) => `${alert.agentName}：${alert.label} ${alert.text}`)
+      .join("；");
+    void deck.notifyQuotaWarning(title, body);
+  }, [alertSignature]);
 
   const toggleExpanded = useCallback((next: boolean) => {
     if (!next) suppressHoverUntil.current = Date.now() + 450;
@@ -386,6 +450,11 @@ export function WidgetApp() {
                 <ShieldAlert size={10} /> {pending.length}
               </span>
             )}
+            {quotaAlerts.length > 0 && (
+              <span className="widget-rail-warning">
+                <AlertTriangle size={10} /> {quotaAlerts.length}
+              </span>
+            )}
             <span className="widget-top-rail-dots">
               {groups.slice(0, 5).map((group) => (
                 <span
@@ -404,6 +473,12 @@ export function WidgetApp() {
               <span className="widget-rail-pending">
                 <ShieldAlert size={11} />
                 {pending.length}
+              </span>
+            )}
+            {quotaAlerts.length > 0 && (
+              <span className="widget-rail-warning">
+                <AlertTriangle size={11} />
+                {quotaAlerts.length}
               </span>
             )}
             <span className="widget-rail-label">AGENTS</span>
@@ -443,10 +518,21 @@ export function WidgetApp() {
               <span className="widget-brand-name">AgentDeck</span>
               <span className="widget-brand-sub">
                 {active} 活跃 · {groups.length} 组 · {subagentCount} 子智能体
+                {quotaAlerts.length > 0 ? ` · ${quotaAlerts.length} 额度告警` : ""}
               </span>
             </div>
           </div>
           <div className="widget-head-actions">
+            {quotaAlerts.length > 0 && (
+              <button
+                type="button"
+                className="widget-icon-button is-warn"
+                onClick={() => setQuotaBannerOpen(true)}
+                title="额度提醒"
+              >
+                <AlertTriangle size={13} />
+              </button>
+            )}
             <button type="button" className="widget-icon-button" onClick={refresh} title="刷新">
               <RefreshCw size={13} />
             </button>
@@ -466,6 +552,37 @@ export function WidgetApp() {
             <span>{message}</span>
             <X size={11} />
           </div>
+        )}
+
+        {quotaAlerts.length > 0 && quotaBannerOpen && (
+          <section className="widget-quota-alert">
+            <div className="widget-quota-alert-head">
+              <AlertTriangle size={12} />
+              <span>额度提醒</span>
+              <span className="widget-quota-alert-level">
+                {quotaAlerts.some((alert) => alert.severity === "critical") ? "紧急" : "注意"}
+              </span>
+              <button
+                type="button"
+                className="widget-quota-alert-close"
+                onClick={() => setQuotaBannerOpen(false)}
+                aria-label="关闭额度提醒"
+              >
+                <X size={11} />
+              </button>
+            </div>
+            {quotaAlerts.slice(0, 2).map((alert) => (
+              <div key={alert.key} className="widget-quota-alert-row">
+                <strong>{alert.agentName}</strong>
+                <span>
+                  {alert.label} · {alert.text}
+                </span>
+              </div>
+            ))}
+            {quotaAlerts.length > 2 && (
+              <span className="widget-quota-alert-more">还有 {quotaAlerts.length - 2} 项额度提醒</span>
+            )}
+          </section>
         )}
 
         {pending.length > 0 && (

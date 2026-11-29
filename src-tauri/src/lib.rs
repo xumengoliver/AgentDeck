@@ -64,6 +64,7 @@ pub fn run() {
             commands::reveal_data_dir,
             commands::open_dashboard,
             commands::open_widget,
+            commands::notify_quota_warning,
             commands::quit_app,
         ])
         .run(tauri::generate_context!())
