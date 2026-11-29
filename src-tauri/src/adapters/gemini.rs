@@ -686,6 +686,8 @@ fn build_agent(file: &SessionFile, view: &SessionView, root: &Path) -> Option<Ag
         error,
         transcript_path: Some(file.path.to_string_lossy().to_string()),
         resume_command,
+        parent_id: None,
+        is_subagent: false,
     };
     agent.normalize();
     Some(agent)

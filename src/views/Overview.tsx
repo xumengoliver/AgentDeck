@@ -22,6 +22,7 @@ import { ApprovalQueue } from "../components/ApprovalQueue";
 import { ActivityFeed } from "../components/ActivityFeed";
 import { Sparkline } from "../components/Sparkline";
 import { compactNumber, cn, fullNumber, money } from "../lib/format";
+import { countSubagents, groupAgents } from "../lib/agents";
 
 type QuickFilter = "all" | "working" | "approval" | "error";
 
@@ -66,20 +67,32 @@ export function Overview({
   const totalCost = snapshot.agents.reduce((sum, agent) => sum + (agent.costUsd ?? 0), 0);
   const taskPct = totalTodos ? Math.round((doneTodos / totalTodos) * 100) : 0;
 
-  const visibleAgents = useMemo(() => {
-    let agents = [...snapshot.agents];
-    if (activeProvider) agents = agents.filter((agent) => agent.provider === activeProvider);
-    if (filter === "working") agents = agents.filter((agent) => agent.status === "working");
-    if (filter === "approval") agents = agents.filter((agent) => agent.status === "approval");
-    if (filter === "error") agents = agents.filter((agent) => agent.status === "error");
+  const visibleGroups = useMemo(() => {
+    const matches = (agent: Agent) => {
+      if (activeProvider && agent.provider !== activeProvider) return false;
+      if (filter === "all") return true;
+      return agent.status === filter;
+    };
+    const groups = groupAgents(snapshot.agents).filter(
+      (group) => matches(group.agent) || group.children.some(matches)
+    );
     const weight = (agent: Agent) => {
       if (agent.status === "approval") return 0;
       if (agent.status === "working") return 1;
       if (agent.status === "error") return 2;
       return 3;
     };
-    return agents.sort((a, b) => weight(a) - weight(b) || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    return groups.sort(
+      (a, b) =>
+        weight(a.agent) - weight(b.agent) ||
+        new Date(b.agent.updatedAt).getTime() - new Date(a.agent.updatedAt).getTime()
+    );
   }, [snapshot.agents, activeProvider, filter]);
+  const visibleSessionCount = visibleGroups.reduce(
+    (sum, group) => sum + 1 + group.children.length,
+    0
+  );
+  const subagentCount = countSubagents(snapshot.agents);
 
   const quotaAgents = snapshot.agents
     .filter((agent) => agent.quota.length > 0)
@@ -142,6 +155,12 @@ export function Overview({
           </div>
           <div className="kpi-foot">
             <span>{snapshot.agents.filter((agent) => agent.status === "working").length} 个执行中</span>
+            {subagentCount > 0 && (
+              <>
+                <span className="kpi-sep" />
+                <span>{subagentCount} 个子智能体</span>
+              </>
+            )}
             <span className="kpi-sep" />
             <span>{pending.length} 个待审批</span>
             <button type="button" className="kpi-link" onClick={() => onNavigate("sessions")}>
@@ -293,9 +312,16 @@ export function Overview({
             <div>
               <h2 className="section-heading-title">
                 执行中的舰队
-                <span className="section-heading-count">{visibleAgents.length}</span>
+                <span className="section-heading-count">{visibleGroups.length}</span>
+                {subagentCount > 0 && (
+                  <span className="section-heading-subagents">
+                    {subagentCount} 个子智能体
+                  </span>
+                )}
               </h2>
-              <p className="section-heading-sub">按优先级排序 · 待审批与异常置顶</p>
+              <p className="section-heading-sub">
+                {visibleSessionCount} 个会话 · 按优先级排序 · 待审批与异常置顶
+              </p>
             </div>
             <div className="fleet-toolbar">
               {activeProvider && (
@@ -327,17 +353,19 @@ export function Overview({
           </div>
 
           <div className="agent-grid">
-            {visibleAgents.map((agent, index) => (
+            {visibleGroups.map((group, index) => (
               <AgentCard
-                key={agent.id}
-                agent={agent}
+                key={group.agent.id}
+                agent={group.agent}
+                subagents={group.children}
                 index={index}
                 onOpen={onOpenAgent}
+                onOpenSubagent={onOpenAgent}
                 onControl={onControl}
               />
             ))}
           </div>
-          {visibleAgents.length === 0 && (
+          {visibleGroups.length === 0 && (
             <div className="empty-panel large">
               <span className="empty-check">◎</span>
               <p>没有匹配的 Agent</p>

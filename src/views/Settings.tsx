@@ -7,6 +7,7 @@ import {
   Info,
   Keyboard,
   Monitor,
+  PanelRight,
   RefreshCw,
   RotateCcw,
   Save,
@@ -17,7 +18,7 @@ import {
 import { useEffect, useState } from "react";
 import type { DashboardSnapshot, DeckSettings } from "../types";
 import { cn } from "../lib/format";
-import { copyToClipboard } from "../lib/deckClient";
+import { copyToClipboard, deck } from "../lib/deckClient";
 
 function Toggle({
   checked,
@@ -163,10 +164,12 @@ export function Settings({
             </SettingRow>
             <SettingRow
               title="开机自动启动"
-              description="登录后自动恢复监控。桌面自启将在后续版本接入系统服务；当前版本请手动启动。"
+              description="登录后自动启动 AgentDeck，并默认以贴边悬浮小组件出现。"
             >
-              <span className="setting-soon">规划中</span>
-              <Toggle checked={false} onChange={() => undefined} disabled />
+              <Toggle
+                checked={form.launchAtLogin}
+                onChange={(checked) => patch("launchAtLogin", checked)}
+              />
             </SettingRow>
             <SettingRow
               title="活动记录"
@@ -256,10 +259,12 @@ export function Settings({
             <SettingRow
               icon={<Bell size={15} />}
               title="系统通知"
-              description="审批请求、异常与任务完成提醒。原生通知通道将在后续版本接入，当前请关注审批徽标与活动流。"
+              description="审批请求与异常出现时发送原生通知；审批通知可直接批准或拒绝。"
             >
-              <span className="setting-soon">规划中</span>
-              <Toggle checked={false} onChange={() => undefined} disabled />
+              <Toggle
+                checked={form.notifications}
+                onChange={(checked) => patch("notifications", checked)}
+              />
             </SettingRow>
             <SettingRow
               icon={<Volume2 size={15} />}
@@ -307,6 +312,9 @@ export function Settings({
               </button>
             </div>
             <div className="settings-side-actions">
+              <button type="button" className="button button-ghost full" onClick={() => void deck.openWidget()}>
+                <PanelRight size={14} /> 打开悬浮小组件
+              </button>
               <button type="button" className="button button-ghost full" onClick={() => onOpenPath("~/.agentdeck")}>
                 <FolderOpen size={14} /> 打开数据目录
               </button>

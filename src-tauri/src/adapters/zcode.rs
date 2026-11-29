@@ -10,10 +10,15 @@ use crate::model::*;
 use crate::util;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const MAX_SESSIONS: usize = 6;
 const RECENT_DAYS: i64 = 3;
+/// 每个父会话最多展示多少个子代理会话，避免一个父 Agent 拉起几十个子会话时刷屏。
+const MAX_SUBAGENT_CHILDREN_PER_PARENT: usize = 6;
+/// 子代理会话只有“有运行态记录”或最近这么多分钟内有更新时才展示。
+const SUBAGENT_RECENT_MINUTES: i64 = 30;
 
 pub struct ZCodeAdapter;
 
@@ -62,6 +67,167 @@ impl Adapter for ZCodeAdapter {
 
 type AdapterResult = Result<AdapterOutput, String>;
 
+/// `session` 表里与监控相关、且可能随版本迁移缺失的列/表是否存在。
+/// 全部按“存在才读”处理，旧 schema 只降级、不报错。
+#[derive(Clone, Copy)]
+struct Schema {
+    has_presence: bool,
+    has_model_usage: bool,
+    has_turn_usage: bool,
+    has_tool_usage: bool,
+    has_todo: bool,
+    has_task_type: bool,
+    has_parent_id: bool,
+    has_last_outcome: bool,
+    has_time_deleted: bool,
+}
+
+/// 一行会话的原始字段；主会话与子代理会话共用同一套后续读取逻辑。
+#[derive(Debug, Clone, Default)]
+struct SessionRow {
+    id: String,
+    title: String,
+    directory: String,
+    created_ms: i64,
+    updated_ms: i64,
+    last_outcome: String,
+    parent_id: Option<String>,
+    is_subagent: bool,
+}
+
+/// 读取主会话：最近 3 天内更新、且不是 subagent_child；按最近更新时间倒序取上限。
+fn read_main_sessions(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    schema: Schema,
+) -> Result<Vec<SessionRow>, String> {
+    let since_ms = now.timestamp_millis() - RECENT_DAYS * 24 * 60 * 60 * 1000;
+    let mut columns: Vec<&'static str> = vec![
+        "id",
+        "COALESCE(title,'')",
+        "COALESCE(directory,'')",
+        "time_created",
+        "time_updated",
+    ];
+    let last_outcome_index = if schema.has_last_outcome {
+        columns.push("COALESCE(last_outcome,'')");
+        Some(columns.len() - 1)
+    } else {
+        None
+    };
+    let mut filters: Vec<&'static str> = Vec::new();
+    if schema.has_time_deleted {
+        filters.push("COALESCE(time_deleted,0)=0");
+    }
+    filters.push("time_updated >= ?1");
+    if schema.has_task_type {
+        filters.push("COALESCE(task_type,'interactive') != 'subagent_child'");
+    }
+    let sql = format!(
+        "SELECT {} FROM session WHERE {} ORDER BY time_updated DESC LIMIT {}",
+        columns.join(", "),
+        filters.join(" AND "),
+        MAX_SESSIONS
+    );
+    let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(rusqlite::params![since_ms], |row| {
+            Ok(SessionRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                directory: row.get(2)?,
+                created_ms: row.get::<_, i64>(3).unwrap_or(0),
+                updated_ms: row.get::<_, i64>(4).unwrap_or(0),
+                last_outcome: last_outcome_index
+                    .map(|index| row.get::<_, String>(index).unwrap_or_default())
+                    .unwrap_or_default(),
+                parent_id: None,
+                is_subagent: false,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let mut sessions = Vec::new();
+    for row in rows.flatten() {
+        if row.id.trim().is_empty() {
+            continue;
+        }
+        sessions.push(row);
+    }
+    Ok(sessions)
+}
+
+/// 读取可监控的子代理会话：`task_type='subagent_child'` 且带 `parent_id`，
+/// 并且“有运行态记录（session_runtime_presence）”或“最近 30 分钟内有更新”。
+/// 这保证了子代理只在活跃/刚结束时可被看到，不会把历史子会话全部拉进来。
+fn read_subagent_sessions(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    schema: Schema,
+) -> Result<Vec<SessionRow>, String> {
+    if !schema.has_task_type || !schema.has_parent_id {
+        return Ok(Vec::new());
+    }
+    let recent_cutoff_ms = now.timestamp_millis() - SUBAGENT_RECENT_MINUTES * 60_000;
+    let mut columns: Vec<&'static str> = vec![
+        "id",
+        "COALESCE(title,'')",
+        "COALESCE(directory,'')",
+        "time_created",
+        "time_updated",
+        "COALESCE(parent_id,'')",
+    ];
+    let last_outcome_index = if schema.has_last_outcome {
+        columns.push("COALESCE(last_outcome,'')");
+        Some(columns.len() - 1)
+    } else {
+        None
+    };
+    let mut filters: Vec<&'static str> = Vec::new();
+    if schema.has_time_deleted {
+        filters.push("COALESCE(time_deleted,0)=0");
+    }
+    filters.push("COALESCE(task_type,'interactive') = 'subagent_child'");
+    filters.push("COALESCE(parent_id,'') != ''");
+    let activity_filter = if schema.has_presence {
+        "(time_updated >= ?1 OR EXISTS (SELECT 1 FROM session_runtime_presence p WHERE p.session_id = session.id))"
+    } else {
+        "time_updated >= ?1"
+    };
+    let sql = format!(
+        "SELECT {} FROM session WHERE {} AND {} ORDER BY time_updated DESC",
+        columns.join(", "),
+        filters.join(" AND "),
+        activity_filter
+    );
+    let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(rusqlite::params![recent_cutoff_ms], |row| {
+            // 子会话查询的列顺序固定：0..=5 依次是 id/title/directory/created/updated/parent_id。
+            let parent_id = row.get::<_, String>(5).unwrap_or_default();
+            Ok(SessionRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                directory: row.get(2)?,
+                created_ms: row.get::<_, i64>(3).unwrap_or(0),
+                updated_ms: row.get::<_, i64>(4).unwrap_or(0),
+                last_outcome: last_outcome_index
+                    .map(|index| row.get::<_, String>(index).unwrap_or_default())
+                    .unwrap_or_default(),
+                parent_id: Some(parent_id).filter(|value| !value.trim().is_empty()),
+                is_subagent: true,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let mut sessions = Vec::new();
+    for row in rows.flatten() {
+        if row.id.trim().is_empty() || row.parent_id.is_none() {
+            continue;
+        }
+        sessions.push(row);
+    }
+    Ok(sessions)
+}
+
 fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
     let conn = Connection::open_with_flags(
         db_path,
@@ -76,38 +242,53 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
             .note("ZCode 数据库存在但 schema 尚未就绪"));
     }
 
-    let has_presence = table_exists(&conn, "session_runtime_presence")?;
-    let has_model_usage = table_exists(&conn, "model_usage")?;
-    let has_turn_usage = table_exists(&conn, "turn_usage")?;
-    let has_tool_usage = table_exists(&conn, "tool_usage")?;
-    let has_todo = table_exists(&conn, "todo")?;
+    let schema = Schema {
+        has_presence: table_exists(&conn, "session_runtime_presence")?,
+        has_model_usage: table_exists(&conn, "model_usage")?,
+        has_turn_usage: table_exists(&conn, "turn_usage")?,
+        has_tool_usage: table_exists(&conn, "tool_usage")?,
+        has_todo: table_exists(&conn, "todo")?,
+        has_task_type: table_has_column(&conn, "session", "task_type")?,
+        has_parent_id: table_has_column(&conn, "session", "parent_id")?,
+        has_last_outcome: table_has_column(&conn, "session", "last_outcome")?,
+        has_time_deleted: table_has_column(&conn, "session", "time_deleted")?,
+    };
 
-    let since_ms = now.timestamp_millis() - RECENT_DAYS * 24 * 60 * 60 * 1000;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, COALESCE(title,''), COALESCE(directory,''), time_created, time_updated, COALESCE(task_type,'interactive'), COALESCE(last_outcome,'')
-             FROM session
-             WHERE COALESCE(time_deleted,0)=0 AND time_updated >= ?1 AND COALESCE(task_type,'interactive') != 'subagent_child'
-             ORDER BY time_updated DESC LIMIT ?2",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(rusqlite::params![since_ms, MAX_SESSIONS as i64], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?,
-            ))
-        })
-        .map_err(|error| error.to_string())?;
+    // 主会话优先：沿用原有“最近 3 天 + 数量上限”的查询。
+    let mut session_rows = read_main_sessions(&conn, now, schema)?;
+    // 额外把“仍在运行或最近活跃”的子代理会话并入结果；每个父会话最多 6 个。
+    let mut children_per_parent: HashMap<String, usize> = HashMap::new();
+    for child in read_subagent_sessions(&conn, now, schema)? {
+        let parent_key = child.parent_id.clone().unwrap_or_default();
+        let count = children_per_parent.entry(parent_key).or_insert(0);
+        if *count >= MAX_SUBAGENT_CHILDREN_PER_PARENT {
+            continue;
+        }
+        *count += 1;
+        session_rows.push(child);
+    }
+
+    let Schema {
+        has_presence,
+        has_model_usage,
+        has_turn_usage,
+        has_tool_usage,
+        has_todo,
+        ..
+    } = schema;
 
     let mut agents = Vec::new();
-    for row in rows.flatten() {
-        let (session_id, title, directory, created_ms, updated_ms, _task_type, last_outcome) = row;
+    for row in session_rows {
+        let SessionRow {
+            id: session_id,
+            title,
+            directory,
+            created_ms,
+            updated_ms,
+            last_outcome,
+            parent_id,
+            is_subagent,
+        } = row;
         if session_id.trim().is_empty() {
             continue;
         }
@@ -428,6 +609,8 @@ fn scan_db(db_path: &Path, now: DateTime<Utc>) -> AdapterResult {
                     .to_string(),
             ),
             resume_command: Some(format!("zcode --resume {session_id}")),
+            parent_id,
+            is_subagent,
         };
         agent.progress_pct = Agent::progress_from_todos(&agent.todos);
         agent.normalize();
@@ -450,6 +633,21 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, String> {
         )
         .map_err(|error| error.to_string())?;
     Ok(count > 0)
+}
+
+/// `PRAGMA table_info` 检查列是否存在：跨版本 schema 迁移时只降级，不拼出坏 SQL。
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    // 表名/列名均为代码内常量，不存在注入风险；PRAGMA 也不支持参数绑定。
+    let sql = format!("PRAGMA table_info({table})");
+    let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let mut rows = statement.query([]).map_err(|error| error.to_string())?;
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        let name: String = row.get(1).map_err(|error| error.to_string())?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -545,6 +743,173 @@ mod tests {
             rusqlite::params![now],
         )
         .unwrap();
+    }
+
+    /// 插入一条子代理会话（`task_type='subagent_child'` + `parent_id`）。
+    fn insert_subagent_session(db: &Path, id: &str, parent_id: &str, title: &str, updated_ms: i64) {
+        let conn = Connection::open(db).unwrap();
+        conn.execute(
+            "INSERT INTO session (id,parent_id,title,directory,time_created,time_updated,task_type,last_outcome) \
+             VALUES (?1,?2,?3,'/tmp/risk-engine',?4,?5,'subagent_child','')",
+            rusqlite::params![id, parent_id, title, updated_ms - 5_000, updated_ms],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn scans_live_and_recent_subagent_children() {
+        let dir = std::env::temp_dir().join(format!("zcode-test-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(dir.join("cli/db")).unwrap();
+        let db = dir.join("cli/db/db.sqlite");
+        fixture_db(&db);
+        let now = Utc::now().timestamp_millis();
+
+        // 活跃子代理：有 session_runtime_presence，且复用 model/turn/tool/todo 查询。
+        insert_subagent_session(
+            &db,
+            "sess_child_live",
+            "sess_demo",
+            "子代理：补单测",
+            now - 2_000,
+        );
+        // 最近活跃子代理：没有 presence，但 10 分钟内有更新。
+        insert_subagent_session(
+            &db,
+            "sess_child_recent",
+            "sess_demo",
+            "子代理：整理报告",
+            now - 10 * 60_000,
+        );
+        // 过期子代理：没有 presence 且 2 小时未更新，不应出现。
+        insert_subagent_session(
+            &db,
+            "sess_child_stale",
+            "sess_demo",
+            "子代理：旧任务",
+            now - 2 * 60 * 60_000,
+        );
+
+        let conn = Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO session_runtime_presence VALUES ('sess_child_live','owner',?1)",
+            rusqlite::params![std::process::id()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO model_usage (session_id,provider_id,model_id,status,started_at,completed_at,input_tokens,output_tokens,cache_read_input_tokens,cache_creation_input_tokens) VALUES ('sess_child_live','zai','GLM-5.4','running',?1,NULL,100,20,30,0)",
+            rusqlite::params![now - 3_000],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO turn_usage (session_id,status,started_at,completed_at,input_tokens,output_tokens,cache_read_input_tokens,cache_creation_input_tokens) VALUES ('sess_child_live','running',?1,NULL,100,20,30,0)",
+            rusqlite::params![now - 3_000],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tool_usage (session_id,tool_name,status,approval_status,started_at) VALUES ('sess_child_live','Grep','running','none',?1)",
+            rusqlite::params![now - 2_500],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO todo (session_id,content,status,priority,position,time_created,time_updated) VALUES ('sess_child_live','读取调用链','completed','high',0,?1,?1)",
+            rusqlite::params![now],
+        )
+        .unwrap();
+        drop(conn);
+
+        let output = scan_db(&db, Utc::now()).unwrap();
+        assert_eq!(output.agents.len(), 3);
+
+        let main = output
+            .agents
+            .iter()
+            .find(|agent| agent.session_id == "sess_demo")
+            .expect("main session");
+        assert_eq!(main.parent_id, None);
+        assert!(!main.is_subagent);
+
+        let live = output
+            .agents
+            .iter()
+            .find(|agent| agent.session_id == "sess_child_live")
+            .expect("live child session");
+        assert!(live.is_subagent);
+        assert_eq!(live.parent_id.as_deref(), Some("sess_demo"));
+        assert_eq!(live.source, AgentSource::Live);
+        assert_eq!(live.pid, Some(std::process::id()));
+        assert_eq!(live.status, AgentStatus::Working);
+        assert_eq!(live.tokens.input, 100);
+        assert_eq!(live.tokens.output, 20);
+        assert_eq!(live.tokens.cached, 30);
+        assert_eq!(live.tool_calls, 1);
+        assert_eq!(live.last_tool.as_deref(), Some("Grep"));
+        assert_eq!(live.todos.len(), 1);
+        assert_eq!(live.progress_pct, 100);
+
+        let recent = output
+            .agents
+            .iter()
+            .find(|agent| agent.session_id == "sess_child_recent")
+            .expect("recent child session");
+        assert!(recent.is_subagent);
+        assert_eq!(recent.parent_id.as_deref(), Some("sess_demo"));
+        assert_eq!(recent.source, AgentSource::History);
+        assert_eq!(recent.pid, None);
+        assert!(!output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "sess_child_stale"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn caps_subagent_children_per_parent() {
+        let dir = std::env::temp_dir().join(format!("zcode-test-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(dir.join("cli/db")).unwrap();
+        let db = dir.join("cli/db/db.sqlite");
+        fixture_db(&db);
+        let now = Utc::now().timestamp_millis();
+        for index in 0..8_i64 {
+            insert_subagent_session(
+                &db,
+                &format!("sess_child_{index}"),
+                "sess_demo",
+                &format!("子代理 {index}"),
+                now - index * 1_000,
+            );
+        }
+
+        let output = scan_db(&db, Utc::now()).unwrap();
+        assert_eq!(output.agents.len(), 1 + MAX_SUBAGENT_CHILDREN_PER_PARENT);
+        let children: Vec<_> = output
+            .agents
+            .iter()
+            .filter(|agent| agent.is_subagent)
+            .collect();
+        assert_eq!(children.len(), MAX_SUBAGENT_CHILDREN_PER_PARENT);
+        assert!(children
+            .iter()
+            .all(|agent| agent.parent_id.as_deref() == Some("sess_demo")));
+        // 保留最近更新的 6 个，更旧的两个被裁掉。
+        assert!(output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "sess_child_0"));
+        assert!(output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "sess_child_5"));
+        assert!(!output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "sess_child_6"));
+        assert!(!output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "sess_child_7"));
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -875,6 +875,8 @@ fn build_agent(
         error,
         transcript_path: Some(path.to_string_lossy().to_string()),
         resume_command: Some(format!("codex resume {session_id}")),
+        parent_id: None,
+        is_subagent: false,
     })
 }
 

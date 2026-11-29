@@ -7,6 +7,7 @@ import {
   Clipboard,
   Clock3,
   Coins,
+  CornerUpLeft,
   ExternalLink,
   FolderOpen,
   Loader2,
@@ -16,6 +17,7 @@ import {
   Square,
   Terminal,
   Timer,
+  Users,
   X
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -40,9 +42,11 @@ import { ContextMeter, ProgressBar, QuotaBar } from "./Progress";
 
 interface AgentDetailProps {
   agent: Agent;
+  agents: Agent[];
   approvals: Approval[];
   events: DeckEvent[];
   onClose: () => void;
+  onOpenAgent: (agent: Agent) => void;
   onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
   onResolve: (approval: Approval, decision: "approved" | "denied") => void;
   onCopy: (message: string) => void;
@@ -50,9 +54,11 @@ interface AgentDetailProps {
 
 export function AgentDetail({
   agent,
+  agents,
   approvals,
   events,
   onClose,
+  onOpenAgent,
   onControl,
   onResolve,
   onCopy
@@ -62,6 +68,17 @@ export function AgentDetail({
   const pendingApprovals = approvals.filter(
     (approval) => approval.agentId === agent.id && approval.status === "pending"
   );
+  const children = agents.filter(
+    (candidate) => candidate.isSubagent && candidate.parentId === agent.id
+  );
+  const parent = agent.parentId
+    ? agents.find((candidate) => candidate.id === agent.parentId) ?? null
+    : null;
+  const childPending = approvals.filter(
+    (approval) =>
+      approval.status === "pending" &&
+      children.some((child) => child.id === approval.agentId)
+  ).length;
   const agentEvents = events
     .filter((event) => event.agentId === agent.id)
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
@@ -95,8 +112,16 @@ export function AgentDetail({
           <div className="drawer-head-main">
             <ProviderMark provider={agent.provider} size={42} />
             <div>
-              <div className="drawer-provider">{meta.name}</div>
+              <div className="drawer-provider">
+                {meta.name}
+                {agent.isSubagent && <span className="subagent-badge">子智能体</span>}
+              </div>
               <h2 className="drawer-title">{agent.name}</h2>
+              {parent && (
+                <button type="button" className="link-button" onClick={() => onOpenAgent(parent)}>
+                  <CornerUpLeft size={11} /> 返回父会话 · {parent.name}
+                </button>
+              )}
             </div>
           </div>
           <div className="drawer-head-actions">
@@ -183,6 +208,40 @@ export function AgentDetail({
                   </div>
                 </div>
               ))}
+            </section>
+          )}
+
+          {children.length > 0 && (
+            <section className="drawer-section">
+              <div className="section-heading">
+                <span className="section-title">
+                  <Users size={15} /> 子智能体
+                </span>
+                <span className="section-count">
+                  {children.length}
+                  {childPending > 0 ? ` · ${childPending} 待审批` : ""}
+                </span>
+              </div>
+              <div className="subagent-detail-list">
+                {children.map((child) => (
+                  <button
+                    key={child.id}
+                    type="button"
+                    className={cn("subagent-detail-row", `is-${child.status}`)}
+                    onClick={() => onOpenAgent(child)}
+                  >
+                    <span className={cn("subagent-detail-dot", `tone-${STATUS[child.status].tone}`)} />
+                    <span className="subagent-detail-main">
+                      <span className="subagent-detail-name">{child.name}</span>
+                      <span className="subagent-detail-activity">{child.activity}</span>
+                    </span>
+                    <span className="subagent-detail-progress">
+                      {child.todos.length > 0 ? `${child.progressPct}%` : "—"}
+                    </span>
+                    <StatusBadge status={child.status} compact />
+                  </button>
+                ))}
+              </div>
             </section>
           )}
 

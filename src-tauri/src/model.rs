@@ -294,6 +294,12 @@ pub struct Agent {
     pub error: Option<String>,
     pub transcript_path: Option<String>,
     pub resume_command: Option<String>,
+    /// Root session id when this agent is a subagent/child session.
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// True for subagents, delegated tasks, or other child sessions.
+    #[serde(default)]
+    pub is_subagent: bool,
 }
 
 impl Agent {

@@ -218,6 +218,25 @@ Content-Type: application/json
 
 ---
 
+## 切换小组件 / 控制台
+
+用于 Stream Deck、快捷键或本地硬件按钮：
+
+```http
+POST /api/v1/ui/dashboard
+POST /api/v1/ui/widget
+```
+
+响应：
+
+```json
+{ "ok": true, "target": "dashboard" }
+```
+
+无鉴权、仅本机回环地址可用。
+
+---
+
 ## Claude Code Hooks
 
 安装器会写入以下脚本：

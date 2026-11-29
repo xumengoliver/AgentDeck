@@ -3,6 +3,7 @@ use crate::model::*;
 use crate::state::SharedState;
 use crate::util;
 use tauri::State;
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 
 #[tauri::command]
 pub async fn get_snapshot(state: State<'_, SharedState>) -> Result<DashboardSnapshot, String> {
@@ -55,6 +56,22 @@ pub async fn save_settings(
         let inner = state.inner.lock().await;
         inner.settings.port
     };
+    let previous_launch = {
+        let inner = state.inner.lock().await;
+        inner.settings.launch_at_login
+    };
+    let mut autostart_warning: Option<String> = None;
+    if settings.launch_at_login != previous_launch {
+        let autolaunch = state.app.autolaunch();
+        let autostart_result = if settings.launch_at_login {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        if let Err(error) = autostart_result {
+            autostart_warning = Some(format!("开机自启更新失败：{error}"));
+        }
+    }
     {
         let mut inner = state.inner.lock().await;
         inner.settings = settings.clone();
@@ -63,6 +80,9 @@ pub async fn save_settings(
         }
     }
     state.emit_snapshot().await;
+    if let Some(warning) = autostart_warning {
+        return Ok(ControlResult::ok(format!("设置已保存；{warning}")));
+    }
     if old_port != settings.port {
         Ok(ControlResult::ok(format!(
             "设置已保存。端口从 {old_port} 改为 {}，重启 AgentDeck 后生效",
@@ -145,4 +165,22 @@ pub async fn reveal_data_dir(state: State<'_, SharedState>) -> Result<ControlRes
         return Ok(ControlResult::err(format!("无法创建数据目录：{error}")));
     }
     Ok(control::open_folder(&path.to_string_lossy()))
+}
+
+#[tauri::command]
+pub async fn open_dashboard(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    crate::windows::open_dashboard(&state.app);
+    Ok(ControlResult::ok("已打开完整控制台"))
+}
+
+#[tauri::command]
+pub async fn open_widget(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    crate::windows::open_widget(&state.app);
+    Ok(ControlResult::ok("已切换到悬浮小组件"))
+}
+
+#[tauri::command]
+pub async fn quit_app(state: State<'_, SharedState>) -> Result<(), String> {
+    state.app.exit(0);
+    Ok(())
 }

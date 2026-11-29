@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{oneshot, Mutex};
 
 pub const EVENT_LIMIT: usize = 240;
@@ -40,6 +41,8 @@ pub struct AppState {
     pub server_port: u16,
     pub server_error: Option<String>,
     pub scan_count: u64,
+    pub pending_notifications: Vec<(String, String)>,
+    pub notification_approvals: HashMap<i32, String>,
 }
 
 impl AppCtx {
@@ -70,13 +73,104 @@ impl AppCtx {
     }
 
     pub async fn scan_and_emit(&self) -> DashboardSnapshot {
-        let snapshot = {
+        let (snapshot, notifications) = {
             let mut inner = self.inner.lock().await;
             inner.scan();
-            inner.snapshot(self.started.elapsed().as_secs())
+            let enabled = inner.settings.notifications;
+            let notifications: Vec<(String, String)> = if enabled {
+                std::mem::take(&mut inner.pending_notifications)
+            } else {
+                Vec::new()
+            };
+            (
+                inner.snapshot(self.started.elapsed().as_secs()),
+                notifications,
+            )
         };
         let _ = self.app.emit("deck://snapshot", snapshot.clone());
+        for (title, body) in notifications {
+            self.notify_native(None, &title, &body, false);
+        }
         snapshot
+    }
+
+    /// Show a native system notification. `notification_id` is used to map
+    /// action buttons back to an approval request.
+    pub fn notify_native(
+        &self,
+        notification_id: Option<i32>,
+        title: &str,
+        body: &str,
+        approval_actions: bool,
+    ) {
+        let mut builder = self
+            .app
+            .notification()
+            .builder()
+            .title(title.to_string())
+            .body(body.to_string());
+        if let Some(id) = notification_id {
+            builder = builder.id(id);
+        }
+        if approval_actions {
+            builder = builder.action_type_id("agentdeck-approval");
+        }
+        if let Err(error) = builder.show() {
+            tracing::warn!("failed to show native notification: {error}");
+        }
+    }
+
+    pub async fn notify_approval(&self, approval: &Approval) {
+        let enabled = { self.inner.lock().await.settings.notifications };
+        if !enabled {
+            return;
+        }
+        let notification_id = notification_id_for(&approval.id);
+        {
+            let mut inner = self.inner.lock().await;
+            inner
+                .notification_approvals
+                .insert(notification_id, approval.id.clone());
+        }
+        let title = format!("需要审批 · {}", approval.tool);
+        let body = util::truncate_chars(&approval.command, 180);
+        self.notify_native(Some(notification_id), &title, &body, true);
+    }
+
+    /// Resolve an approval from a notification action, if the notification
+    /// still maps to a pending request.
+    pub async fn resolve_approval_from_notification(&self, notification_id: i32, action: &str) {
+        let decision = match action {
+            "approve" => ApprovalDecisionKind::Approved,
+            "deny" => ApprovalDecisionKind::Denied,
+            _ => return,
+        };
+        let approval_id = {
+            let inner = self.inner.lock().await;
+            inner.notification_approvals.get(&notification_id).cloned()
+        };
+        let Some(approval_id) = approval_id else {
+            return;
+        };
+        let resolved = {
+            let mut inner = self.inner.lock().await;
+            inner.resolve_approval(&approval_id, decision)
+        };
+        if resolved.is_some() {
+            self.emit_snapshot().await;
+        }
+    }
+}
+
+pub fn notification_id_for(approval_id: &str) -> i32 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    approval_id.hash(&mut hasher);
+    let value = hasher.finish() as i32;
+    if value == 0 {
+        1
+    } else {
+        value.abs()
     }
 }
 
@@ -126,6 +220,8 @@ impl AppState {
             server_port: settings.port,
             server_error: None,
             scan_count: 0,
+            pending_notifications: Vec::new(),
+            notification_approvals: HashMap::new(),
         }
     }
 
@@ -194,6 +290,7 @@ impl AppState {
         let overlays = self.hook_overlays.clone();
         for agent in merged.values_mut() {
             apply_overlay(agent, &overlays);
+            normalize_parent_id(agent);
         }
 
         self.expire_approvals();
@@ -429,6 +526,8 @@ impl AppState {
             ApprovalDecisionKind::Denied => ApprovalStatus::Denied,
         };
         let approval = approval.clone();
+        self.notification_approvals
+            .retain(|_, id| id != approval_id);
         if let Some(sender) = self.waiters.remove(approval_id) {
             let _ = sender.send(decision);
         }
@@ -534,6 +633,8 @@ impl AppState {
                 error: None,
                 transcript_path: None,
                 resume_command: None,
+                parent_id: None,
+                is_subagent: false,
             });
         agent.status = status;
         agent.updated_at = now.clone();
@@ -614,6 +715,33 @@ impl AppState {
             );
         }
         (id, provider)
+    }
+}
+
+/// Adapters know parent sessions by raw session id. The UI groups by the
+/// stable `provider:session` agent id, so normalize once here.
+fn normalize_parent_id(agent: &mut Agent) {
+    let Some(parent) = agent.parent_id.clone() else {
+        agent.is_subagent = false;
+        return;
+    };
+    let parent = parent.trim();
+    if parent.is_empty() {
+        agent.parent_id = None;
+        agent.is_subagent = false;
+        return;
+    }
+    let prefix = format!("{}:", agent.provider.as_str());
+    let full_id = if parent.starts_with(&prefix) {
+        parent.to_string()
+    } else {
+        util::agent_id(agent.provider, parent)
+    };
+    if full_id == agent.id {
+        agent.parent_id = None;
+        agent.is_subagent = false;
+    } else {
+        agent.parent_id = Some(full_id);
     }
 }
 
@@ -948,6 +1076,47 @@ mod tests {
         assert_eq!(status_from_str("done"), Some(AgentStatus::Idle));
         assert_eq!(status_from_str("failed"), Some(AgentStatus::Error));
         assert_eq!(status_from_str("nonsense"), None);
+    }
+
+    #[test]
+    fn normalizes_parent_session_ids_to_agent_ids() {
+        let mut child = Agent {
+            id: "claude:child".to_string(),
+            provider: ProviderId::Claude,
+            session_id: "child".to_string(),
+            name: "child".to_string(),
+            status: AgentStatus::Working,
+            activity: String::new(),
+            project: "demo".to_string(),
+            project_path: String::new(),
+            model: String::new(),
+            started_at: util::iso_now(),
+            updated_at: util::iso_now(),
+            tokens: TokenUsage::default(),
+            context: ContextUsage::default(),
+            cost_usd: None,
+            quota: Vec::new(),
+            todos: Vec::new(),
+            progress_pct: 0,
+            tool_calls: 0,
+            last_tool: None,
+            last_result: None,
+            pid: None,
+            source: AgentSource::Live,
+            capabilities: AgentCapabilities::default(),
+            muted: false,
+            error: None,
+            transcript_path: None,
+            resume_command: None,
+            parent_id: Some("parent".to_string()),
+            is_subagent: true,
+        };
+        normalize_parent_id(&mut child);
+        assert_eq!(child.parent_id.as_deref(), Some("claude:parent"));
+        assert!(child.is_subagent);
+        child.parent_id = Some("claude:parent".to_string());
+        normalize_parent_id(&mut child);
+        assert_eq!(child.parent_id.as_deref(), Some("claude:parent"));
     }
 
     #[test]

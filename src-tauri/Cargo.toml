@@ -30,3 +30,5 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 anyhow = "1.0.105"
 futures-util = "0.3.34"
+tauri-plugin-notification = "2.8.1"
+tauri-plugin-autostart = "2.7.0"

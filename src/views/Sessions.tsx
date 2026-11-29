@@ -11,6 +11,7 @@ import { useMemo, useState } from "react";
 import type { Agent, AgentStatus, DashboardSnapshot, ProviderId } from "../types";
 import { PROVIDERS, providerOf } from "../lib/providers";
 import { cn, compactNumber, relativeTime } from "../lib/format";
+import { groupAgents } from "../lib/agents";
 import { ProviderMark } from "../components/ProviderMark";
 import { StatusBadge } from "../components/StatusBadge";
 import { ProgressBar } from "../components/Progress";
@@ -56,6 +57,18 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [snapshot.agents, status, provider, query]);
 
+  const displayedAgents = useMemo(() => {
+    const groups = groupAgents(agents);
+    return groups.flatMap((group) => [
+      { agent: group.agent, childCount: group.children.length, parentName: null as string | null },
+      ...group.children.map((child) => ({
+        agent: child,
+        childCount: 0,
+        parentName: group.agent.name
+      }))
+    ]);
+  }, [agents]);
+
   const clearFilters = () => {
     setStatus("all");
     setProvider("all");
@@ -77,7 +90,9 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
         </div>
         <div className="page-heading-actions">
           <span className="count-pill">
-            {snapshot.agents.length} 个会话 · {snapshot.agents.filter((agent) => agent.status === "working").length} 个执行中
+            {snapshot.agents.length} 个会话
+            {snapshot.agents.some((agent) => agent.isSubagent) &&
+              ` · ${snapshot.agents.filter((agent) => agent.isSubagent).length} 个子智能体`}
           </span>
           <button type="button" className="button button-ghost" onClick={clearFilters}>
             <SlidersHorizontal size={14} />
@@ -147,7 +162,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
           <span />
         </div>
         <div className="sessions-table-body">
-          {agents.map((agent) => {
+          {displayedAgents.map(({ agent, childCount, parentName }) => {
             const meta = providerOf(agent.provider);
             const quota = agent.quota.find((item) => item.kind === "session") ?? agent.quota[0];
             const done = agent.todos.filter((todo) => todo.status === "completed").length;
@@ -155,7 +170,11 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
             return (
               <div
                 key={agent.id}
-                className={cn("session-row", `is-${agent.status}`)}
+                className={cn(
+                  "session-row",
+                  `is-${agent.status}`,
+                  agent.isSubagent && "is-subagent"
+                )}
                 onClick={() => onOpenAgent(agent)}
                 role="button"
                 tabIndex={0}
@@ -163,12 +182,22 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
                   if (event.key === "Enter" || event.key === " ") onOpenAgent(agent);
                 }}
               >
-                <div className="session-identity">
-                  <ProviderMark provider={agent.provider} size={34} />
+                <div className={cn("session-identity", agent.isSubagent && "has-parent")}>
+                  <ProviderMark provider={agent.provider} size={agent.isSubagent ? 28 : 34} />
                   <div>
-                    <span className="session-name">{agent.name}</span>
+                    <span className="session-name">
+                      {agent.isSubagent && <span className="session-tree-mark">↳</span>}
+                      {agent.name}
+                      {childCount > 0 && (
+                        <span className="session-child-count">
+                          {childCount} 子智能体
+                        </span>
+                      )}
+                    </span>
                     <span className="session-project">
-                      {meta.short} · {agent.project}
+                      {agent.isSubagent && parentName
+                        ? `${parentName} 的子任务 · ${agent.project}`
+                        : `${meta.short} · ${agent.project}`}
                     </span>
                   </div>
                 </div>
@@ -249,7 +278,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
               </div>
             );
           })}
-          {agents.length === 0 && (
+          {displayedAgents.length === 0 && (
             <div className="empty-panel large">
               <span className="empty-check">◎</span>
               <p>没有找到匹配的会话</p>
@@ -262,7 +291,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
         </div>
         <div className="sessions-table-foot">
           <span>
-            显示 {agents.length} / {snapshot.agents.length} 个会话
+            显示 {displayedAgents.length} / {snapshot.agents.length} 个会话
           </span>
           <span className="table-foot-hint">
             <span className="kbd-hint">↵</span> 打开详情

@@ -157,6 +157,7 @@ export function CommandPalette({
           <span className="palette-option-main">
             <span className="palette-option-title">{option.agent.name}</span>
             <span className="palette-option-sub">
+              {option.agent.isSubagent ? "子智能体 · " : ""}
               {meta.short} · {option.agent.project} · {relativeTime(option.agent.updatedAt)}
             </span>
           </span>

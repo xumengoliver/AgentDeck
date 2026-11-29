@@ -14,6 +14,23 @@
 
 ---
 
+## 窗口形态
+
+AgentDeck 同时管理两个窗口：
+
+| 窗口 | 生命周期 | 用途 |
+| --- | --- | --- |
+| `main` | 配置为默认隐藏 | 完整控制台；关闭时拦截 close，隐藏自己并恢复小组件 |
+| `widget` | 启动时创建，默认可见 | 贴边悬浮小组件；鼠标移入展开为 372×600，移开 1.1s 后收起为 20×190；置顶、跨工作区 |
+
+- 启动默认只显示小组件，不抢焦点。
+- 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。
+- 有新的待审批时自动短暂展开（8s，鼠标进入即取消自动收起），并发送原生通知。
+- 通知的批准/拒绝按钮通过 notification action 映射回 approval id（内存映射，重启后失效）。
+- 硬件/快捷键可以通过 `POST /api/v1/ui/dashboard|widget` 切换窗口。
+- 开机自启使用 `tauri-plugin-autostart` 的 macOS LaunchAgent（其他桌面平台对应系统登录项）；设置保存在本地并在开关变化时同步系统登录项。
+- 原生通知使用 `tauri-plugin-notification`；批准/拒绝动作注册为 notification action，点击后通过内存中的 notification→approval 映射回传决策。
+
 ## 分层
 
 ```text
@@ -43,7 +60,7 @@
 
 定义在 `src-tauri/src/model.rs`，前端镜像位于 `src/types.ts`：
 
-- `Agent`：一个可观察的 Agent 会话，包含状态、项目、模型、token、上下文、额度、todo、结果、PID、能力边界。
+- `Agent`：一个可观察的 Agent 会话，包含状态、项目、模型、token、上下文、额度、todo、结果、PID、能力边界，以及 `parentId` / `isSubagent` 子智能体关系。
 - `DeckEvent`：统一活动事件，类型为 status/tool/todo/message/result/error/quota/approval/system。
 - `Approval`：需要人工决策的请求，包含风险等级、命令、过期时间。
 - `Integration`：适配器状态与统计。
@@ -59,7 +76,7 @@
 2. 依次调用每个 `Adapter::scan`；适配器内部维护文件缓存/增量 offset。
 3. 合并 generic HTTP 事件产生的会话。
 4. 应用 hook overlay（Claude 的实时事件状态优先于文件推断）。
-5. 合并为 `agents`，按状态优先级与更新时间排序。
+5. 合并为 `agents`；把适配器返回的裸 parent session id 规范化为 `provider:session`，按状态优先级与更新时间排序。
 6. 与上一轮 `previous` diff，生成状态/工具/todo/结果/额度事件；去重后进入活动流（最多 240 条）。
 7. 重新计算 `Integration` 统计，向 Tauri 前端 emit `deck://snapshot`。
 
@@ -96,7 +113,14 @@ agentdeck-hook ──POST──▶ /hooks/claude
 - 55 秒超时或 App 退出 → hook 快速失败，Claude 回退到自己的权限流程（fail-open）。
 - 高风险命令（`rm -rf`、`sudo`、force push 等）单独标红。
 - 批准/拒绝都会写活动事件，方便审计。
-- 审批逻辑也可以由脚本通过本地 HTTP API 完成，便于自动化。
+- 审批逻辑也可以由脚本或原生通知按钮通过本地接口完成，便于自动化。
+
+## 子智能体
+
+- 适配器输出的 `Agent.parent_id` 是原始父 session id；聚合层统一转成 `provider:parent-session`，与前端 `Agent.id` 对齐。
+- 前端 `groupAgents()` 把子代理挂到父会话下；父会话卡片、会话表、详情抽屉和悬浮小组件都使用同一分组逻辑。
+- Claude 扫描 `projects/<project>/<parent-session>/subagents/agent-*.jsonl`；DSH 读取会话日志 header 的 `parentSession`；ZCode 扫描 `subagent_child`；OpenCode 使用 session 表的 `parent_id`。
+- 已完成子代理只保留最近一段时间，避免历史子任务刷屏。
 
 ## 控制边界
 

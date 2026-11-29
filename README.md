@@ -1,7 +1,11 @@
 # AgentDeck
 
 > 一块屏幕，掌握所有 AI Agent 的状态、额度、任务与结果。  
-> 跨平台 · 本地优先 · 无需硬件，也无需老款 Mac。
+> 默认以贴边悬浮小组件出现 · 跨平台 · 本地优先 · 无需硬件，也无需老款 Mac。
+
+![AgentDeck 悬浮小组件](docs/screenshots/widget.png)
+
+默认启动形态是一个贴边悬浮小组件：不抢焦点，鼠标移入展开，移开自动收起；需要时可直接在小组件里批准/拒绝审批，点击「打开控制台」进入完整面板。
 
 ![AgentDeck 指挥中心](docs/screenshots/overview.png)
 
@@ -32,6 +36,14 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ---
 
 ## 功能
+
+### 悬浮小组件（默认启动）
+
+- 贴边常驻、置顶、跨桌面工作区；鼠标移入展开、移开自动收起
+- 按父 Agent 分组，一行展开该 Agent 的所有子智能体
+- 有待审批时自动短暂展开，并推送系统通知；通知上可直接「批准 / 拒绝」
+- 小组件内显示子智能体状态、任务、进度；点击可看详情
+- 一键打开完整控制台；控制台关闭后自动回到小组件
 
 ### 指挥中心
 
@@ -79,8 +91,9 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ### 本地设置
 
 - 审批模式：逐项审批 / 自动放行 / 关闭
-- 网关端口、演示模式、数据目录
-- 快捷键与版本信息（通知、自启为规划中能力，界面已明确标注）
+- 开机自启（登录项）、原生系统通知
+- 网关端口、演示模式、数据目录、悬浮小组件入口
+- 快捷键与版本信息
 
 ![设置](docs/screenshots/settings.png)
 
@@ -123,7 +136,14 @@ pnpm desktop:build  # 构建当前平台安装包
 # macOS .app: src-tauri/target/release/bundle/macos/AgentDeck.app
 ```
 
-首次启动时如果本机没有任何 Agent，会显示接入引导。点击「接入第一个 Agent」进入接入页。
+首次启动会直接出现贴边悬浮小组件：
+
+- **鼠标移入**小组件 → 展开为完整浮窗；**移开** → 自动收起为边缘细条
+- 点击「打开控制台」→ 显示完整控制台；关闭控制台 → 自动回到小组件
+- 有待审批时小组件会自动短暂展开，同时发出系统通知
+- 默认不抢焦点；所有操作仅在桌面 App 中可用（浏览器预览不含系统浮窗）
+
+若本机没有任何 Agent，完整控制台会显示接入引导。macOS 首次使用通知如未出现，可在「系统设置 → 通知 → AgentDeck」中开启。
 
 ### 一键接入 Claude Code
 
@@ -145,16 +165,16 @@ pnpm desktop:build  # 构建当前平台安装包
 
 ## 支持矩阵
 
-| Agent | 接入方式 | 状态 | 额度/成本 | 任务进度 | 控制 |
-| --- | --- | --- | --- | --- | --- |
-| Claude Code | hooks + transcript + statusLine | 实时 | statusLine（Pro/Max/GPU 网关） | TodoWrite / hooks | 审批、停止、打开目录、resume |
-| Codex CLI | rollout JSONL（`~/.codex/sessions`） | 准实时 | `rate_limits`（5h/7d） | `update_plan` | 打开目录、resume |
-| DeepSeek Harness | session_projcache + 会话日志 | 实时 | 无（仅 token） | todos / agentTeam | 打开目录 |
-| OpenCode | 只读 SQLite + service 文件 | 准实时 | session cost / token（视本地数据） | todo 表 | 打开目录、resume |
-| ZCode | 只读 SQLite | 实时 | 无（仅 token） | todo 表 | 打开目录 |
-| Gemini CLI | append-only JSONL | 准实时 | 不落盘 | tool 事件 | 打开目录 |
-| Cursor | hooks（实验性） | 仅检测 | — | — | — |
-| 通用 Agent | HTTP / Hook | 实时 | 自定义 | 自定义 | 自定义 state |
+| Agent | 接入方式 | 状态 | 额度/成本 | 任务进度 | 子智能体 | 控制 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | hooks + transcript + statusLine | 实时 | statusLine（Pro/Max/GPU 网关） | TodoWrite / hooks | ✅ subagents transcript | 审批、停止、打开目录、resume |
+| Codex CLI | rollout JSONL（`~/.codex/sessions`） | 准实时 | `rate_limits`（5h/7d） | `update_plan` | 无（单会话） | 打开目录、resume |
+| DeepSeek Harness | session_projcache + 会话日志 | 实时 | 无（仅 token） | todos / agentTeam | ✅ parentSession | 打开目录 |
+| OpenCode | 只读 SQLite + service 文件 | 准实时 | session cost / token（视本地数据） | todo 表 | ✅ parent_id | 打开目录、resume |
+| ZCode | 只读 SQLite | 实时 | 无（仅 token） | todo 表 | ✅ subagent_child | 打开目录 |
+| Gemini CLI | append-only JSONL | 准实时 | 不落盘 | tool 事件 | 暂无可靠父子信息 | 打开目录 |
+| Cursor | hooks（实验性） | 仅检测 | — | — | — | — |
+| 通用 Agent | HTTP / Hook | 实时 | 自定义 | 自定义 | 自定义 parentId | 自定义 state |
 
 > 支持程度以本机实际数据源为准。很多平台没有官方本地事件 API，AgentDeck 会退回到「文件尾随 + 状态推断」，并在界面/文档中明确标注。
 
@@ -222,12 +242,16 @@ curl http://127.0.0.1:47823/api/v1/state
 curl http://127.0.0.1:47823/api/health
 ```
 
-处理审批（Claude hook 正在等待时）：
+切换小组件 / 控制台（可用于 Stream Deck、快捷键或硬件按钮）：
 
 ```bash
 curl -X POST http://127.0.0.1:47823/api/v1/approvals/<approval-id>/resolve \
   -H 'Content-Type: application/json' \
   -d '{"decision":"approved"}'
+
+# 打开完整控制台 / 返回悬浮小组件
+curl -X POST http://127.0.0.1:47823/api/v1/ui/dashboard
+curl -X POST http://127.0.0.1:47823/api/v1/ui/widget
 ```
 
 完整字段与 hook 协议见 [docs/API.md](docs/API.md)。
@@ -249,7 +273,9 @@ curl -X POST http://127.0.0.1:47823/api/v1/approvals/<approval-id>/resolve \
 
 **当前版本限制**
 
-- 通知、开机自启、活动持久化仍为规划中，界面上已明确标注。
+- 系统通知的按钮动作依赖操作系统；macOS 上两个以上动作可能在「选项」菜单中。提示音仍为规划中。
+- 活动记录当前保存在内存中（最多 240 条），重启后由各 Agent 本地历史重建；持久化仍在路线图中。
+- 悬浮小组件目前固定停靠主屏右侧，暂不支持多屏自定义边/角。
 - Claude Code / Codex CLI 的解析基于官方文档、上游源码与合成样本，开发机未安装这两个工具；真实机器上仍建议先观察一轮。
 - 不同版本的文件格式可能变化；适配器全部采用防御式解析，失败时降级为「未检测到/部分可用」，不会崩溃。
 - Gemini CLI 官方已宣布迁移到 Antigravity CLI；适配器保留存量支持。
@@ -258,8 +284,8 @@ curl -X POST http://127.0.0.1:47823/api/v1/approvals/<approval-id>/resolve \
 
 **Roadmap**
 
-- 原生系统通知、开机自启、活动持久化
-- 托盘常驻与迷你悬浮窗
+- 活动持久化与跨启动历史
+- 托盘常驻、可拖动/多屏停靠的迷你悬浮窗
 - 小屏 / e-ink / 状态灯 / Touch Bar 输出桥
 - 移动端只读 Web UI（局域网配对）
 - 简单任务下发与多 Agent 编排
@@ -268,6 +294,17 @@ curl -X POST http://127.0.0.1:47823/api/v1/approvals/<approval-id>/resolve \
 - 团队共享的只读看板（可选，默认不做云同步）
 
 ---
+
+## 测试与验证
+
+- Rust：`cargo test --lib` → **43 passed**（适配器解析、子智能体父子关系、审批/通知、状态机、安装器）
+- 前端：`pnpm test` → **9 passed**；`pnpm typecheck`、`pnpm build` 通过
+- macOS 生产构建实测：
+  - 启动默认只出现 20×190 的贴边小组件
+  - 待审批到达时自动展开为 372×600，8 秒无交互自动收起
+  - 原生通知已注册（bundle id `com.agentdeck.desktop`），通知带「批准 / 拒绝」动作
+  - 小组件 ↔ 完整控制台切换正常，关闭控制台回到小组件
+- 本机真实数据：DSH 父子会话分组、ZCode 会话读取已验证；其他未安装工具由合成 fixture 单测覆盖
 
 ## 开发
 
@@ -295,6 +332,7 @@ src-tauri/src/
   control.rs             停止/打开目录等轻量控制
   integrations.rs        Claude hooks 安装/卸载、备份、端口同步
   commands.rs            Tauri 命令
+  windows.rs             悬浮小组件 + 控制台窗口生命周期
 docs/                    架构、API、截图
 research/                各 Agent 数据格式调研（含证据与边界）
 ```

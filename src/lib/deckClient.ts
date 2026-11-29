@@ -320,6 +320,25 @@ class DeckClient {
     return invoke<ControlResult>("open_path", { path });
   }
 
+  async openDashboard(): Promise<ControlResult> {
+    if (!isTauriRuntime()) return { ok: true, message: "桌面版中会打开完整控制台" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("open_dashboard");
+  }
+
+  async openWidget(): Promise<ControlResult> {
+    if (!isTauriRuntime()) return { ok: false, message: "浮窗模式需要桌面版" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("open_widget");
+  }
+
+  async quitApp(): Promise<ControlResult> {
+    if (!isTauriRuntime()) return { ok: true, message: "浏览器预览不会退出" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("quit_app");
+    return { ok: true, message: "已退出" };
+  }
+
   async clearEvents(): Promise<ControlResult> {
     if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
     if (this.demo) {

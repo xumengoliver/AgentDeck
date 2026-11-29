@@ -55,6 +55,7 @@ fn build_router(shared: SharedState) -> Router {
             "/api/v1/approvals/{approval_id}/resolve",
             post(resolve_approval),
         )
+        .route("/api/v1/ui/{target}", post(ui_target))
         .route("/hooks/{provider}", post(provider_hook))
         .route("/statusline/claude", post(claude_statusline))
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
@@ -153,6 +154,27 @@ async fn resolve_approval(
         "decision": raw,
     }))
     .into_response()
+}
+
+async fn ui_target(
+    AxumState(shared): AxumState<SharedState>,
+    Path(target): Path<String>,
+) -> Response {
+    match target.as_str() {
+        "dashboard" | "main" => {
+            crate::windows::open_dashboard(&shared.app);
+            Json(json!({"ok": true, "target": "dashboard"})).into_response()
+        }
+        "widget" => {
+            crate::windows::open_widget(&shared.app);
+            Json(json!({"ok": true, "target": "widget"})).into_response()
+        }
+        _ => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "target must be dashboard or widget"})),
+        )
+            .into_response(),
+    }
 }
 
 async fn provider_hook(
@@ -273,6 +295,7 @@ async fn handle_claude_hook(shared: SharedState, payload: Value, _headers: Heade
     let prompt_id = json_str(&payload, &["prompt_id"]).unwrap_or_default();
     let mut gate: Option<oneshot::Receiver<ApprovalDecisionKind>> = None;
     let mut approval_id: Option<String> = None;
+    let mut approval_to_notify: Option<Approval> = None;
 
     {
         let mut inner = shared.inner.lock().await;
@@ -369,6 +392,7 @@ async fn handle_claude_hook(shared: SharedState, payload: Value, _headers: Heade
                         cwd.clone(),
                     );
                     approval_id = Some(approval.id.clone());
+                    approval_to_notify = Some(approval.clone());
                     gate = Some(receiver);
                     inner.add_event(
                         &approval.agent_id,
@@ -503,6 +527,10 @@ async fn handle_claude_hook(shared: SharedState, payload: Value, _headers: Heade
         }
     }
     shared.emit_snapshot().await;
+
+    if let Some(approval) = approval_to_notify {
+        shared.notify_approval(&approval).await;
+    }
 
     if let Some(receiver) = gate {
         let decision = timeout(std::time::Duration::from_secs(55), receiver).await;

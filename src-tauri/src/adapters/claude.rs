@@ -1,9 +1,11 @@
 //! Claude Code adapter.
 //!
-//! Two complementary sources are merged:
+//! Three complementary sources are merged:
 //! - `~/.claude/sessions/<pid>.json`: authoritative live session/pid/status.
 //! - `~/.claude/projects/**/<session-id>.jsonl`: transcript-derived model,
 //!   token usage, tools, todos and last assistant result.
+//! - `~/.claude/projects/<project>/<session-id>/subagents/agent-*.jsonl`:
+//!   subagent transcripts, linked to their parent session through `parent_id`.
 //!
 //! Optional statusLine snapshots written by the local gateway provide the only
 //! official local quota/cost data (`rate_limits`, `cost.total_cost_usd`).
@@ -17,7 +19,16 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const MAX_SESSIONS: usize = 8;
+/// Recently active subagents are exposed as child agents, even after they end.
+const MAX_SUBAGENTS: usize = 8;
 const NON_LIVE_WINDOW_SECS: i64 = 2 * 60 * 60;
+/// Subagents stay visible for 15 minutes after their last transcript write so
+/// short-lived delegated work can still be inspected once it has finished.
+const SUBAGENT_WINDOW_SECS: i64 = 15 * 60;
+/// A subagent transcript written within this window is treated as live.
+const SUBAGENT_LIVE_WINDOW_SECS: i64 = 120;
+/// A finished subagent keeps an error visible for this long.
+const SUBAGENT_ERROR_WINDOW_SECS: i64 = 10 * 60;
 const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 
 pub struct ClaudeAdapter {
@@ -29,7 +40,29 @@ pub struct ClaudeAdapter {
 struct CachedTranscript {
     size: u64,
     modified: Option<SystemTime>,
+    include_sidechain: bool,
     summary: TranscriptSummary,
+}
+
+/// Metadata sidecar (`agent-<id>.meta.json`) written next to a subagent
+/// transcript. Only the display-oriented fields are kept.
+#[derive(Debug, Clone, Default)]
+struct SubagentMeta {
+    agent_type: String,
+    description: String,
+}
+
+/// A subagent transcript discovered on disk, before parsing.
+#[derive(Debug, Clone)]
+struct SubagentCandidate {
+    path: PathBuf,
+    /// Session id of the parent session: the enclosing directory name.
+    parent_session_id: String,
+    /// Subagent id taken from `agent-<id>.jsonl`.
+    agent_id: String,
+    meta: SubagentMeta,
+    modified: Option<SystemTime>,
+    age_secs: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -109,6 +142,9 @@ impl Adapter for ClaudeAdapter {
 
         let now = chrono::Utc::now();
         let mut agents = Vec::new();
+        // Parent session id -> cwd, used as a fallback for subagent transcripts
+        // that do not carry their own `cwd` field.
+        let mut parent_projects: HashMap<String, String> = HashMap::new();
         for (path, _mtime) in transcripts {
             let Some(summary) = self.parse_cached(&path) else {
                 continue;
@@ -123,6 +159,9 @@ impl Adapter for ClaudeAdapter {
             };
             if session_id.is_empty() {
                 continue;
+            }
+            if !summary.cwd.trim().is_empty() {
+                parent_projects.insert(session_id.clone(), summary.cwd.clone());
             }
             let record = record_by_session.get(&session_id).cloned();
             let alive = record
@@ -166,6 +205,14 @@ impl Adapter for ClaudeAdapter {
                 .then_with(|| b.updated_at.cmp(&a.updated_at))
         });
         agents.truncate(MAX_SESSIONS);
+
+        // Subagent transcripts live one directory deeper than main transcripts
+        // and are parsed with `include_sidechain = true`. Their usage stays on
+        // the child agent while main-transcript parsing skips `isSidechain`
+        // lines, so a parent never double-counts its subagents' tokens.
+        let subagents =
+            self.collect_subagent_agents(&config_dir.join("projects"), &parent_projects, now);
+        agents.extend(subagents);
 
         let status = if !hooks_installed && agents.is_empty() {
             IntegrationStatus::NeedsSetup
@@ -288,26 +335,287 @@ impl ClaudeAdapter {
     }
 
     fn parse_cached(&mut self, path: &Path) -> Option<TranscriptSummary> {
+        self.parse_cached_with(path, false)
+    }
+
+    /// Cache-aware transcript parse. `include_sidechain` is part of the cache
+    /// key because a subagent transcript must aggregate its `isSidechain` lines
+    /// while a main transcript must skip them.
+    fn parse_cached_with(
+        &mut self,
+        path: &Path,
+        include_sidechain: bool,
+    ) -> Option<TranscriptSummary> {
         let metadata = std::fs::metadata(path).ok()?;
         let size = metadata.len();
         let modified = metadata.modified().ok();
         if let Some(cached) = self.cache.get(path) {
-            if cached.size == size && cached.modified == modified {
+            if cached.size == size
+                && cached.modified == modified
+                && cached.include_sidechain == include_sidechain
+            {
                 return Some(cached.summary.clone());
             }
         }
         let raw = std::fs::read(path).ok()?;
         let text = String::from_utf8_lossy(&raw);
-        let summary = parse_transcript(&text);
+        let summary = parse_transcript_with(&text, include_sidechain);
         self.cache.insert(
             path.to_path_buf(),
             CachedTranscript {
                 size,
                 modified,
+                include_sidechain,
                 summary: summary.clone(),
             },
         );
         Some(summary)
+    }
+
+    /// Walk `projects/<project>/<parent-session-id>/subagents/agent-*.jsonl`.
+    /// Read-only and fully defensive: missing/unreadable directories, files or
+    /// metadata sidecars only drop that candidate.
+    fn discover_subagent_transcripts(
+        &self,
+        projects_dir: &Path,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Vec<SubagentCandidate> {
+        let mut out = Vec::new();
+        let Ok(projects) = std::fs::read_dir(projects_dir) else {
+            return out;
+        };
+        for project in projects.flatten() {
+            let project_dir = project.path();
+            if !project_dir.is_dir() {
+                continue;
+            }
+            let Ok(sessions) = std::fs::read_dir(&project_dir) else {
+                continue;
+            };
+            for session in sessions.flatten() {
+                let session_dir = session.path();
+                if !session_dir.is_dir() {
+                    continue;
+                }
+                let Some(parent_session_id) = dir_name(&session_dir) else {
+                    continue;
+                };
+                let subagents_dir = session_dir.join("subagents");
+                if !subagents_dir.is_dir() {
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(&subagents_dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_file()
+                        || path.extension().and_then(|value| value.to_str()) != Some("jsonl")
+                    {
+                        continue;
+                    }
+                    let Some(stem) = path
+                        .file_stem()
+                        .and_then(|value| value.to_str())
+                        .map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    if stem.is_empty() || is_stale_transcript_name(&stem) {
+                        continue;
+                    }
+                    let modified = util::file_mtime(&path);
+                    let age_secs = system_time_age_secs(modified, now);
+                    if age_secs > SUBAGENT_WINDOW_SECS {
+                        continue;
+                    }
+                    let meta = read_subagent_meta(&subagents_dir.join(format!("{stem}.meta.json")));
+                    out.push(SubagentCandidate {
+                        path,
+                        parent_session_id: parent_session_id.clone(),
+                        agent_id: subagent_id_from_stem(&stem),
+                        meta,
+                        modified,
+                        age_secs,
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| {
+            b.modified
+                .cmp(&a.modified)
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        out.truncate(MAX_SUBAGENTS);
+        out
+    }
+
+    /// Parse the discovered subagent transcripts and turn them into child
+    /// agents. All tokens/tools/todos stay scoped to each child agent.
+    fn collect_subagent_agents(
+        &mut self,
+        projects_dir: &Path,
+        parent_projects: &HashMap<String, String>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Vec<Agent> {
+        let candidates = self.discover_subagent_transcripts(projects_dir, now);
+        let mut agents = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            // Subagent transcripts mark every line `isSidechain: true`.
+            let Some(summary) = self.parse_cached_with(&candidate.path, true) else {
+                continue;
+            };
+            let parent_cwd = parent_projects
+                .get(&candidate.parent_session_id)
+                .map(String::as_str);
+            agents.push(self.subagent_to_agent(&candidate, &summary, parent_cwd));
+        }
+        agents
+    }
+
+    fn subagent_to_agent(
+        &self,
+        candidate: &SubagentCandidate,
+        summary: &TranscriptSummary,
+        parent_cwd: Option<&str>,
+    ) -> Agent {
+        let project_path = if !summary.cwd.trim().is_empty() {
+            summary.cwd.clone()
+        } else {
+            parent_cwd.unwrap_or_default().to_string()
+        };
+        let project = util::project_name(&project_path);
+        let age_secs = candidate.age_secs;
+        // Still-writing and not yet `end_turn` => working, even if a tool call
+        // inside it failed (tool errors are recoverable). A finished subagent
+        // stays Idle unless it produced an error recently.
+        let status = if age_secs < SUBAGENT_LIVE_WINDOW_SECS
+            && summary.stop_reason.as_deref() != Some("end_turn")
+        {
+            AgentStatus::Working
+        } else if summary.error.is_some() && age_secs < SUBAGENT_ERROR_WINDOW_SECS {
+            AgentStatus::Error
+        } else {
+            AgentStatus::Idle
+        };
+        let source = if age_secs < SUBAGENT_LIVE_WINDOW_SECS {
+            AgentSource::Live
+        } else {
+            AgentSource::History
+        };
+        let session_id = if !candidate.agent_id.trim().is_empty() {
+            candidate.agent_id.clone()
+        } else if !summary.session_id.is_empty()
+            && summary.session_id != candidate.parent_session_id
+        {
+            summary.session_id.clone()
+        } else {
+            candidate
+                .path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let mtime_iso = candidate.modified.map(util::iso_from_system_time);
+        let updated_at = mtime_iso
+            .clone()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                if summary.updated_at.is_empty() {
+                    util::iso_now()
+                } else {
+                    summary.updated_at.clone()
+                }
+            });
+        let started_at = if summary.started_at.is_empty() {
+            updated_at.clone()
+        } else {
+            summary.started_at.clone()
+        };
+        let meta_description = candidate.meta.description.trim();
+        let meta_type = candidate.meta.agent_type.trim();
+        let prompt = summary.name.as_deref().map(str::trim).unwrap_or_default();
+        let name = if !meta_description.is_empty() {
+            meta_description.to_string()
+        } else if !meta_type.is_empty() {
+            meta_type.to_string()
+        } else if !prompt.is_empty() {
+            prompt.to_string()
+        } else {
+            format!("Claude · {project} · 子代理")
+        };
+        let activity = if status == AgentStatus::Working {
+            summary
+                .last_tool
+                .as_ref()
+                .map(|tool| format!("子代理执行 {tool}"))
+                .unwrap_or_else(|| "子代理生成中".to_string())
+        } else if status == AgentStatus::Error {
+            summary
+                .error
+                .as_ref()
+                .map(|error| util::truncate_chars(error, 140))
+                .unwrap_or_else(|| "子代理执行出错".to_string())
+        } else if let Some(result) = &summary.last_result {
+            util::truncate_chars(result, 120)
+        } else {
+            "子代理已完成".to_string()
+        };
+        let model = if summary.model.trim().is_empty() {
+            "Claude".to_string()
+        } else {
+            summary.model.clone()
+        };
+        let mut agent = Agent {
+            id: util::agent_id(ProviderId::Claude, &session_id),
+            provider: ProviderId::Claude,
+            session_id,
+            name: util::truncate_chars(&name, 80),
+            status,
+            activity: util::truncate_chars(&activity, 140),
+            project,
+            project_path,
+            model,
+            started_at,
+            updated_at,
+            tokens: summary.tokens.clone(),
+            context: summary.context.clone(),
+            cost_usd: None,
+            quota: Vec::new(),
+            todos: summary.todos.clone(),
+            progress_pct: 0,
+            tool_calls: summary.tool_calls,
+            last_tool: summary.last_tool.clone(),
+            last_result: summary
+                .last_result
+                .clone()
+                .map(|value| util::truncate_chars(&value, 1600)),
+            // A subagent runs inside the parent process; no standalone pid.
+            pid: None,
+            source,
+            capabilities: AgentCapabilities {
+                stop: false,
+                approve: false,
+                open_folder: true,
+                // Resume the parent session: subagents are not resumable alone.
+                resume: true,
+                message: false,
+                focus: false,
+            },
+            muted: false,
+            error: summary
+                .error
+                .clone()
+                .map(|value| util::truncate_chars(&value, 500)),
+            transcript_path: Some(candidate.path.to_string_lossy().to_string()),
+            resume_command: Some(format!("claude --resume {}", candidate.parent_session_id)),
+            parent_id: Some(candidate.parent_session_id.clone()),
+            is_subagent: true,
+        };
+        agent.progress_pct = Agent::progress_from_todos(&agent.todos);
+        agent.normalize();
+        agent
     }
 
     fn to_agent(
@@ -455,6 +763,10 @@ impl ClaudeAdapter {
                 .map(|value| util::truncate_chars(&value, 500)),
             transcript_path: Some(path.to_string_lossy().to_string()),
             resume_command: Some(format!("claude --resume {session_id}")),
+            // Main transcripts are always root sessions; subagents are emitted
+            // separately by `collect_subagent_agents` with `is_subagent = true`.
+            parent_id: None,
+            is_subagent: false,
         };
         agent.progress_pct = Agent::progress_from_todos(&agent.todos);
         agent.normalize();
@@ -468,7 +780,70 @@ fn settings_contains(path: &Path, needle: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn dir_name(path: &Path) -> Option<String> {
+    path.file_name()
+        .and_then(|value| value.to_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Names that are never the current transcript of a live subagent.
+fn is_stale_transcript_name(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    lower.contains("superseded") || lower.contains("orphaned") || lower.contains(".wip")
+}
+
+/// `agent-<id>.jsonl` -> subagent id `<id>`; odd names are kept verbatim.
+fn subagent_id_from_stem(stem: &str) -> String {
+    let stripped = stem.strip_prefix("agent-").unwrap_or(stem).trim();
+    if stripped.is_empty() {
+        stem.to_string()
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn system_time_age_secs(modified: Option<SystemTime>, now: chrono::DateTime<chrono::Utc>) -> i64 {
+    let Some(modified) = modified else {
+        return i64::MAX;
+    };
+    let modified: chrono::DateTime<chrono::Utc> = modified.into();
+    now.signed_duration_since(modified).num_seconds().max(0)
+}
+
+/// Read `agent-<id>.meta.json`; missing, unreadable or malformed sidecars are
+/// simply treated as empty metadata.
+fn read_subagent_meta(path: &Path) -> SubagentMeta {
+    let Some(value) = util::read_json::<Value>(path) else {
+        return SubagentMeta::default();
+    };
+    let pick = |keys: &[&str]| -> String {
+        for key in keys {
+            if let Some(text) = value.get(*key).and_then(|value| value.as_str()) {
+                let clean = util::one_line(text);
+                if !clean.is_empty() {
+                    return util::truncate_chars(&clean, 120);
+                }
+            }
+        }
+        String::new()
+    };
+    SubagentMeta {
+        description: pick(&["description", "taskDescription", "summary", "title"]),
+        agent_type: pick(&["agentType", "agent_type", "subagentType", "subagent_type"]),
+    }
+}
+
+/// Parse a main-session transcript. `isSidechain` lines (subagent turns) are
+/// skipped so a parent session never adds its subagents' tokens to its own.
 fn parse_transcript(text: &str) -> TranscriptSummary {
+    parse_transcript_with(text, false)
+}
+
+/// Parse one transcript JSONL file. `include_sidechain` must be `true` for a
+/// subagent transcript, where every line is marked `isSidechain: true`.
+fn parse_transcript_with(text: &str, include_sidechain: bool) -> TranscriptSummary {
     let mut summary = TranscriptSummary::default();
     let mut seen_messages: HashSet<String> = HashSet::new();
     let mut last_usage: Option<(u64, u64, u64, u64)> = None;
@@ -497,7 +872,9 @@ fn parse_transcript(text: &str) -> TranscriptSummary {
             }
             last_event_at = timestamp.to_string();
         }
-        if value.get("isSidechain").and_then(|value| value.as_bool()) == Some(true) {
+        if !include_sidechain
+            && value.get("isSidechain").and_then(|value| value.as_bool()) == Some(true)
+        {
             continue;
         }
         if value
@@ -852,5 +1229,320 @@ mod tests {
             let output = adapter.scan(&ctx);
             assert_eq!(output.status, IntegrationStatus::NotInstalled);
         }
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "agentdeck-claude-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create temp root");
+        root
+    }
+
+    fn write_fixture(path: &Path, content: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create fixture dir");
+        }
+        std::fs::write(path, content).expect("write fixture");
+    }
+
+    /// Backdate a synthetic transcript so the recency windows can be exercised.
+    fn backdate(path: &Path, age_secs: u64) {
+        let modified = SystemTime::now() - std::time::Duration::from_secs(age_secs);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("open fixture");
+        file.set_times(std::fs::FileTimes::new().set_modified(modified))
+            .expect("set fixture mtime");
+    }
+
+    /// Synthetic subagent transcript: every line is a sidechain line carrying
+    /// the parent's `sessionId`, exactly like Claude Code writes them.
+    fn subagent_lines(parent: &str, agent_id: &str, finished: bool) -> String {
+        let (stop_reason, content) = if finished {
+            (
+                "end_turn",
+                serde_json::json!([{"type": "text", "text": "结构扫描完成"}]),
+            )
+        } else {
+            (
+                "tool_use",
+                serde_json::json!([{
+                    "type": "tool_use",
+                    "id": "toolu_sub_2",
+                    "name": "Read",
+                    "input": {"file_path": "/tmp/demo"}
+                }]),
+            )
+        };
+        [
+            serde_json::json!({
+                "type": "user",
+                "sessionId": parent,
+                "agentId": agent_id,
+                "isSidechain": true,
+                "timestamp": "2026-01-01T00:00:00.000Z",
+                "cwd": "/Users/example/demo",
+                "message": {"role": "user", "content": "扫描项目结构并汇报"}
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "sessionId": parent,
+                "agentId": agent_id,
+                "isSidechain": true,
+                "timestamp": "2026-01-01T00:00:03.000Z",
+                "cwd": "/Users/example/demo",
+                "message": {
+                    "id": "msg_sub_1",
+                    "role": "assistant",
+                    "model": "claude-sonnet-5",
+                    "stop_reason": "tool_use",
+                    "content": [{
+                        "type": "tool_use",
+                        "id": "toolu_sub_1",
+                        "name": "Grep",
+                        "input": {"pattern": "main"}
+                    }],
+                    "usage": {
+                        "input_tokens": 100,
+                        "output_tokens": 20,
+                        "cache_creation_input_tokens": 50,
+                        "cache_read_input_tokens": 200
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "assistant",
+                "sessionId": parent,
+                "agentId": agent_id,
+                "isSidechain": true,
+                "timestamp": "2026-01-01T00:00:06.000Z",
+                "cwd": "/Users/example/demo",
+                "message": {
+                    "id": "msg_sub_2",
+                    "role": "assistant",
+                    "model": "claude-sonnet-5",
+                    "stop_reason": stop_reason,
+                    "content": content,
+                    "usage": {
+                        "input_tokens": 120,
+                        "output_tokens": 30,
+                        "cache_creation_input_tokens": 0,
+                        "cache_read_input_tokens": 300
+                    }
+                }
+            }),
+        ]
+        .iter()
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+
+    #[test]
+    fn scans_subagent_transcript_and_meta() {
+        let root = temp_root("subagent-scan");
+        let parent = "11111111-1111-4111-8111-111111111111";
+        let subagents = root
+            .join("projects/-Users-example-demo")
+            .join(parent)
+            .join("subagents");
+        let transcript = subagents.join("agent-a1.jsonl");
+        write_fixture(&transcript, &subagent_lines(parent, "a1", true));
+        write_fixture(
+            &subagents.join("agent-a1.meta.json"),
+            r#"{"agentType":"Explore","description":"扫描项目结构","toolUseId":"toolu_sub_1","spawnDepth":1}"#,
+        );
+        backdate(&transcript, 5 * 60);
+
+        let mut adapter = ClaudeAdapter::new();
+        let candidates =
+            adapter.discover_subagent_transcripts(&root.join("projects"), chrono::Utc::now());
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].parent_session_id, parent);
+        assert_eq!(candidates[0].agent_id, "a1");
+        assert_eq!(candidates[0].meta.agent_type, "Explore");
+        assert_eq!(candidates[0].meta.description, "扫描项目结构");
+
+        // The transcript lines carry the parent's sessionId and are all
+        // sidechain lines; parsing them requires the sidechain flag.
+        let summary = adapter
+            .parse_cached_with(&candidates[0].path, true)
+            .expect("parse synthetic subagent transcript");
+        assert_eq!(summary.session_id, parent);
+        assert_eq!(summary.tokens.input, 270);
+        assert_eq!(summary.tokens.output, 50);
+        assert_eq!(summary.tokens.cached, 500);
+        assert_eq!(summary.stop_reason.as_deref(), Some("end_turn"));
+        assert_eq!(summary.name.as_deref(), Some("扫描项目结构并汇报"));
+
+        let agent = adapter.subagent_to_agent(&candidates[0], &summary, None);
+        assert_eq!(agent.session_id, "a1");
+        assert_eq!(agent.parent_id.as_deref(), Some(parent));
+        assert!(agent.is_subagent);
+        assert_eq!(agent.name, "扫描项目结构");
+        assert_eq!(agent.status, AgentStatus::Idle);
+        assert_eq!(agent.source, AgentSource::History);
+        assert_eq!(agent.tokens.input, 270);
+        assert_eq!(agent.project, "demo");
+        let transcript_text = transcript.to_string_lossy().to_string();
+        assert_eq!(
+            agent.transcript_path.as_deref(),
+            Some(transcript_text.as_str())
+        );
+        let expected_resume = format!("claude --resume {parent}");
+        assert_eq!(
+            agent.resume_command.as_deref(),
+            Some(expected_resume.as_str())
+        );
+
+        // Main-session parsing skips sidechain lines, so a child's usage is
+        // never double-counted into the parent session.
+        let main_line = serde_json::json!({
+            "type": "assistant",
+            "isSidechain": false,
+            "message": {
+                "id": "msg_main",
+                "model": "claude-sonnet-5",
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 5,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 0
+                }
+            }
+        })
+        .to_string();
+        let sidechain_line = serde_json::json!({
+            "type": "assistant",
+            "isSidechain": true,
+            "message": {
+                "id": "msg_side",
+                "model": "claude-sonnet-5",
+                "usage": {
+                    "input_tokens": 900,
+                    "output_tokens": 90,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 0
+                }
+            }
+        })
+        .to_string();
+        let mixed = format!("{main_line}\n{sidechain_line}");
+        assert_eq!(parse_transcript(&mixed).tokens.input, 10);
+        assert_eq!(parse_transcript(&mixed).tokens.output, 5);
+        assert_eq!(parse_transcript_with(&mixed, true).tokens.input, 910);
+        assert_eq!(parse_transcript_with(&mixed, true).tokens.output, 95);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn maps_subagent_parent_ids_and_recency() {
+        let root = temp_root("subagent-parents");
+        let projects = root.join("projects/-Users-example-demo");
+        let parent_a = "aaaaaaaa-1111-4111-8111-111111111111";
+        let parent_b = "bbbbbbbb-2222-4222-8222-222222222222";
+
+        let subagents_a = projects.join(parent_a).join("subagents");
+        for index in 0..10u64 {
+            let agent_id = format!("a{index}");
+            let path = subagents_a.join(format!("agent-{agent_id}.jsonl"));
+            write_fixture(&path, &subagent_lines(parent_a, &agent_id, true));
+            if index != 0 {
+                write_fixture(
+                    &subagents_a.join(format!("agent-{agent_id}.meta.json")),
+                    &format!(r#"{{"agentType":"general-purpose","description":"子任务 {index}"}}"#),
+                );
+            }
+            backdate(&path, 10 + index);
+        }
+
+        let subagents_b = projects.join(parent_b).join("subagents");
+        let live = subagents_b.join("agent-b1.jsonl");
+        write_fixture(&live, &subagent_lines(parent_b, "b1", false));
+        write_fixture(
+            &subagents_b.join("agent-b1.meta.json"),
+            r#"{"agentType":"Plan"}"#,
+        );
+        backdate(&live, 5);
+        let stale = subagents_b.join("agent-b-old.jsonl");
+        write_fixture(&stale, &subagent_lines(parent_b, "b-old", true));
+        backdate(&stale, SUBAGENT_WINDOW_SECS as u64 + 60);
+        let errored = subagents_b.join("agent-b-err.jsonl");
+        let mut errored_content = subagent_lines(parent_b, "b-err", true);
+        errored_content.push_str(&format!(
+            "\n{}",
+            serde_json::json!({
+                "type": "user",
+                "sessionId": parent_b,
+                "agentId": "b-err",
+                "isSidechain": true,
+                "message": {
+                    "role": "user",
+                    "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_sub_1",
+                        "is_error": true,
+                        "content": "Exit code 1"
+                    }]
+                }
+            })
+        ));
+        write_fixture(&errored, &errored_content);
+        backdate(&errored, 8);
+
+        let mut adapter = ClaudeAdapter::new();
+        let projects_root = root.join("projects");
+        let candidates = adapter.discover_subagent_transcripts(&projects_root, chrono::Utc::now());
+        // The 15-minute window drops the long-finished subagent and the cap
+        // keeps only the freshest entries across parents.
+        assert_eq!(candidates.len(), MAX_SUBAGENTS);
+        assert!(!candidates
+            .iter()
+            .any(|candidate| candidate.agent_id == "b-old"));
+
+        let mut agents = Vec::new();
+        for candidate in &candidates {
+            let summary = adapter
+                .parse_cached_with(&candidate.path, true)
+                .expect("parse synthetic subagent transcript");
+            agents.push(adapter.subagent_to_agent(candidate, &summary, None));
+        }
+        for agent in &agents {
+            assert!(agent.is_subagent);
+            assert!(agent.parent_id.is_some());
+        }
+        let parents: HashSet<&str> = agents
+            .iter()
+            .filter_map(|agent| agent.parent_id.as_deref())
+            .collect();
+        assert_eq!(parents.len(), 2);
+        assert!(parents.contains(parent_a));
+        assert!(parents.contains(parent_b));
+
+        let live_agent = agents
+            .iter()
+            .find(|agent| agent.session_id == "b1")
+            .expect("fresh subagent with metadata");
+        assert_eq!(live_agent.status, AgentStatus::Working);
+        assert_eq!(live_agent.source, AgentSource::Live);
+        let errored_agent = agents
+            .iter()
+            .find(|agent| agent.session_id == "b-err")
+            .expect("recently failed subagent");
+        assert_eq!(errored_agent.status, AgentStatus::Error);
+        let fresh_agent = agents
+            .iter()
+            .find(|agent| agent.session_id == "a0")
+            .expect("fresh subagent without metadata");
+        assert_eq!(fresh_agent.status, AgentStatus::Idle);
+        // Without a meta sidecar the first user prompt becomes the name.
+        assert_eq!(fresh_agent.name, "扫描项目结构并汇报");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

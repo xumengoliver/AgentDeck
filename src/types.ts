@@ -97,6 +97,8 @@ export interface Agent {
   error: string | null;
   transcriptPath: string | null;
   resumeCommand: string | null;
+  parentId: string | null;
+  isSubagent: boolean;
 }
 
 export interface DeckEvent {

@@ -337,9 +337,11 @@ export default function App() {
       {selectedAgent && (
         <AgentDetail
           agent={selectedAgent}
+          agents={snapshot.agents}
           approvals={snapshot.approvals}
           events={snapshot.events}
           onClose={() => setSelectedAgentId(null)}
+          onOpenAgent={openAgent}
           onControl={control}
           onResolve={resolveApproval}
           onCopy={(message) => toast(message, "success")}

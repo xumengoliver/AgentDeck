@@ -28,11 +28,14 @@ use chrono::{DateTime, Utc};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// 单次扫描最多输出多少个会话（按 time_updated 倒序）。
 const MAX_SESSIONS: usize = 40;
+/// 每个父会话最多保留多少个子会话，避免一个任务的 subagent 刷满整份列表。
+const MAX_CHILD_SESSIONS_PER_PARENT: usize = 6;
 /// 每个会话最多读取多少条 message（同时作为旧 schema 的 token/cost 兜底求和窗口）。
 const MAX_MESSAGES: usize = 100;
 /// 单条消息最多读取多少个 part。
@@ -408,6 +411,8 @@ struct RawSession {
     id: String,
     title: Option<String>,
     directory: Option<String>,
+    /// 父会话 id（`session.parent_id`）；非空即表示这是子代理/子会话。
+    parent_id: Option<String>,
     created_ms: Option<i64>,
     updated_ms: Option<i64>,
     cost: Option<f64>,
@@ -416,7 +421,14 @@ struct RawSession {
 
 fn read_sessions(connection: &Connection, columns: &ColumnSet) -> Result<Vec<RawSession>, String> {
     let mut select: Vec<&'static str> = Vec::new();
-    for name in ["id", "title", "directory", "time_created", "time_updated"] {
+    for name in [
+        "id",
+        "title",
+        "directory",
+        "parent_id",
+        "time_created",
+        "time_updated",
+    ] {
         if columns.has(name) {
             select.push(name);
         }
@@ -469,10 +481,22 @@ fn read_sessions(connection: &Connection, columns: &ColumnSet) -> Result<Vec<Raw
     .any(|column| columns.has(column));
 
     let mut sessions = Vec::new();
+    let mut children_per_parent: HashMap<String, usize> = HashMap::new();
     while let Some(row) = rows.next().map_err(|error| error.to_string())? {
         let id = column_text(row, index("id")).unwrap_or_default();
         if id.trim().is_empty() {
             continue;
+        }
+        let parent_id = column_text(row, index("parent_id"))
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        // 子会话按父会话限流：一个任务拉起大量 subagent 时，只保留最近若干个。
+        if let Some(parent) = parent_id.as_deref() {
+            let count = children_per_parent.entry(parent.to_string()).or_insert(0);
+            if *count >= MAX_CHILD_SESSIONS_PER_PARENT {
+                continue;
+            }
+            *count += 1;
         }
         let tokens = has_usage_columns.then(|| {
             TokenUsage::new(
@@ -487,6 +511,7 @@ fn read_sessions(connection: &Connection, columns: &ColumnSet) -> Result<Vec<Raw
             id,
             title: column_text(row, index("title")),
             directory: column_text(row, index("directory")),
+            parent_id,
             created_ms: column_i64(row, index("time_created")),
             updated_ms: column_i64(row, index("time_updated")),
             cost: column_f64(row, index("cost")),
@@ -1141,6 +1166,12 @@ fn build_agent(
         error: error_text,
         transcript_path: None,
         resume_command: Some(format!("opencode --session {}", raw.id)),
+        parent_id: raw.parent_id.clone(),
+        is_subagent: raw
+            .parent_id
+            .as_deref()
+            .map(|parent| !parent.trim().is_empty())
+            .unwrap_or(false),
     };
     agent.normalize();
     if agent.name.trim().is_empty() {
@@ -1523,6 +1554,158 @@ mod tests {
             "last_result: {:?}",
             finished.last_result
         );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 插入一条子会话（`session.parent_id` 指向父会话，模拟 subagent 会话）。
+    fn insert_child_session(
+        db_path: &Path,
+        id: &str,
+        parent_id: &str,
+        title: &str,
+        updated_ms: i64,
+    ) {
+        let connection = Connection::open(db_path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO session (id, parent_id, title, directory, time_created, time_updated) \
+                 VALUES (?1, ?2, ?3, '/tmp/opencode-demo', ?4, ?5)",
+                rusqlite::params![id, parent_id, title, updated_ms - 5_000, updated_ms],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn scan_marks_child_sessions_with_parent_id() {
+        let root = temp_root("children");
+        let data_root = root.join("data/opencode");
+        let state_root = root.join("state/opencode");
+        let db_path = data_root.join("opencode.db");
+        seed_active_fixture(&db_path);
+        write_service(&state_root, std::process::id());
+        let now = Utc::now().timestamp_millis();
+        insert_child_session(
+            &db_path,
+            "ses_child_1",
+            "ses_active",
+            "子代理：修复鉴权",
+            now - 1_000,
+        );
+        insert_child_session(
+            &db_path,
+            "ses_child_2",
+            "ses_active",
+            "子代理：补充测试",
+            now - 3_000,
+        );
+
+        let mut adapter = OpenCodeAdapter::with_roots(data_root, state_root);
+        let output = adapter.scan(&context(root.join("home")));
+
+        assert_eq!(output.status, IntegrationStatus::Connected);
+        assert_eq!(output.agents.len(), 4);
+        assert!(output.note.clone().unwrap_or_default().contains("4 个会话"));
+
+        let child = output
+            .agents
+            .iter()
+            .find(|agent| agent.session_id == "ses_child_1")
+            .expect("child session");
+        assert_eq!(child.parent_id.as_deref(), Some("ses_active"));
+        assert!(child.is_subagent);
+        assert!(child.name.contains("修复鉴权"));
+        assert_eq!(child.source, AgentSource::Live);
+        assert_eq!(
+            child.resume_command.as_deref(),
+            Some("opencode --session ses_child_1")
+        );
+
+        let parent = output
+            .agents
+            .iter()
+            .find(|agent| agent.session_id == "ses_active")
+            .expect("parent session");
+        assert_eq!(parent.parent_id, None);
+        assert!(!parent.is_subagent);
+        let history = output
+            .agents
+            .iter()
+            .find(|agent| agent.session_id == "ses_done")
+            .expect("history session");
+        assert_eq!(history.parent_id, None);
+        assert!(!history.is_subagent);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn caps_child_sessions_per_parent() {
+        let root = temp_root("children-cap");
+        let data_root = root.join("data/opencode");
+        let state_root = root.join("state/opencode");
+        let db_path = data_root.join("opencode.db");
+        seed_active_fixture(&db_path);
+        write_service(&state_root, std::process::id());
+        let now = Utc::now().timestamp_millis();
+        for index in 0..8_i64 {
+            insert_child_session(
+                &db_path,
+                &format!("ses_child_{index}"),
+                "ses_active",
+                &format!("子代理 {index}"),
+                now - 1_000 - index * 1_000,
+            );
+        }
+        // 另一个父会话也带一个子会话，验证限流是按父会话分别计算的。
+        insert_child_session(
+            &db_path,
+            "ses_child_other",
+            "ses_done",
+            "历史任务的子代理",
+            now - 500,
+        );
+
+        let mut adapter = OpenCodeAdapter::with_roots(data_root, state_root);
+        let output = adapter.scan(&context(root.join("home")));
+
+        let children: Vec<_> = output
+            .agents
+            .iter()
+            .filter(|agent| agent.is_subagent)
+            .collect();
+        assert_eq!(children.len(), MAX_CHILD_SESSIONS_PER_PARENT + 1);
+        let active_children = children
+            .iter()
+            .filter(|agent| agent.parent_id.as_deref() == Some("ses_active"))
+            .count();
+        assert_eq!(active_children, MAX_CHILD_SESSIONS_PER_PARENT);
+        // 保留的是最近更新的 6 个（倒序扫描），更旧的被裁掉。
+        assert!(output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "ses_child_0"));
+        assert!(output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "ses_child_5"));
+        assert!(!output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "ses_child_6"));
+        assert!(!output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "ses_child_7"));
+        assert!(output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "ses_child_other"));
+        // 主会话仍然完整保留。
+        assert!(output
+            .agents
+            .iter()
+            .any(|agent| agent.session_id == "ses_active" && !agent.is_subagent));
 
         let _ = std::fs::remove_dir_all(root);
     }

@@ -12,13 +12,19 @@ use crate::adapter::{Adapter, AdapterOutput, ScanContext};
 use crate::model::*;
 use crate::util;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const MAX_SESSIONS: usize = 8;
+/// Root sessions shown at most.
+const MAX_ROOT_SESSIONS: usize = 8;
+/// Finished subagent sessions shown at most per parent session.
+const MAX_SUBAGENTS_PER_PARENT: usize = 6;
 const ROOT_SESSION_MAX_AGE_SECS: i64 = 24 * 60 * 60;
+/// Just-finished subagents stay visible briefly so a delegated child that ended
+/// seconds ago does not vanish from the fleet view.
+const SUBAGENT_VISIBLE_AGE_SECS: i64 = 10 * 60;
 
 pub struct DshAdapter {
     log_cache: HashMap<String, (u64, i64, LogSummary)>,
@@ -33,6 +39,8 @@ struct LogSummary {
     model: Option<String>,
     last_activity: Option<String>,
     turn_failed: bool,
+    /// `parentSession` from the session log header; present for subagents.
+    parent_session: Option<String>,
 }
 
 impl DshAdapter {
@@ -40,6 +48,30 @@ impl DshAdapter {
         Self {
             log_cache: HashMap::new(),
         }
+    }
+
+    /// Decode (or reuse the cached decode of) one session log.
+    ///
+    /// Cached by file size + mtime so a live session is re-read only when DSH
+    /// actually appends to it.
+    fn load_log_summary(&mut self, session_id: &str, log_path: &Path) -> Option<LogSummary> {
+        let meta = fs::metadata(log_path).ok();
+        let size = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
+        let mtime = meta
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(0);
+        if let Some((cached_size, cached_mtime, cached)) = self.log_cache.get(session_id) {
+            if *cached_size == size && *cached_mtime == mtime {
+                return Some(cached.clone());
+            }
+        }
+        let summary = decode_log(log_path).unwrap_or_default();
+        self.log_cache
+            .insert(session_id.to_string(), (size, mtime, summary.clone()));
+        Some(summary)
     }
 }
 
@@ -62,7 +94,8 @@ impl Adapter for DshAdapter {
         }
 
         let log_map = collect_log_paths(&root.join("sessions"));
-        let mut projections = Vec::new();
+        let now_secs = ctx.now.timestamp();
+        let mut candidates = Vec::new();
         if let Ok(entries) = fs::read_dir(&projection_dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -80,41 +113,47 @@ impl Adapter for DshAdapter {
                 let Some(projection) = read_projection(&path) else {
                     continue;
                 };
-                if !projection.is_interesting(ctx) {
+                // Cheap prefilter before touching any log: empty sessions never
+                // show up, and anything untouched for a day cannot become
+                // visible later in this scan.
+                if !projection.has_payload() || !projection.may_be_visible(now_secs) {
                     continue;
                 }
-                projections.push((session_id, path, projection));
+                candidates.push(SessionCandidate {
+                    session_id,
+                    projection_path: path,
+                    projection,
+                    log: None,
+                });
             }
         }
 
-        projections.sort_by(|a, b| b.2.updated_secs.cmp(&a.2.updated_secs));
-        projections.truncate(MAX_SESSIONS);
+        candidates.sort_by(candidate_order);
+        // The log header carries `parentSession`, which is not mirrored in the
+        // projection cache, so decode the (few, recent) candidate logs up front.
+        let mut seen_logs = HashSet::new();
+        for candidate in candidates.iter_mut() {
+            let Some(log_path) = log_map.get(&candidate.session_id) else {
+                continue;
+            };
+            seen_logs.insert(candidate.session_id.clone());
+            candidate.log = self.load_log_summary(&candidate.session_id, log_path);
+        }
+        self.log_cache.retain(|key, _| seen_logs.contains(key));
 
-        let mut agents = Vec::with_capacity(projections.len());
-        for (session_id, path, projection) in projections {
-            let log_summary = log_map.get(&session_id).and_then(|log_path| {
-                let key = session_id.clone();
-                let meta = fs::metadata(log_path).ok();
-                let size = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
-                let mtime = meta
-                    .as_ref()
-                    .and_then(|meta| meta.modified().ok())
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|duration| duration.as_secs() as i64)
-                    .unwrap_or(0);
-                if let Some((cached_size, cached_mtime, cached)) = self.log_cache.get(&key) {
-                    if *cached_size == size && *cached_mtime == mtime {
-                        return Some(cached.clone());
-                    }
-                }
-                let summary = decode_log(log_path).unwrap_or_default();
-                self.log_cache.insert(key, (size, mtime, summary.clone()));
-                Some(summary)
-            });
-
-            if let Some(agent) =
-                projection_to_agent(&session_id, &path, &projection, log_summary.as_ref())
-            {
+        let selected = select_sessions(candidates, now_secs);
+        let mut agents = Vec::with_capacity(selected.roots.len() + selected.subagents.len());
+        for candidate in selected.roots.iter().chain(selected.subagents.iter()) {
+            let parent_id = candidate.parent_id();
+            let is_subagent = candidate.is_subagent();
+            if let Some(agent) = projection_to_agent(
+                &candidate.session_id,
+                &candidate.projection_path,
+                &candidate.projection,
+                candidate.log.as_ref(),
+                parent_id.as_deref(),
+                is_subagent,
+            ) {
                 agents.push(agent);
             }
         }
@@ -157,22 +196,113 @@ struct Projection {
 }
 
 impl Projection {
-    fn is_interesting(&self, ctx: &ScanContext) -> bool {
+    /// A session with no tokens and no work items carries nothing to show.
+    fn has_payload(&self) -> bool {
         let total_tokens = self.tokens_input + self.tokens_output + self.tokens_cache;
-        if total_tokens == 0 && self.todos.is_empty() && self.team_tasks.is_empty() {
-            return false;
-        }
-        if self.open_turn {
-            return true;
-        }
-        if self.subagent_label.is_some() {
-            // Finished subagent sessions are intentionally hidden from the fleet
-            // view; they remain available in DSH itself.
-            return false;
-        }
-        let now = ctx.now.timestamp();
-        now.saturating_sub(self.updated_secs) <= ROOT_SESSION_MAX_AGE_SECS
+        total_tokens > 0 || !self.todos.is_empty() || !self.team_tasks.is_empty()
     }
+
+    fn is_recent(&self, now_secs: i64, max_age_secs: i64) -> bool {
+        now_secs.saturating_sub(self.updated_secs) <= max_age_secs
+    }
+
+    /// Conservative prefilter used before logs are decoded: covers every
+    /// session that could still be selected later (root 24h window, subagent
+    /// 10min window, open turns).
+    fn may_be_visible(&self, now_secs: i64) -> bool {
+        self.open_turn || self.is_recent(now_secs, ROOT_SESSION_MAX_AGE_SECS)
+    }
+}
+
+/// One projection cache entry plus (when a durable log exists) its log summary.
+struct SessionCandidate {
+    session_id: String,
+    projection_path: PathBuf,
+    projection: Projection,
+    log: Option<LogSummary>,
+}
+
+impl SessionCandidate {
+    /// Session id of the parent session, from the log header's `parentSession`.
+    fn parent_id(&self) -> Option<String> {
+        resolve_parent_session(&self.session_id, self.log.as_ref())
+    }
+
+    /// Subagent sessions are those DSH itself marks as subagents, plus any
+    /// session whose log header names a parent (covers projections written
+    /// before the subagent identity row existed).
+    fn is_subagent(&self) -> bool {
+        self.projection.subagent_label.is_some() || self.parent_id().is_some()
+    }
+}
+
+#[derive(Default)]
+struct SelectedSessions {
+    roots: Vec<SessionCandidate>,
+    subagents: Vec<SessionCandidate>,
+}
+
+fn candidate_order(a: &SessionCandidate, b: &SessionCandidate) -> std::cmp::Ordering {
+    b.projection
+        .updated_secs
+        .cmp(&a.projection.updated_secs)
+        .then_with(|| a.session_id.cmp(&b.session_id))
+}
+
+/// Pick the sessions that deserve a card in the fleet view.
+///
+/// Root sessions keep their 24h history and stay capped at
+/// [`MAX_ROOT_SESSIONS`]. Subagents show while running and for
+/// [`SUBAGENT_VISIBLE_AGE_SECS`] after finishing, capped at
+/// [`MAX_SUBAGENTS_PER_PARENT`] per parent.
+fn select_sessions(candidates: Vec<SessionCandidate>, now_secs: i64) -> SelectedSessions {
+    let mut selected = SelectedSessions::default();
+    for candidate in candidates {
+        if !candidate.projection.has_payload() {
+            continue;
+        }
+        if candidate.is_subagent() {
+            if candidate.projection.open_turn
+                || candidate
+                    .projection
+                    .is_recent(now_secs, SUBAGENT_VISIBLE_AGE_SECS)
+            {
+                selected.subagents.push(candidate);
+            }
+        } else if candidate.projection.open_turn
+            || candidate
+                .projection
+                .is_recent(now_secs, ROOT_SESSION_MAX_AGE_SECS)
+        {
+            selected.roots.push(candidate);
+        }
+    }
+
+    selected.roots.sort_by(candidate_order);
+    selected.roots.truncate(MAX_ROOT_SESSIONS);
+
+    selected.subagents.sort_by(candidate_order);
+    let mut per_parent: HashMap<String, usize> = HashMap::new();
+    selected.subagents.retain(|candidate| {
+        let parent = candidate.parent_id().unwrap_or_default();
+        let count = per_parent.entry(parent).or_insert(0);
+        if *count >= MAX_SUBAGENTS_PER_PARENT {
+            return false;
+        }
+        *count += 1;
+        true
+    });
+    selected
+}
+
+/// The parent session declared by a log header, ignoring empty and
+/// self-referential values so a malformed log can never build a cycle.
+fn resolve_parent_session(session_id: &str, log: Option<&LogSummary>) -> Option<String> {
+    let parent = log?.parent_session.as_deref()?.trim();
+    if parent.is_empty() || parent == session_id {
+        return None;
+    }
+    Some(parent.to_string())
 }
 
 fn dsh_root(ctx: &ScanContext) -> PathBuf {
@@ -415,6 +545,8 @@ fn projection_to_agent(
     projection_path: &Path,
     projection: &Projection,
     log: Option<&LogSummary>,
+    parent_id: Option<&str>,
+    is_subagent: bool,
 ) -> Option<Agent> {
     let project_path = if projection.cwd.is_empty() {
         String::new()
@@ -556,6 +688,8 @@ fn projection_to_agent(
         },
         transcript_path: Some(projection_path.to_string_lossy().to_string()),
         resume_command: None,
+        parent_id: parent_id.map(|value| value.to_string()),
+        is_subagent,
     };
     agent.progress_pct = Agent::progress_from_todos(&agent.todos);
     agent.normalize();
@@ -611,6 +745,9 @@ fn decode_log(path: &Path) -> Option<LogSummary> {
 
 fn parse_log_bytes(bytes: &[u8]) -> LogSummary {
     let mut summary = LogSummary::default();
+    // The first JSON line is the session header; subagent logs name their
+    // parent session there. Only that line is trusted for `parentSession`.
+    let mut header_checked = false;
     for line in bytes.split(|byte| *byte == b'\n') {
         if line.len() < 8 || line.len() > 8 * 1024 * 1024 {
             continue;
@@ -622,6 +759,17 @@ fn parse_log_bytes(bytes: &[u8]) -> LogSummary {
             .get("type")
             .and_then(|value| value.as_str())
             .unwrap_or_default();
+        if !header_checked {
+            header_checked = true;
+            if kind == "session" {
+                summary.parent_session = value
+                    .get("parentSession")
+                    .and_then(|value| value.as_str())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(|value| value.to_string());
+            }
+        }
         let data = value.get("data");
         match kind {
             "assistant/message" => {
@@ -753,7 +901,8 @@ mod tests {
         assert_eq!(projection.title.as_deref(), Some("演示会话"));
         assert_eq!(projection.tokens_cache, 300);
         assert_eq!(projection.todos.len(), 2);
-        let agent = projection_to_agent("session-demo", &path, &projection, None).unwrap();
+        let agent =
+            projection_to_agent("session-demo", &path, &projection, None, None, false).unwrap();
         assert_eq!(agent.status, AgentStatus::Working);
         assert_eq!(agent.progress_pct, 50);
         let _ = std::fs::remove_dir_all(dir);
@@ -769,6 +918,249 @@ mod tests {
         assert_eq!(summary.last_tool.as_deref(), Some("Bash"));
         assert_eq!(summary.last_result.as_deref(), Some("实现了适配器"));
         assert!(!summary.turn_failed);
+        assert!(summary.parent_session.is_none());
+    }
+
+    fn test_projection(updated_secs: i64, open_turn: bool) -> Projection {
+        Projection {
+            updated_secs,
+            open_turn,
+            tokens_input: 10,
+            ..Default::default()
+        }
+    }
+
+    fn test_candidate(
+        session_id: &str,
+        updated_secs: i64,
+        open_turn: bool,
+        subagent_label: Option<&str>,
+        parent_session: Option<&str>,
+    ) -> SessionCandidate {
+        SessionCandidate {
+            session_id: session_id.to_string(),
+            projection_path: PathBuf::new(),
+            projection: Projection {
+                subagent_label: subagent_label.map(|value| value.to_string()),
+                ..test_projection(updated_secs, open_turn)
+            },
+            log: parent_session.map(|parent| LogSummary {
+                parent_session: Some(parent.to_string()),
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn reads_parent_session_from_log_header() {
+        let subagent = concat!(
+            r#"{"type":"session","version":4,"id":"child-uuid","cwd":"/tmp/demo","parentSession":"session-parent-uuid","origin":"subagent","delegationDepth":1}"#,
+            "\n",
+            r#"{"type":"assistant/message","seq":1,"data":{"message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}}"#
+        );
+        let summary = parse_log_bytes(subagent.as_bytes());
+        assert_eq!(
+            summary.parent_session.as_deref(),
+            Some("session-parent-uuid")
+        );
+        assert_eq!(summary.last_result.as_deref(), Some("done"));
+
+        let root = concat!(
+            r#"{"type":"session","version":4,"id":"session-root-uuid","cwd":"/tmp/demo"}"#,
+            "\n",
+            r#"{"type":"tool/call","seq":1,"data":{"name":"Read"}}"#
+        );
+        let summary = parse_log_bytes(root.as_bytes());
+        assert!(summary.parent_session.is_none());
+        assert_eq!(summary.last_tool.as_deref(), Some("Read"));
+
+        // A malformed header must neither panic nor fabricate a parent.
+        let malformed =
+            "{not json}\n{\"type\":\"tool/call\",\"seq\":1,\"data\":{\"name\":\"Bash\"}}";
+        let summary = parse_log_bytes(malformed.as_bytes());
+        assert!(summary.parent_session.is_none());
+        assert_eq!(summary.last_tool.as_deref(), Some("Bash"));
+    }
+
+    #[test]
+    fn resolves_parent_session_sanely() {
+        let log = |parent: &str| LogSummary {
+            parent_session: Some(parent.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_parent_session("child", Some(&log("session-parent"))).as_deref(),
+            Some("session-parent")
+        );
+        assert_eq!(
+            resolve_parent_session("child", Some(&log("  session-parent  "))).as_deref(),
+            Some("session-parent")
+        );
+        assert!(resolve_parent_session("child", Some(&log("   "))).is_none());
+        assert!(resolve_parent_session("child-1", Some(&log("child-1"))).is_none());
+        assert!(resolve_parent_session("child", None).is_none());
+    }
+
+    #[test]
+    fn maps_parent_relation_to_agent() {
+        let projection = test_projection(1000, true);
+        let path = Path::new("/tmp/dsh-projection.json");
+        let child = projection_to_agent(
+            "child-1",
+            path,
+            &projection,
+            None,
+            Some("session-parent"),
+            true,
+        )
+        .unwrap();
+        assert!(child.is_subagent);
+        assert_eq!(child.parent_id.as_deref(), Some("session-parent"));
+        assert_eq!(child.session_id, "child-1");
+        assert_eq!(child.id, "dsh:child-1");
+        assert_eq!(child.status, AgentStatus::Working);
+
+        let root =
+            projection_to_agent("session-root", path, &projection, None, None, false).unwrap();
+        assert!(!root.is_subagent);
+        assert!(root.parent_id.is_none());
+    }
+
+    #[test]
+    fn filters_sessions_by_kind_and_recency() {
+        let now = 1_000_000;
+        let candidates = vec![
+            test_candidate("root-fresh", now - 60, false, None, None),
+            test_candidate(
+                "root-stale",
+                now - ROOT_SESSION_MAX_AGE_SECS - 10,
+                false,
+                None,
+                None,
+            ),
+            test_candidate(
+                "root-live-stale",
+                now - ROOT_SESSION_MAX_AGE_SECS - 100,
+                true,
+                None,
+                None,
+            ),
+            test_candidate(
+                "sub-fresh",
+                now - 60,
+                false,
+                Some("刚结束的子代理"),
+                Some("session-p"),
+            ),
+            test_candidate(
+                "sub-stale",
+                now - SUBAGENT_VISIBLE_AGE_SECS - 10,
+                false,
+                Some("更早结束的子代理"),
+                Some("session-p"),
+            ),
+            test_candidate(
+                "sub-live-stale",
+                now - 3600,
+                true,
+                Some("仍在运行"),
+                Some("session-p"),
+            ),
+            // No subagent identity row in the projection: only the log header
+            // names the parent, which must still classify it as a child.
+            test_candidate("sub-header-only", now - 120, false, None, Some("session-p")),
+        ];
+        let selected = select_sessions(candidates, now);
+        let root_ids: Vec<&str> = selected
+            .roots
+            .iter()
+            .map(|candidate| candidate.session_id.as_str())
+            .collect();
+        assert_eq!(root_ids, vec!["root-fresh", "root-live-stale"]);
+        let subagent_ids: Vec<&str> = selected
+            .subagents
+            .iter()
+            .map(|candidate| candidate.session_id.as_str())
+            .collect();
+        assert_eq!(
+            subagent_ids,
+            vec!["sub-fresh", "sub-header-only", "sub-live-stale"]
+        );
+        assert!(selected
+            .subagents
+            .iter()
+            .all(|candidate| candidate.parent_id().as_deref() == Some("session-p")));
+    }
+
+    #[test]
+    fn hides_sessions_without_payload() {
+        let now = 1_000_000;
+        let mut candidate = test_candidate("root-empty", now - 60, true, None, None);
+        candidate.projection.tokens_input = 0;
+        candidate.projection.tokens_output = 0;
+        candidate.projection.tokens_cache = 0;
+        let selected = select_sessions(vec![candidate], now);
+        assert!(selected.roots.is_empty());
+        assert!(selected.subagents.is_empty());
+    }
+
+    #[test]
+    fn caps_roots_and_subagents_per_parent() {
+        let now = 1_000_000;
+        let mut candidates = Vec::new();
+        for index in 0..10 {
+            candidates.push(test_candidate(
+                &format!("root-{index:02}"),
+                now - index as i64,
+                false,
+                None,
+                None,
+            ));
+        }
+        for index in 0..8 {
+            candidates.push(test_candidate(
+                &format!("a-child-{index}"),
+                now - index as i64,
+                true,
+                Some("parent A"),
+                Some("session-a"),
+            ));
+            candidates.push(test_candidate(
+                &format!("orphan-{index}"),
+                now - index as i64,
+                true,
+                Some("no parent id"),
+                None,
+            ));
+        }
+        for index in 0..3 {
+            candidates.push(test_candidate(
+                &format!("b-child-{index}"),
+                now - index as i64,
+                true,
+                Some("parent B"),
+                Some("session-b"),
+            ));
+        }
+        let selected = select_sessions(candidates, now);
+        assert_eq!(selected.roots.len(), MAX_ROOT_SESSIONS);
+        assert_eq!(selected.roots[0].session_id, "root-00");
+        assert_eq!(selected.roots[MAX_ROOT_SESSIONS - 1].session_id, "root-07");
+        let count_parent = |parent: Option<&str>| {
+            selected
+                .subagents
+                .iter()
+                .filter(|candidate| candidate.parent_id().as_deref() == parent)
+                .count()
+        };
+        assert_eq!(count_parent(Some("session-a")), MAX_SUBAGENTS_PER_PARENT);
+        assert_eq!(count_parent(Some("session-b")), 3);
+        // Subagents without a known parent share one bucket.
+        assert_eq!(count_parent(None), MAX_SUBAGENTS_PER_PARENT);
+        assert_eq!(
+            selected.subagents.len(),
+            MAX_SUBAGENTS_PER_PARENT + 3 + MAX_SUBAGENTS_PER_PARENT
+        );
     }
 
     #[test]

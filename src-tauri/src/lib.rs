@@ -8,10 +8,12 @@ mod model;
 mod scanner;
 mod state;
 mod util;
+mod windows;
 
 use state::{AppCtx, SharedState};
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
+use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -24,6 +26,11 @@ pub fn run() {
         .try_init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let context: SharedState = Arc::new(AppCtx::new(app.handle().clone()));
             app.manage(context.clone());
@@ -38,6 +45,8 @@ pub fn run() {
                 scanner::run(scan_state).await;
             });
 
+            setup_notifications(&context);
+            windows::setup(app)?;
             let _ = app.handle().emit("deck://ready", true);
             Ok(())
         })
@@ -53,7 +62,47 @@ pub fn run() {
             commands::clear_events,
             commands::get_app_home,
             commands::reveal_data_dir,
+            commands::open_dashboard,
+            commands::open_widget,
+            commands::quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AgentDeck");
+}
+
+fn setup_notifications(state: &SharedState) {
+    let action_type = ActionType::builder("agentdeck-approval")
+        .actions(vec![
+            Action::builder("approve", "批准").build(),
+            Action::builder("deny", "拒绝").build(),
+        ])
+        .build();
+    let _ = state
+        .app
+        .notification()
+        .register_action_types(vec![action_type]);
+    let shared = state.clone();
+    let _ = state.app.notification().on_action(move |action| {
+        let action_id = action.action_id().to_string();
+        let notification_id = action.notification().map(|notification| notification.id());
+        let shared = shared.clone();
+        tauri::async_runtime::spawn(async move {
+            match action_id.as_str() {
+                "approve" | "deny" => {
+                    if let Some(notification_id) = notification_id {
+                        shared
+                            .resolve_approval_from_notification(notification_id, &action_id)
+                            .await;
+                    }
+                }
+                "tap" | "dismiss" => {
+                    crate::windows::show_widget(&shared.app);
+                    let _ = shared
+                        .app
+                        .emit_to(crate::windows::WIDGET_LABEL, "deck://expand", true);
+                }
+                _ => {}
+            }
+        });
+    });
 }

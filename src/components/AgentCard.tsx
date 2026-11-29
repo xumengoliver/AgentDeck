@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock3,
   Coins,
+  CornerDownRight,
   FolderOpen,
   Gauge,
   Pause,
@@ -11,6 +12,7 @@ import {
   ShieldAlert,
   Square,
   Terminal,
+  Users,
   Zap
 } from "lucide-react";
 import { useState } from "react";
@@ -27,12 +29,16 @@ function primaryQuota(quota: QuotaWindow[]): QuotaWindow | null {
 
 export function AgentCard({
   agent,
+  subagents = [],
   onOpen,
+  onOpenSubagent,
   onControl,
   index
 }: {
   agent: Agent;
+  subagents?: Agent[];
   onOpen: (agent: Agent) => void;
+  onOpenSubagent?: (agent: Agent) => void;
   onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
   index: number;
 }) {
@@ -83,6 +89,7 @@ export function AgentCard({
 
       <div className="agent-card-title-row">
         <h3 className="agent-title">{agent.name}</h3>
+        {agent.isSubagent && <span className="subagent-badge">子智能体</span>}
         {agent.muted && <span className="muted-chip">已静音</span>}
       </div>
 
@@ -168,6 +175,44 @@ export function AgentCard({
         <div className="agent-error">
           <AlertTriangle size={13} />
           <span>{agent.error}</span>
+        </div>
+      )}
+
+      {subagents.length > 0 && (
+        <div className="subagent-strip">
+          <div className="subagent-strip-head">
+            <Users size={12} />
+            <span>子智能体</span>
+            <span className="subagent-count">{subagents.length}</span>
+            <span className="subagent-hint">点击查看</span>
+          </div>
+          <div className="subagent-chips">
+            {subagents.slice(0, 3).map((child) => {
+              const childMeta = providerOf(child.provider);
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  className={cn("subagent-chip", `is-${child.status}`)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenSubagent?.(child);
+                  }}
+                  title={`${child.name} · ${child.activity}`}
+                >
+                  <span className={`subagent-dot tone-${STATUS[child.status].tone}`} />
+                  <span className="subagent-name">{child.name}</span>
+                  <span className="subagent-provider" style={{ color: childMeta.color }}>
+                    {childMeta.short}
+                  </span>
+                  <CornerDownRight size={10} />
+                </button>
+              );
+            })}
+            {subagents.length > 3 && (
+              <span className="subagent-more">+{subagents.length - 3}</span>
+            )}
+          </div>
         </div>
       )}
 
