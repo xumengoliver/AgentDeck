@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题
+    url: https://github.com/xumengoliver/AgentDeck/security/advisories/new
+    about: 请私下报告漏洞，不要开公开 issue。
+  - name: 使用文档
+    url: https://github.com/xumengoliver/AgentDeck#readme
+    about: 安装、接入和支持矩阵。

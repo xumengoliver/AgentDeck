@@ -1,5 +1,9 @@
 # AgentDeck
 
+[![CI](https://github.com/xumengoliver/AgentDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/xumengoliver/AgentDeck/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/xumengoliver/AgentDeck?sort=semver)](https://github.com/xumengoliver/AgentDeck/releases)
+
 > 一块屏幕，掌握所有 AI Agent 的状态、额度、任务与结果。  
 > 默认以贴边悬浮小组件出现 · 跨平台 · 本地优先 · 无需硬件，也无需老款 Mac。
 
@@ -115,6 +119,8 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ---
 
 ## 快速开始
+
+> 想直接试用：从 [Releases](https://github.com/xumengoliver/AgentDeck/releases/latest) 下载 macOS arm64 构建（当前构建未签名/未公证，首次打开需在「系统设置 → 隐私与安全性」中放行），或按下文从源码运行。
 
 ### 环境要求
 
@@ -372,6 +378,10 @@ research/                各 Agent 数据格式调研（含证据与边界）
 ```
 
 ---
+
+## 参与贡献
+
+欢迎提交 issue 和 PR。开发、测试与新增适配器的约定见 [CONTRIBUTING.md](CONTRIBUTING.md)；安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
 
 ## License
 
