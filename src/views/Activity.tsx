@@ -96,7 +96,7 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            Activity · 事件流
+            事件流
           </div>
           <h1 className="page-title">
             活动<span className="title-slash">/</span>

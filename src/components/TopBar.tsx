@@ -45,7 +45,7 @@ export function TopBar({
       <div className="topbar-divider" />
 
       <div className="topbar-context" data-tauri-drag-region>
-        <span className="topbar-context-label">Workspace</span>
+        <span className="topbar-context-label">工作区</span>
         <span
           className="topbar-context-path"
           title={

@@ -82,7 +82,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            Sessions · 全部会话
+            全部会话
           </div>
           <h1 className="page-title">
             会话<span className="title-slash">/</span>

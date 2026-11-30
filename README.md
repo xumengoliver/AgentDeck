@@ -292,7 +292,7 @@ AgentDeck **不保存自己的任务/会话数据库**，也不复制 Agent 的�
 - **轻量控制**：停止进程前会校验 PID 与进程名；DSH/ZCode 等共享 Host 不提供停止，避免误杀。
 - **失联降级**：适配器损坏、目录消失、DB 被占用都只影响单个数据源，不阻塞整个面板。
 
-更细的设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+更细的设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；界面评审与优化记录见 [docs/DESIGN_REVIEW.md](docs/DESIGN_REVIEW.md)；其他 Agent 的多账号兼容性见 [docs/MULTI_ACCOUNT_COMPATIBILITY.md](docs/MULTI_ACCOUNT_COMPATIBILITY.md)。
 
 ---
 
@@ -365,7 +365,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 - 系统通知的按钮动作依赖操作系统；macOS 上两个以上动作可能在「选项」菜单中。提示音仍为规划中。
 - 活动记录当前保存在内存中（最多 240 条），重启后由各 Agent 本地历史重建；持久化仍在路线图中。
 - 悬浮小组件拖拽停靠主要作用于主屏；多屏下的坐标计算已支持，但跨屏拖拽体验仍待打磨。
-- ZCode 的 5 小时/周限额当前没有稳定落盘接口，AgentDeck 展示 ZCode 本地日志里的计划 token 余额（日/活动额度）；拿到 5h/周数据后可扩展。
+- ZCode 账号池通过官方接口主动查询 5 小时/周额度；额度接口不返回订阅到期日，订阅到期日由设置页手动填写。
 - DSH 余额需要通过本机 DSH 登录凭据请求平台接口；凭据失效时只显示会话 token，不影响监控。
 - Claude Code / Codex CLI 的解析基于官方文档、上游源码与合成样本，开发机未安装这两个工具；真实机器上仍建议先观察一轮。
 - 不同版本的文件格式可能变化；适配器全部采用防御式解析，失败时降级为「未检测到/部分可用」，不会崩溃。
@@ -381,6 +381,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 - 移动端只读 Web UI（局域网配对）
 - 简单任务下发与多 Agent 编排
 - 更多 Agent 适配器（Kimi CLI、Qwen Code、Aider、Amp…）
+- 其他 Agent 的账号管理：OpenCode 原生多账号、Claude Code/Codex profile 切换（见兼容性文档，暂不冒充无感切号）
 - Windows 一键 hook 安装器
 - 团队共享的只读看板（可选，默认不做云同步）
 

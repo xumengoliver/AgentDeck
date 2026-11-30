@@ -97,7 +97,7 @@ export function Integrations({
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            Integrations · 适配器
+            接入与适配器
           </div>
           <h1 className="page-title">
             接入<span className="title-slash">/</span>
@@ -259,7 +259,7 @@ export function Integrations({
         <div className="api-section-copy">
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            Universal Adapter
+            通用接入
           </div>
           <h2>任何 Agent，都可以接入</h2>
           <p>

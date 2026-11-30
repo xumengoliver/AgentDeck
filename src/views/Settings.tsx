@@ -127,7 +127,7 @@ export function Settings({
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            Preferences · 本地配置
+            本地配置
           </div>
           <h1 className="page-title">
             设置<span className="title-slash">/</span>

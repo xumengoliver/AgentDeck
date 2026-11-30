@@ -1948,9 +1948,9 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 7px;
-  padding: 6px 7px;
+  gap: 7px;
+  margin-bottom: 8px;
+  padding: 7px 8px;
   border: 1px solid rgba(91, 141, 255, 0.22);
   border-radius: 8px;
   background:
@@ -1971,8 +1971,8 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
 .widget-pool-icon {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   flex: 0 0 auto;
   border-radius: 5px;
   background: rgba(91, 141, 255, 0.13);
@@ -1991,7 +1991,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 8px;
+  font-size: 9.5px;
   font-weight: 600;
 }
 
@@ -2001,7 +2001,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   white-space: nowrap;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 6.5px;
+  font-size: 7.5px;
 }
 
 .widget-pool-chevron {
@@ -2025,14 +2025,14 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .widget-pool-view-head .widget-icon-button {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
 }
 
 .widget-pool-view-title {
   flex: 1;
   color: var(--text);
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
@@ -2042,7 +2042,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   background: rgba(91, 141, 255, 0.12);
   color: #9ab5ff;
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 8px;
 }
 
 .widget-pool-accounts {
@@ -2054,8 +2054,8 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
 .widget-pool-account {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px;
+  gap: 3px;
+  padding: 6px 7px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.022);
@@ -2078,7 +2078,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 8px;
+  font-size: 9.5px;
   font-weight: 600;
 }
 
@@ -2087,14 +2087,14 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   border-radius: 3px;
   background: rgba(200, 245, 106, 0.13);
   color: var(--accent);
-  font-size: 6px;
+  font-size: 7px;
 }
 
 .widget-pool-status {
   margin-left: auto;
   flex: 0 0 auto;
   color: var(--success);
-  font-size: 6.5px;
+  font-size: 7.5px;
 }
 
 .widget-pool-status.status-exhausted,
@@ -2112,37 +2112,26 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   color: var(--faint);
 }
 
-.widget-pool-metrics {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-}
-
-.widget-pool-metrics > div {
+.widget-pool-account-stats {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.widget-pool-metrics span {
-  color: var(--faint);
-  font-size: 6.5px;
-}
-
-.widget-pool-metrics strong {
-  color: var(--text);
+  align-items: baseline;
+  gap: 7px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 7.5px;
+  color: var(--faint);
+}
+
+.widget-pool-account-stats strong {
+  color: var(--text);
+  font-size: 11px;
   font-weight: 600;
 }
 
-.widget-pool-metrics small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.widget-pool-account-stats em {
+  margin-left: auto;
+  font-style: normal;
   color: var(--faint);
-  font-size: 6px;
+  font-size: 7px;
 }
 
 .widget-pool-account-foot {
@@ -2150,7 +2139,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   justify-content: space-between;
   gap: 4px;
   color: var(--faint);
-  font-size: 6.5px;
+  font-size: 7.5px;
 }
 
 .widget-pool-account-foot span {
@@ -2164,5 +2153,5 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--warn);
-  font-size: 6.5px;
+  font-size: 7.5px;
 }

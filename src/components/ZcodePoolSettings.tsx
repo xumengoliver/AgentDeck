@@ -71,63 +71,70 @@ function relativeReset(value?: string | null): string {
   return `${days} 天 ${hours % 24} 小时后重置`;
 }
 
-function expiryLabel(value?: string | null): string {
-  if (!value) return "订阅到期未设置";
+function expiryParts(value?: string | null): { date: string; note: string } {
+  if (!value) return { date: "未设置", note: "额度接口不提供到期日" };
   const stamp = Date.parse(value);
-  if (Number.isNaN(stamp)) return value;
+  if (Number.isNaN(stamp)) return { date: value, note: "手动填写" };
   const days = Math.ceil((stamp - Date.now()) / 86_400_000);
-  if (days < 0) return `已于 ${value.slice(0, 10)} 到期`;
-  if (days === 0) return "今天到期";
-  return `${value.slice(0, 10)} 到期 · ${days} 天`;
+  if (days < 0) return { date: value.slice(0, 10), note: "已到期" };
+  return { date: value.slice(0, 10), note: `${days} 天后到期` };
 }
 
 function AccountCard({
   account,
+  current,
   onEdit,
   onDelete
 }: {
   account: ZcodeAccountView;
+  current: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
   const quota = account.quota;
+  const expiry = expiryParts(account.subscriptionExpiresAt);
   return (
-    <article className={cn("pool-account-card", `status-${account.status}`)}>
-      <div className="pool-account-head">
-        <span className="pool-account-badge">{HOST_LABEL[account.host]}</span>
-        <strong>{account.label}</strong>
-        <span className={cn("pool-status-pill", `status-${account.status}`)}>
-          {STATUS_LABEL[account.status] ?? account.status}
+    <article className={cn("pool-account-row", current && "is-current", `status-${account.status}`)}>
+      <div className="pool-account-identity">
+        <div className="pool-account-titleline">
+          <span className="pool-account-badge">{HOST_LABEL[account.host]}</span>
+          <strong>{account.label}</strong>
+          {current && <span className="pool-current-chip">当前</span>}
+          <span className={cn("pool-status-pill", `status-${account.status}`)}>
+            {STATUS_LABEL[account.status] ?? account.status}
+          </span>
+        </div>
+        <span className="pool-account-keyline">
+          {account.hasKey ? "API Key 已保存" : "缺少 API Key"} · {account.enabled ? "参与切换" : "已停用"}
         </span>
-        <span className="pool-account-spacer" />
-        <button type="button" className="pool-icon-button" onClick={onEdit} title="编辑账号">
-          <Pencil size={13} />
-        </button>
-        <button type="button" className="pool-icon-button danger" onClick={onDelete} title="删除账号">
-          <Trash2 size={13} />
-        </button>
+        <span className="pool-account-subline">
+          <b>{quota.planLevel?.toUpperCase() ?? "—"}</b>
+          <span>{expiry.date} · {expiry.note}</span>
+        </span>
       </div>
-      <div className="pool-metrics">
-        <div>
-          <span>5h 剩余</span>
-          <strong>{pct(quota.fiveHourRemainingPct)}</strong>
-          <small>{relativeReset(quota.fiveHourResetsAt)}</small>
-        </div>
-        <div>
-          <span>周剩余</span>
-          <strong>{pct(quota.weeklyRemainingPct)}</strong>
-          <small>{relativeReset(quota.weeklyResetsAt)}</small>
-        </div>
-        <div>
-          <span>订阅</span>
-          <strong>{quota.planLevel?.toUpperCase() ?? "—"}</strong>
-          <small>{expiryLabel(account.subscriptionExpiresAt)}</small>
-        </div>
+      <div className="pool-row-metric">
+        <span>5 小时余额</span>
+        <strong>{pct(quota.fiveHourRemainingPct)}</strong>
+        <small>{relativeReset(quota.fiveHourResetsAt)}</small>
+      </div>
+      <div className="pool-row-metric">
+        <span>周余额</span>
+        <strong>{pct(quota.weeklyRemainingPct)}</strong>
+        <small>{relativeReset(quota.weeklyResetsAt)}</small>
+      </div>
+      <div className="pool-row-actions">
+        <button type="button" className="pool-icon-button" onClick={onEdit} title="编辑账号" aria-label={`编辑 ${account.label}`}>
+          <Pencil size={14} />
+        </button>
+        <button type="button" className="pool-icon-button danger" onClick={onDelete} title="删除账号" aria-label={`删除 ${account.label}`}>
+          <Trash2 size={14} />
+        </button>
       </div>
       {quota.error && <p className="pool-account-error">{quota.error}</p>}
     </article>
   );
 }
+
 
 export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSettingsProps) {
   const [editing, setEditing] = useState<ZcodeAccountInput | null>(null);
@@ -242,6 +249,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
           <AccountCard
             key={account.id}
             account={account}
+            current={account.id === pool.currentAccountId}
             onEdit={() =>
               setEditing({
                 id: account.id,

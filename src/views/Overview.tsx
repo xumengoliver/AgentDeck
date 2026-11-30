@@ -108,7 +108,7 @@ export function Overview({
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            Agent Operations · 本地工作区
+            本地工作区 · 多 Agent 控制台
           </div>
           <h1 className="page-title">
             指挥中心<span className="title-slash">/</span>
@@ -259,7 +259,7 @@ export function Overview({
                   </span>
                 </div>
                 <div className="onboarding-copy">
-                  <span className="onboarding-eyebrow">FLEET STANDBY</span>
+                  <span className="onboarding-eyebrow">待命中</span>
                   <h2>指挥中心已就绪，等你的第一个 Agent</h2>
                   <p>
                     AgentDeck 会在本机只读发现 Claude Code、Codex、DSH、OpenCode、ZCode 与 Gemini

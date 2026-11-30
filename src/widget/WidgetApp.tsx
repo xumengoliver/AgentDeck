@@ -819,6 +819,14 @@ function poolExpiry(value?: string | null): string {
   return `${value.slice(0, 10)} 到期 · ${days} 天`;
 }
 
+function poolExpiryShort(value?: string | null): string {
+  if (!value) return "到期未设置";
+  const stamp = Date.parse(value);
+  if (Number.isNaN(stamp)) return value;
+  if (stamp < Date.now()) return "订阅已到期";
+  return `${value.slice(0, 10)} 到期`;
+}
+
 function WidgetPool({ pool, onBack }: { pool: ZcodePoolSnapshot; onBack: () => void }) {
   return (
     <div className="widget-pool-view">
@@ -828,7 +836,7 @@ function WidgetPool({ pool, onBack }: { pool: ZcodePoolSnapshot; onBack: () => v
         </button>
         <Wallet size={13} />
         <span className="widget-pool-view-title">ZCode 账号池</span>
-        <span className="widget-pool-view-count">{pool.accounts.length}</span>
+        <span className="widget-pool-view-count">{pool.accounts.length} 个</span>
       </div>
       <div className="widget-pool-accounts">
         {pool.accounts.map((account) => {
@@ -844,21 +852,14 @@ function WidgetPool({ pool, onBack }: { pool: ZcodePoolSnapshot; onBack: () => v
                   {poolStatusLabel(account.status)}
                 </span>
               </div>
-              <div className="widget-pool-metrics">
-                <div>
-                  <span>5h 余额</span>
-                  <strong>{five == null ? "—" : `${Math.round(five)}%`}</strong>
-                  <small>{resetCountdown(account.quota.fiveHourResetsAt) || "重置未知"}</small>
-                </div>
-                <div>
-                  <span>周余额</span>
-                  <strong>{weekly == null ? "—" : `${Math.round(weekly)}%`}</strong>
-                  <small>{resetCountdown(account.quota.weeklyResetsAt) || "重置未知"}</small>
-                </div>
+              <div className="widget-pool-account-stats">
+                <span>5h <strong>{five == null ? "—" : `${Math.round(five)}%`}</strong></span>
+                <span>周 <strong>{weekly == null ? "—" : `${Math.round(weekly)}%`}</strong></span>
+                <em>{account.quota.planLevel ? account.quota.planLevel.toUpperCase() : account.host}</em>
               </div>
               <div className="widget-pool-account-foot">
-                <span>{account.quota.planLevel ? account.quota.planLevel.toUpperCase() : account.host}</span>
-                <span>{poolExpiry(account.subscriptionExpiresAt)}</span>
+                <span>{resetCountdown(account.quota.fiveHourResetsAt) || "重置未知"}</span>
+                <span>{poolExpiryShort(account.subscriptionExpiresAt)}</span>
               </div>
               {account.quota.error && <span className="widget-pool-error">{account.quota.error}</span>}
             </article>
@@ -869,6 +870,7 @@ function WidgetPool({ pool, onBack }: { pool: ZcodePoolSnapshot; onBack: () => v
     </div>
   );
 }
+
 
 function WidgetFocus({
   group,

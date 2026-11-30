@@ -119,7 +119,7 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            Approvals · 人工闸门
+            人工闸门
           </div>
           <h1 className="page-title">
             审批<span className="title-slash">/</span>

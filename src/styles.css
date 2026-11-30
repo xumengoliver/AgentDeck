@@ -12,9 +12,9 @@
   --border-soft: rgba(255, 255, 255, 0.065);
   --border-strong: #2a3547;
   --text: #e9eef7;
-  --text-soft: #aab5c6;
-  --muted: #778397;
-  --faint: #515d70;
+  --text-soft: #b8c3d3;
+  --muted: #9aa7ba;
+  --faint: #7d8b9f;
   --accent: #c8f56a;
   --accent-strong: #dcff92;
   --accent-dim: rgba(200, 245, 106, 0.1);
@@ -230,9 +230,8 @@ kbd {
 }
 
 .brand-tag {
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.01em;
   color: var(--faint);
   margin-top: 2px;
 }
@@ -251,9 +250,8 @@ kbd {
 }
 
 .topbar-context-label {
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.01em;
   color: var(--faint);
 }
 
@@ -464,10 +462,9 @@ kbd {
   display: block;
   padding: 0 9px;
   margin-bottom: 8px;
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--faint);
 }
 
@@ -759,11 +756,10 @@ kbd {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--muted);
   margin-bottom: 9px;
 }
 
@@ -2569,10 +2565,9 @@ kbd {
 }
 
 .meta-label {
-  font-size: 8px;
+  font-size: 9px;
   color: var(--faint);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
 
 .meta-value {
@@ -3154,9 +3149,8 @@ kbd {
   padding: 9px 16px;
   background: rgba(255, 255, 255, 0.025);
   border-bottom: 1px solid var(--border-soft);
-  font-size: 8.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 9.5px;
+  letter-spacing: 0.01em;
   color: var(--faint);
 }
 
@@ -4982,13 +4976,14 @@ kbd {
 
 .settings-card-head h2 {
   margin: 0;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .settings-card-head p {
-  margin: 1px 0 0;
-  font-size: 9px;
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
   color: var(--faint);
 }
 
@@ -5024,15 +5019,15 @@ kbd {
 
 .setting-title {
   display: block;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-soft);
   font-weight: 550;
 }
 
 .setting-description {
-  margin: 2px 0 0;
-  font-size: 9px;
-  line-height: 1.5;
+  margin: 3px 0 0;
+  font-size: 10.5px;
+  line-height: 1.6;
   color: var(--faint);
   max-width: 450px;
 }
@@ -5235,7 +5230,7 @@ kbd {
 }
 
 .settings-info-row code {
-  font-size: 8.5px;
+  font-size: 9.5px;
   color: var(--muted);
 }
 
@@ -6216,11 +6211,11 @@ kbd {
 
 .onboarding-eyebrow {
   display: block;
-  font-size: 8.5px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--accent);
-  opacity: 0.75;
+  opacity: 0.8;
 }
 
 .onboarding-copy h2 {
