@@ -26,7 +26,7 @@
 
 <p align="center"><em>默认浮窗 / 子智能体详情 / ZCode 账号池余额</em></p>
 
-![AgentDeck Logo](docs/brand/logo.png)
+<img src="docs/brand/logo.png" width="96" alt="AgentDeck logo">
 
 Logo 由层叠 Agent 面板、命令提示符和状态点组成，设计说明见 [docs/brand](docs/brand/README.md)。
 
