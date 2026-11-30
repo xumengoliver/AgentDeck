@@ -83,11 +83,6 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 有待审批时自动短暂展开，并推送系统通知；通知上可直接「批准 / 拒绝」
 - 一键打开完整控制台；控制台关闭后自动回到小组件
 
-<p align="center">
-  <img src="docs/screenshots/widget-top.png" width="380" alt="AgentDeck 顶部横向收起态">
-</p>
-
-<p align="center"><em>顶部横向收起：只保留活跃数、告警和入口。</em></p>
 
 ### 指挥中心
 
