@@ -201,6 +201,6 @@ mod tests {
     fn distinguishes_collapsed_and_expanded_widget_sizes() {
         assert!(!is_expanded_size(18, 150));
         assert!(!is_expanded_size(240, 24));
-        assert!(is_expanded_size(230, 320));
+        assert!(is_expanded_size(260, 360));
     }
 }

@@ -18,7 +18,7 @@ import { deck, isTauriRuntime } from "../lib/deckClient";
 import { activeAgentsForWidget, groupAgents, type AgentGroup } from "../lib/agents";
 import { dockSideForBounds, type DockSide } from "../lib/dock";
 import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
-import { cn, relativeTime, resetCountdown, riskLabel } from "../lib/format";
+import { cn, compactNumber, money, relativeTime, resetCountdown, riskLabel } from "../lib/format";
 import { quotaTinyText } from "../lib/quotas";
 import { findQuotaAlerts, type QuotaAlert } from "../lib/quotaAlerts";
 import { AgentDeckLogo } from "../components/AgentDeckLogo";
@@ -27,7 +27,7 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { ProgressRing } from "../components/Progress";
 import "./widget.css";
 
-const EXPANDED = { width: 230, height: 320 };
+const EXPANDED = { width: 260, height: 360 };
 const SIDE_COLLAPSED = { width: 18, height: 150 };
 const TOP_COLLAPSED = { width: 240, height: 24 };
 const SIDE_KEY = "agentdeck:widget-side";
@@ -900,6 +900,28 @@ function WidgetFocus({
         <span>{STATUS[effectiveStatus].label}</span>
         <span>{agent.todos.filter((todo) => todo.status === "completed").length}/{agent.todos.length} 任务</span>
         {groupQuotaText(agent) && <span className="widget-focus-quota">{groupQuotaText(agent)}</span>}
+      </div>
+      <div className="widget-focus-summary">
+        <div>
+          <span>上下文</span>
+          <strong>{agent.context.window > 0 ? `${agent.context.usedPct}%` : "—"}</strong>
+        </div>
+        <div>
+          <span>成本</span>
+          <strong>{money(agent.costUsd)}</strong>
+        </div>
+        <div>
+          <span>Token</span>
+          <strong>{compactNumber(agent.tokens.total)}</strong>
+        </div>
+        <div>
+          <span>更新</span>
+          <strong>{relativeTime(agent.updatedAt)}</strong>
+        </div>
+      </div>
+      <div className="widget-focus-next">
+        <span>当前动作</span>
+        <p>{agent.activity}</p>
       </div>
       <div className="widget-focus-children">
         {children.map((child) => {

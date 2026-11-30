@@ -1,13 +1,9 @@
 import {
   ArrowUpRight,
-  Bot,
   CheckCircle2,
   ChevronRight,
-  CircleAlert,
   Filter,
-  ListChecks,
   Plus,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Terminal,
@@ -20,8 +16,7 @@ import type { ViewId } from "../components/Sidebar";
 import { AgentCard } from "../components/AgentCard";
 import { ApprovalQueue } from "../components/ApprovalQueue";
 import { ActivityFeed } from "../components/ActivityFeed";
-import { Sparkline } from "../components/Sparkline";
-import { compactNumber, cn, fullNumber, money } from "../lib/format";
+import { compactNumber, cn, money, relativeTime } from "../lib/format";
 import { countSubagents, groupAgents } from "../lib/agents";
 
 type QuickFilter = "all" | "working" | "approval" | "error";
@@ -56,6 +51,7 @@ export function Overview({
 }: OverviewProps) {
   const [filter, setFilter] = useState<QuickFilter>("all");
   const active = snapshot.agents.filter((agent) => agent.status === "working" || agent.status === "approval");
+  const workingCount = snapshot.agents.filter((agent) => agent.status === "working").length;
   const pending = snapshot.approvals.filter((approval) => approval.status === "pending");
   const errors = snapshot.agents.filter((agent) => agent.status === "error");
   const totalTodos = snapshot.agents.reduce((sum, agent) => sum + agent.todos.length, 0);
@@ -137,112 +133,98 @@ export function Overview({
         </div>
       </div>
 
-      <section className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-icon tone-live">
-              <Bot size={16} />
-            </span>
-            <span className="kpi-label">活跃 Agent</span>
-            <span className="kpi-delta">
-              <span className="delta-dot" /> 实时
+      <section className="deck-board">
+        <div className="deck-board-main">
+          <div className="deck-board-head">
+            <span className="deck-board-id">DECK / 01</span>
+            <span className="deck-board-state">
+              <i /> 本地实时 · SCAN 3s
             </span>
           </div>
-          <div className="kpi-value-row">
-            <strong className="kpi-value">{active.length}</strong>
-            <span className="kpi-suffix">/ {snapshot.agents.length}</span>
-            <Sparkline data={[2, 3, 2, 4, 3, 5, 4, 5]} color="#c8f56a" />
+          <div className="deck-readiness-row">
+            <div className="deck-readiness-number">
+              <strong>{active.length}</strong>
+              <span>/ {snapshot.agents.length}</span>
+            </div>
+            <div className="deck-readiness-copy">
+              <h2>
+                {pending.length
+                  ? `${pending.length} 项等待放行`
+                  : errors.length
+                    ? `${errors.length} 个作业异常`
+                    : "全部作业在跑道内"}
+              </h2>
+              <p>
+                {workingCount} 个执行中 · {subagentCount} 个子智能体 · {totalTodos} 项任务
+              </p>
+            </div>
+            <div className="deck-tape" aria-label="Agent 状态带">
+              {snapshot.agents.slice(0, 18).map((agent) => (
+                <span
+                  key={agent.id}
+                  className={`is-${agent.status}`}
+                  title={`${agent.project} · ${agent.name} · ${agent.status}`}
+                />
+              ))}
+              {snapshot.agents.length > 18 && (
+                <em>+{snapshot.agents.length - 18}</em>
+              )}
+            </div>
           </div>
-          <div className="kpi-foot">
-            <span>{snapshot.agents.filter((agent) => agent.status === "working").length} 个执行中</span>
-            {subagentCount > 0 && (
-              <>
-                <span className="kpi-sep" />
-                <span>{subagentCount} 个子智能体</span>
-              </>
-            )}
-            <span className="kpi-sep" />
-            <span>{pending.length} 个待审批</span>
-            <button type="button" className="kpi-link" onClick={() => onNavigate("sessions")}>
-              查看全部 <ChevronRight size={12} />
-            </button>
+          <div className="deck-metrics">
+            <div className="deck-metric">
+              <span>任务完成度</span>
+              <strong>{taskPct}%</strong>
+              <small>{doneTodos}/{totalTodos} 项任务</small>
+              <div className="deck-metric-bar">
+                <span style={{ width: `${taskPct}%` }} />
+              </div>
+            </div>
+            <div className="deck-metric">
+              <span>Token 用量</span>
+              <strong>{compactNumber(totalTokens)}</strong>
+              <small>≈ {money(totalCost)} · 跨 Agent</small>
+            </div>
+            <div className="deck-metric">
+              <span>活跃作业</span>
+              <strong>{workingCount}</strong>
+              <small>{snapshot.agents.length} 个会话在册</small>
+            </div>
+            <div className="deck-metric">
+              <span>待放行 / 异常</span>
+              <strong>{pending.length}<em> / {errors.length}</em></strong>
+              <small>{errors.length ? "需要人工介入" : "队列在有效期内"}</small>
+            </div>
           </div>
         </div>
-
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-icon tone-violet">
-              <ListChecks size={16} />
-            </span>
-            <span className="kpi-label">任务完成度</span>
-            <span className="kpi-delta muted">全部会话</span>
+        <aside className="deck-board-side">
+          <div className="deck-side-head">
+            <span className="deck-side-label">优先级 / NEXT</span>
+            {pending[0] && <span className={`deck-risk is-${pending[0].risk}`}>{pending[0].risk === "high" ? "高风险" : pending[0].risk === "medium" ? "中风险" : "低风险"}</span>}
           </div>
-          <div className="kpi-value-row">
-            <strong className="kpi-value">{taskPct}%</strong>
-            <span className="kpi-suffix">
-              {doneTodos}/{totalTodos} 项
-            </span>
-            <Sparkline data={[24, 30, 29, 38, 42, 47, 53, 61]} color="#a78bfa" />
+          {pending[0] ? (
+            <>
+              <h3>{pending[0].tool}</h3>
+              <code>{pending[0].command}</code>
+              <p>
+                {pending[0].cwd.split("/").filter(Boolean).pop() ?? "unknown"} · {relativeTime(pending[0].createdAt)}
+              </p>
+              <button type="button" className="deck-clearance-button" onClick={() => onNavigate("approvals")}>
+                进入放行队列 <ArrowUpRight size={14} />
+              </button>
+            </>
+          ) : (
+            <div className="deck-clear">
+              <CheckCircle2 size={18} />
+              <strong>当前无待放行操作</strong>
+              <span>所有 Agent 都在自主执行。</span>
+            </div>
+          )}
+          <div className="deck-side-foot">
+            <span>GATEWAY 127.0.0.1:{snapshot.server.port}</span>
+            <span>{snapshot.demo ? "DEMO" : "LIVE"}</span>
           </div>
-          <div className="kpi-foot">
-            <span>{snapshot.agents.length} 个会话在跟进</span>
-            <span className="kpi-sep" />
-            <span>{totalTodos} 项任务</span>
-            <button type="button" className="kpi-link" onClick={() => onNavigate("sessions")}>
-              任务明细 <ChevronRight size={12} />
-            </button>
-          </div>
-        </div>
-
-        <div className="kpi-card kpi-attention">
-          <div className="kpi-top">
-            <span className="kpi-icon tone-warn">
-              <ShieldAlert size={16} />
-            </span>
-            <span className="kpi-label">待你决定</span>
-            {pending.length > 0 && <span className="kpi-delta warn">需要处理</span>}
-          </div>
-          <div className="kpi-value-row">
-            <strong className="kpi-value">{pending.length}</strong>
-            <span className="kpi-suffix">个审批请求</span>
-            <Sparkline data={[0, 1, 0, 0, 2, 1, 2, 2]} color="#f0b429" />
-          </div>
-          <div className="kpi-foot">
-            {errors.length > 0 ? (
-              <span className="kpi-alert">
-                <CircleAlert size={12} /> {errors.length} 个 Agent 异常
-              </span>
-            ) : (
-              <span>所有请求均在有效期内</span>
-            )}
-            <button type="button" className="kpi-link" onClick={() => onNavigate("approvals")}>
-              去处理 <ChevronRight size={12} />
-            </button>
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-icon tone-cyan">
-              <Zap size={16} />
-            </span>
-            <span className="kpi-label">Token 用量</span>
-            <span className="kpi-delta muted">跨 Agent</span>
-          </div>
-          <div className="kpi-value-row">
-            <strong className="kpi-value">{compactNumber(totalTokens)}</strong>
-            <span className="kpi-suffix">≈ {money(totalCost)}</span>
-            <Sparkline data={[1.2, 1.8, 1.5, 2.2, 2.8, 2.5, 3.1, 3.6]} color="#6ee7f9" />
-          </div>
-          <div className="kpi-foot">
-            <span>{fullNumber(totalTokens)} tokens</span>
-            <span className="kpi-sep" />
-            <span>成本按可用数据估算</span>
-            <button type="button" className="kpi-link" onClick={() => onNavigate("activity")}>
-              用量明细 <ChevronRight size={12} />
-            </button>
-          </div>
-        </div>
+        </aside>
       </section>
 
       <div className="overview-grid">
@@ -313,6 +295,7 @@ export function Overview({
               <h2 className="section-heading-title">
                 执行中的舰队
                 <span className="section-heading-count">{visibleGroups.length}</span>
+                <span className="section-heading-code">SORTIE {String(visibleGroups.length).padStart(2, "0")}</span>
                 {subagentCount > 0 && (
                   <span className="section-heading-subagents">
                     {subagentCount} 个子智能体
@@ -352,7 +335,7 @@ export function Overview({
             </div>
           </div>
 
-          <div className="agent-grid">
+          <div className="strip-list">
             {visibleGroups.map((group, index) => (
               <AgentCard
                 key={group.agent.id}
@@ -383,7 +366,7 @@ export function Overview({
           <section className="rail-panel">
             <div className="rail-head">
               <div>
-                <h3>需要你的决定</h3>
+                <h3>放行队列</h3>
                 <p>{pending.length ? `${pending.length} 个请求正在阻塞执行` : "审批队列为空"}</p>
               </div>
               {pending.length > 0 && <span className="rail-count">{pending.length}</span>}
@@ -399,7 +382,7 @@ export function Overview({
           <section className="rail-panel">
             <div className="rail-head">
               <div>
-                <h3>实时活动</h3>
+                <h3>信号日志</h3>
                 <p>跨 Agent 事件流</p>
               </div>
               <button type="button" className="rail-link" onClick={() => onNavigate("activity")}>
@@ -412,7 +395,7 @@ export function Overview({
           <section className="rail-panel">
             <div className="rail-head">
               <div>
-                <h3>额度雷达</h3>
+                <h3>额度表</h3>
                 <p>当前主要限流窗口</p>
               </div>
               <button type="button" className="rail-link" onClick={() => onNavigate("sessions")}>
