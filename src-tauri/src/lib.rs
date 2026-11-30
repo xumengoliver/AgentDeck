@@ -9,6 +9,7 @@ mod scanner;
 mod state;
 mod util;
 mod windows;
+mod zcode_pool;
 
 use state::{AppCtx, SharedState};
 use std::sync::Arc;
@@ -45,6 +46,11 @@ pub fn run() {
                 scanner::run(scan_state).await;
             });
 
+            let pool_state = context.clone();
+            tauri::async_runtime::spawn(async move {
+                zcode_pool::run(pool_state).await;
+            });
+
             setup_notifications(&context);
             windows::setup(app)?;
             let _ = app.handle().emit("deck://ready", true);
@@ -65,6 +71,11 @@ pub fn run() {
             commands::open_dashboard,
             commands::open_widget,
             commands::notify_quota_warning,
+            commands::save_zcode_account,
+            commands::delete_zcode_account,
+            commands::set_zcode_pool_enabled,
+            commands::set_zcode_pool_strategy,
+            commands::refresh_zcode_pool,
             commands::quit_app,
         ])
         .run(tauri::generate_context!())

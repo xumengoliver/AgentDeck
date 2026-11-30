@@ -331,6 +331,7 @@ export default function App() {
           {view === "settings" && (
             <Settings
               snapshot={snapshot}
+              onRefresh={refresh}
               onSave={saveSettings}
               onToggleDemo={(enabled) => void toggleDemo(enabled)}
               onOpenPath={openPath}

@@ -22,12 +22,14 @@ pub struct AppCtx {
     pub started: Instant,
     pub inner: Mutex<AppState>,
     pub snapshot_reads: AtomicU64,
+    pub http: reqwest::Client,
 }
 
 pub struct AppState {
     pub home: PathBuf,
     pub app_home: PathBuf,
     pub settings: Settings,
+    pub zcode_pool: crate::zcode_pool::ZcodePool,
     pub adapters: Vec<Box<dyn Adapter>>,
     pub agents: Vec<Agent>,
     pub events: VecDeque<DeckEvent>,
@@ -55,6 +57,7 @@ impl AppCtx {
             started: Instant::now(),
             inner: Mutex::new(state),
             snapshot_reads: AtomicU64::new(0),
+            http: reqwest::Client::new(),
         }
     }
 
@@ -70,6 +73,26 @@ impl AppCtx {
     pub async fn emit_snapshot(&self) {
         let snapshot = self.snapshot().await;
         let _ = self.app.emit("deck://snapshot", snapshot);
+    }
+
+    /// Refresh every enabled Coding Plan account in parallel. The API keys are
+    /// held only in the local pool file and never included in a snapshot.
+    pub async fn refresh_zcode_pool(&self) {
+        let accounts = {
+            let mut inner = self.inner.lock().await;
+            inner.zcode_pool.begin_refresh()
+        };
+        if accounts.is_empty() {
+            return;
+        }
+        let results = crate::zcode_pool::refresh_quotas(&self.http, &accounts).await;
+        {
+            let mut inner = self.inner.lock().await;
+            for (id, quota) in results {
+                inner.zcode_pool.apply_quota(&id, quota);
+            }
+        }
+        self.emit_snapshot().await;
     }
 
     pub async fn scan_and_emit(&self) -> DashboardSnapshot {
@@ -205,8 +228,9 @@ impl AppState {
         ));
         Self {
             home,
-            app_home,
+            app_home: app_home.clone(),
             settings: settings.clone(),
+            zcode_pool: crate::zcode_pool::ZcodePool::load(&app_home),
             adapters: adapters::default_adapters(),
             agents: Vec::new(),
             events: VecDeque::new(),
@@ -235,12 +259,16 @@ impl AppState {
     }
 
     pub fn snapshot(&self, uptime_sec: u64) -> DashboardSnapshot {
+        let pool_url = format!("http://127.0.0.1:{}/zcode-pool", self.server_port);
         DashboardSnapshot {
             agents: self.agents.clone(),
             events: self.events.iter().cloned().collect(),
             approvals: self.approvals.clone(),
             integrations: self.integrations.clone(),
             settings: self.settings.clone(),
+            zcode_pool: self
+                .zcode_pool
+                .snapshot(pool_url, Utc::now().timestamp_millis()),
             server: ServerInfo {
                 running: self.server_running,
                 host: "127.0.0.1".to_string(),

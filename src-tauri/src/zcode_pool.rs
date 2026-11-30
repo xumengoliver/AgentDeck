@@ -1,0 +1,859 @@
+//! ZCode Coding Plan account pool.
+//!
+//! ZCode itself only keeps one login identity at a time. To use several
+//! subscriptions without logging out, AgentDeck exposes one local
+//! Anthropic-compatible endpoint and routes each request to an API-key
+//! account. Quota data comes from the official BigModel/Z.ai endpoint
+//! `/api/monitor/usage/quota/limit`.
+
+use crate::util;
+use chrono::{DateTime, NaiveDate, Utc};
+use futures_util::future::join_all;
+use reqwest::{Client, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+pub const POOL_CONFIG_FILE: &str = "zcode-pool.json";
+const QUOTA_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const QUOTA_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const QUOTA_PATH: &str = "/api/monitor/usage/quota/limit";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ZcodePoolHost {
+    Bigmodel,
+    Zai,
+}
+
+impl Default for ZcodePoolHost {
+    fn default() -> Self {
+        Self::Bigmodel
+    }
+}
+
+impl ZcodePoolHost {
+    pub fn base_url(self) -> &'static str {
+        match self {
+            Self::Bigmodel => "https://open.bigmodel.cn",
+            Self::Zai => "https://api.z.ai",
+        }
+    }
+
+    pub fn anthropic_base_url(self) -> &'static str {
+        match self {
+            Self::Bigmodel => "https://open.bigmodel.cn/api/anthropic",
+            Self::Zai => "https://api.z.ai/api/anthropic",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ZcodePoolStrategy {
+    /// Sticky while healthy, then drain the account whose 5h window resets
+    /// soonest among accounts with enough headroom. This avoids unnecessary
+    /// switching while reducing quota that would otherwise expire unused.
+    Smart,
+    /// Keep using the current account until it is exhausted.
+    Sticky,
+    /// Prefer accounts whose 5h quota resets soonest, maximizing use of
+    /// expiring quota (more switches; useful when all accounts are active).
+    Drain,
+}
+
+impl Default for ZcodePoolStrategy {
+    fn default() -> Self {
+        Self::Smart
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodePoolAccount {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub host: ZcodePoolHost,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub subscription_expires_at: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodePoolConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub strategy: ZcodePoolStrategy,
+    #[serde(default)]
+    pub accounts: Vec<ZcodePoolAccount>,
+    #[serde(default)]
+    pub proxy_key: String,
+}
+
+impl Default for ZcodePoolConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            strategy: ZcodePoolStrategy::Smart,
+            accounts: Vec::new(),
+            proxy_key: Uuid::now_v7().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodeAccountInput {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub label: String,
+    #[serde(default)]
+    pub host: ZcodePoolHost,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub subscription_expires_at: Option<String>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodeQuota {
+    pub five_hour_used_pct: Option<f32>,
+    pub five_hour_resets_at: Option<String>,
+    pub five_hour_remaining_pct: Option<f32>,
+    pub weekly_used_pct: Option<f32>,
+    pub weekly_resets_at: Option<String>,
+    pub weekly_remaining_pct: Option<f32>,
+    pub tool_used_pct: Option<f32>,
+    pub tool_remaining: Option<f32>,
+    pub plan_level: Option<String>,
+    pub updated_at: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ZcodeQuota {
+    fn five_remaining(&self) -> f32 {
+        self.five_hour_remaining_pct.unwrap_or(100.0)
+    }
+
+    fn weekly_remaining(&self) -> f32 {
+        self.weekly_remaining_pct.unwrap_or(100.0)
+    }
+
+    fn min_remaining(&self) -> f32 {
+        self.five_remaining().min(self.weekly_remaining())
+    }
+
+    fn exhausted(&self) -> bool {
+        self.five_hour_used_pct.map(|v| v >= 100.0).unwrap_or(false)
+            || self.weekly_used_pct.map(|v| v >= 100.0).unwrap_or(false)
+    }
+
+    fn five_reset_ms(&self) -> Option<i64> {
+        self.five_hour_resets_at.as_deref().and_then(parse_iso_ms)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodeAccountView {
+    pub id: String,
+    pub label: String,
+    pub host: ZcodePoolHost,
+    pub enabled: bool,
+    pub has_key: bool,
+    pub subscription_expires_at: Option<String>,
+    pub status: String,
+    pub last_used_at: Option<String>,
+    pub cooldown_until: Option<String>,
+    pub quota: ZcodeQuota,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodePoolSnapshot {
+    pub enabled: bool,
+    pub strategy: ZcodePoolStrategy,
+    pub proxy_url: String,
+    pub proxy_key: String,
+    pub current_account_id: Option<String>,
+    pub accounts: Vec<ZcodeAccountView>,
+    pub updated_at: String,
+}
+
+pub struct ZcodePool {
+    pub config: ZcodePoolConfig,
+    quotas: HashMap<String, ZcodeQuota>,
+    cooldowns: HashMap<String, i64>,
+    last_used: HashMap<String, i64>,
+    current_id: Option<String>,
+    last_refresh: Option<Instant>,
+}
+
+impl Default for ZcodePool {
+    fn default() -> Self {
+        Self {
+            config: ZcodePoolConfig::default(),
+            quotas: HashMap::new(),
+            cooldowns: HashMap::new(),
+            last_used: HashMap::new(),
+            current_id: None,
+            last_refresh: None,
+        }
+    }
+}
+
+impl ZcodePool {
+    pub fn load(app_home: &Path) -> Self {
+        let path = app_home.join(POOL_CONFIG_FILE);
+        let mut pool = Self {
+            config: util::read_json(&path).unwrap_or_default(),
+            ..Self::default()
+        };
+        if pool.config.proxy_key.trim().is_empty() {
+            pool.config.proxy_key = Uuid::now_v7().to_string();
+            let _ = pool.save(app_home);
+        }
+        pool
+    }
+
+    pub fn save(&self, app_home: &Path) -> Result<(), String> {
+        let path = app_home.join(POOL_CONFIG_FILE);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("无法创建账号池目录：{error}"))?;
+        }
+        let bytes = serde_json::to_vec_pretty(&self.config)
+            .map_err(|error| format!("无法序列化账号池：{error}"))?;
+        fs::write(&path, bytes).map_err(|error| format!("无法保存账号池：{error}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    pub fn upsert(&mut self, input: ZcodeAccountInput) -> Result<(), String> {
+        let label = input.label.trim();
+        if label.is_empty() {
+            return Err("账号名称不能为空".to_string());
+        }
+        let api_key = input.api_key.unwrap_or_default().trim().to_string();
+        let key_present = !api_key.is_empty();
+        if let Some(id) = input.id.as_deref() {
+            let Some(account) = self.config.accounts.iter_mut().find(|item| item.id == id) else {
+                return Err("账号不存在".to_string());
+            };
+            account.label = label.to_string();
+            account.host = input.host;
+            if key_present {
+                account.api_key = api_key;
+            }
+            account.subscription_expires_at = input
+                .subscription_expires_at
+                .and_then(|value| empty_to_none(&value));
+            if let Some(enabled) = input.enabled {
+                account.enabled = enabled;
+            }
+            return Ok(());
+        }
+        if !key_present {
+            return Err("新账号必须填写 API Key".to_string());
+        }
+        self.config.accounts.push(ZcodePoolAccount {
+            id: Uuid::now_v7().to_string(),
+            label: label.to_string(),
+            host: input.host,
+            api_key,
+            subscription_expires_at: input
+                .subscription_expires_at
+                .and_then(|value| empty_to_none(&value)),
+            enabled: input.enabled.unwrap_or(true),
+        });
+        Ok(())
+    }
+
+    pub fn delete(&mut self, id: &str) -> bool {
+        let before = self.config.accounts.len();
+        self.config.accounts.retain(|account| account.id != id);
+        self.quotas.remove(id);
+        self.cooldowns.remove(id);
+        self.last_used.remove(id);
+        if self.current_id.as_deref() == Some(id) {
+            self.current_id = None;
+        }
+        self.config.accounts.len() != before
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.config.enabled = enabled;
+        if enabled {
+            self.last_refresh = None;
+        }
+    }
+
+    pub fn set_strategy(&mut self, strategy: ZcodePoolStrategy) {
+        self.config.strategy = strategy;
+    }
+
+    pub fn refresh_due(&self) -> bool {
+        self.config.enabled
+            && self
+                .config
+                .accounts
+                .iter()
+                .any(|account| account.enabled && !account.api_key.trim().is_empty())
+            && self
+                .last_refresh
+                .map(|last| last.elapsed() >= QUOTA_REFRESH_INTERVAL)
+                .unwrap_or(true)
+    }
+
+    /// Mark a refresh as started and return the accounts that need querying.
+    pub fn begin_refresh(&mut self) -> Vec<ZcodePoolAccount> {
+        if !self.config.enabled {
+            return Vec::new();
+        }
+        self.last_refresh = Some(Instant::now());
+        self.config
+            .accounts
+            .iter()
+            .filter(|account| account.enabled && !account.api_key.trim().is_empty())
+            .cloned()
+            .collect()
+    }
+
+    pub fn apply_quota(&mut self, id: &str, mut quota: ZcodeQuota) {
+        if let Some(five) = quota.five_hour_used_pct {
+            quota.five_hour_used_pct = Some(five.clamp(0.0, 100.0));
+            quota.five_hour_remaining_pct =
+                Some((100.0 - five.clamp(0.0, 100.0)).clamp(0.0, 100.0));
+        }
+        if let Some(weekly) = quota.weekly_used_pct {
+            quota.weekly_used_pct = Some(weekly.clamp(0.0, 100.0));
+            quota.weekly_remaining_pct = Some((100.0 - weekly.clamp(0.0, 100.0)).clamp(0.0, 100.0));
+        }
+        if quota.error.is_none() && !quota.exhausted() {
+            self.cooldowns.remove(id);
+        }
+        self.quotas.insert(id.to_string(), quota);
+    }
+
+    pub fn mark_failure(&mut self, id: &str, status: StatusCode, message: &str) {
+        let now = Utc::now().timestamp_millis();
+        let cooldown = match status.as_u16() {
+            401 | 403 => 60 * 60 * 1000,
+            429 => 60 * 1000,
+            _ => 30 * 1000,
+        };
+        self.cooldowns.insert(id.to_string(), now + cooldown);
+        let quota = self.quotas.entry(id.to_string()).or_default();
+        quota.error = Some(format!("{}：{}", status.as_u16(), message));
+        quota.updated_at = Some(util::iso_now());
+    }
+
+    pub fn mark_success(&mut self, id: &str) {
+        self.cooldowns.remove(id);
+    }
+
+    pub fn pick(&mut self, now_ms: i64) -> Option<ZcodePoolAccount> {
+        if !self.config.enabled {
+            return None;
+        }
+        let candidates: Vec<ZcodePoolAccount> = self
+            .config
+            .accounts
+            .iter()
+            .filter(|account| {
+                if !account.enabled || account.api_key.trim().is_empty() {
+                    return false;
+                }
+                if subscription_expired(account, now_ms) {
+                    return false;
+                }
+                if self
+                    .cooldowns
+                    .get(&account.id)
+                    .map(|until| *until > now_ms)
+                    .unwrap_or(false)
+                {
+                    return false;
+                }
+                let quota = self.quotas.get(&account.id).cloned().unwrap_or_default();
+                !quota.exhausted()
+            })
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+
+        let current = self
+            .current_id
+            .as_deref()
+            .and_then(|id| candidates.iter().find(|account| account.id == id).cloned());
+        let chosen = match self.config.strategy {
+            ZcodePoolStrategy::Sticky => {
+                current.or_else(|| max_remaining(&self.quotas, &candidates))
+            }
+            ZcodePoolStrategy::Smart => {
+                if let Some(current) = current.as_ref() {
+                    if self.min_remaining(&current.id) >= 20.0 {
+                        Some(current.clone())
+                    } else {
+                        drain_or_max(&self.quotas, &candidates, 25.0)
+                    }
+                } else {
+                    drain_or_max(&self.quotas, &candidates, 25.0)
+                }
+            }
+            ZcodePoolStrategy::Drain => drain_or_max(&self.quotas, &candidates, 10.0),
+        }?;
+
+        self.current_id = Some(chosen.id.clone());
+        self.last_used.insert(chosen.id.clone(), now_ms);
+        Some(chosen)
+    }
+
+    fn min_remaining(&self, id: &str) -> f32 {
+        self.quotas
+            .get(id)
+            .map(ZcodeQuota::min_remaining)
+            .unwrap_or(100.0)
+    }
+
+    pub fn snapshot(&self, proxy_url: impl Into<String>, now_ms: i64) -> ZcodePoolSnapshot {
+        ZcodePoolSnapshot {
+            enabled: self.config.enabled,
+            strategy: self.config.strategy,
+            proxy_url: proxy_url.into(),
+            proxy_key: self.config.proxy_key.clone(),
+            current_account_id: self.current_id.clone(),
+            accounts: self
+                .config
+                .accounts
+                .iter()
+                .map(|account| self.account_view(account, now_ms))
+                .collect(),
+            updated_at: util::iso_now(),
+        }
+    }
+
+    fn account_view(&self, account: &ZcodePoolAccount, now_ms: i64) -> ZcodeAccountView {
+        let quota = self.quotas.get(&account.id).cloned().unwrap_or_default();
+        let cooldown = self
+            .cooldowns
+            .get(&account.id)
+            .copied()
+            .filter(|until| *until > now_ms);
+        let status = if !account.enabled {
+            "disabled"
+        } else if account.api_key.trim().is_empty() {
+            "unconfigured"
+        } else if subscription_expired(account, now_ms) {
+            "expired"
+        } else if cooldown.is_some() {
+            "cooldown"
+        } else if quota.exhausted() {
+            "exhausted"
+        } else if quota.error.is_some() {
+            "error"
+        } else if quota.updated_at.is_none() {
+            "pending"
+        } else {
+            "ready"
+        };
+        ZcodeAccountView {
+            id: account.id.clone(),
+            label: account.label.clone(),
+            host: account.host,
+            enabled: account.enabled,
+            has_key: !account.api_key.trim().is_empty(),
+            subscription_expires_at: account.subscription_expires_at.clone(),
+            status: status.to_string(),
+            last_used_at: self
+                .last_used
+                .get(&account.id)
+                .map(|ms| util::iso_from_millis(*ms)),
+            cooldown_until: cooldown.map(util::iso_from_millis),
+            quota,
+        }
+    }
+}
+
+fn empty_to_none(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn max_remaining(
+    quotas: &HashMap<String, ZcodeQuota>,
+    candidates: &[ZcodePoolAccount],
+) -> Option<ZcodePoolAccount> {
+    candidates
+        .iter()
+        .max_by(|a, b| quota_remaining(quotas, a).total_cmp(&quota_remaining(quotas, b)))
+        .cloned()
+}
+
+fn drain_or_max(
+    quotas: &HashMap<String, ZcodeQuota>,
+    candidates: &[ZcodePoolAccount],
+    min_five_remaining: f32,
+) -> Option<ZcodePoolAccount> {
+    let mut drain: Vec<ZcodePoolAccount> = candidates
+        .iter()
+        .filter(|account| quota_five_remaining(quotas, account) >= min_five_remaining)
+        .cloned()
+        .collect();
+    drain.sort_by(|a, b| {
+        quota_reset_ms(quotas, a)
+            .unwrap_or(i64::MAX)
+            .cmp(&quota_reset_ms(quotas, b).unwrap_or(i64::MAX))
+            .then_with(|| quota_remaining(quotas, b).total_cmp(&quota_remaining(quotas, a)))
+    });
+    drain
+        .into_iter()
+        .next()
+        .or_else(|| max_remaining(quotas, candidates))
+}
+
+fn quota_remaining(quotas: &HashMap<String, ZcodeQuota>, account: &ZcodePoolAccount) -> f32 {
+    quotas
+        .get(&account.id)
+        .map(ZcodeQuota::min_remaining)
+        .unwrap_or(100.0)
+}
+
+fn quota_five_remaining(quotas: &HashMap<String, ZcodeQuota>, account: &ZcodePoolAccount) -> f32 {
+    quotas
+        .get(&account.id)
+        .map(ZcodeQuota::five_remaining)
+        .unwrap_or(100.0)
+}
+
+fn quota_reset_ms(quotas: &HashMap<String, ZcodeQuota>, account: &ZcodePoolAccount) -> Option<i64> {
+    quotas.get(&account.id).and_then(ZcodeQuota::five_reset_ms)
+}
+
+fn subscription_expired(account: &ZcodePoolAccount, now_ms: i64) -> bool {
+    account
+        .subscription_expires_at
+        .as_deref()
+        .and_then(parse_expiry_ms)
+        .map(|expires| now_ms > expires)
+        .unwrap_or(false)
+}
+
+fn parse_expiry_ms(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    if let Ok(value) = DateTime::parse_from_rfc3339(raw) {
+        return Some(value.timestamp_millis());
+    }
+    let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
+    Some(date.and_hms_opt(23, 59, 59)?.and_utc().timestamp_millis())
+}
+
+fn parse_iso_ms(raw: &str) -> Option<i64> {
+    DateTime::parse_from_rfc3339(raw.trim())
+        .ok()
+        .map(|value| value.timestamp_millis())
+}
+
+pub async fn refresh_quotas(
+    client: &Client,
+    accounts: &[ZcodePoolAccount],
+) -> Vec<(String, ZcodeQuota)> {
+    let requests = accounts
+        .iter()
+        .map(|account| async move { (account.id.clone(), fetch_quota(client, account).await) });
+    join_all(requests).await
+}
+
+async fn fetch_quota(client: &Client, account: &ZcodePoolAccount) -> ZcodeQuota {
+    let mut quota = ZcodeQuota {
+        updated_at: Some(util::iso_now()),
+        ..ZcodeQuota::default()
+    };
+    let url = format!("{}{}", account.host.base_url(), QUOTA_PATH);
+    let response = client
+        .get(url)
+        .header("authorization", account.api_key.trim())
+        .timeout(QUOTA_REQUEST_TIMEOUT)
+        .send()
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            quota.error = Some(format!("额度请求失败：{error}"));
+            return quota;
+        }
+    };
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        quota.error = Some(format!(
+            "额度接口返回 {}：{}",
+            status.as_u16(),
+            util::truncate_chars(&text, 180)
+        ));
+        return quota;
+    }
+    let value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            quota.error = Some(format!("额度响应不是 JSON：{error}"));
+            return quota;
+        }
+    };
+    if value.get("success").and_then(Value::as_bool) == Some(false) {
+        quota.error = Some(
+            value
+                .get("msg")
+                .and_then(Value::as_str)
+                .unwrap_or("额度接口返回失败")
+                .to_string(),
+        );
+        return quota;
+    }
+    let Some(data) = value.get("data") else {
+        quota.error = Some("额度响应缺少 data".to_string());
+        return quota;
+    };
+    let mut parsed = parse_quota_data(data);
+    parsed.updated_at = quota.updated_at;
+    parsed
+}
+
+fn parse_quota_data(data: &Value) -> ZcodeQuota {
+    let mut quota = ZcodeQuota::default();
+    let Some(limits) = data.get("limits").and_then(Value::as_array) else {
+        quota.error = Some("额度响应缺少 limits".to_string());
+        return quota;
+    };
+    quota.plan_level = data
+        .get("level")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    for limit in limits {
+        let kind = limit
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let unit = limit
+            .get("unit")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+        let number = limit
+            .get("number")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+        if kind == "TOKENS_LIMIT" && unit == 3 && number == 5 {
+            quota.five_hour_used_pct = percentage(limit);
+            quota.five_hour_resets_at = next_reset(limit);
+        } else if kind == "TOKENS_LIMIT" && unit == 6 && number == 1 {
+            quota.weekly_used_pct = percentage(limit);
+            quota.weekly_resets_at = next_reset(limit);
+        } else if kind == "TIME_LIMIT" && unit == 5 && number == 1 {
+            quota.tool_used_pct = percentage(limit);
+            quota.tool_remaining = limit
+                .get("remaining")
+                .and_then(Value::as_f64)
+                .map(|value| value as f32);
+        }
+    }
+    if quota.five_hour_used_pct.is_none() && quota.weekly_used_pct.is_none() {
+        quota.error = Some("额度响应中没有 5 小时/周额度项".to_string());
+    }
+    quota
+}
+
+fn percentage(value: &Value) -> Option<f32> {
+    value
+        .get("percentage")
+        .and_then(Value::as_f64)
+        .map(|value| (value.clamp(0.0, 100.0) as f32 * 10.0).round() / 10.0)
+}
+
+fn next_reset(value: &Value) -> Option<String> {
+    value
+        .get("nextResetTime")
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0)
+        .map(util::iso_from_millis)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn account(id: &str, host: ZcodePoolHost) -> ZcodePoolAccount {
+        ZcodePoolAccount {
+            id: id.to_string(),
+            label: id.to_string(),
+            host,
+            api_key: "test-key".to_string(),
+            subscription_expires_at: None,
+            enabled: true,
+        }
+    }
+
+    fn pool_with(accounts: Vec<ZcodePoolAccount>) -> ZcodePool {
+        ZcodePool {
+            config: ZcodePoolConfig {
+                enabled: true,
+                accounts,
+                ..ZcodePoolConfig::default()
+            },
+            ..ZcodePool::default()
+        }
+    }
+
+    fn quota(five: f32, five_reset: i64, weekly: f32) -> ZcodeQuota {
+        ZcodeQuota {
+            five_hour_used_pct: Some(five),
+            five_hour_remaining_pct: Some(100.0 - five),
+            five_hour_resets_at: Some(util::iso_from_millis(five_reset)),
+            weekly_used_pct: Some(weekly),
+            weekly_remaining_pct: Some(100.0 - weekly),
+            updated_at: Some(util::iso_now()),
+            ..ZcodeQuota::default()
+        }
+    }
+
+    #[test]
+    fn parses_official_quota_payload() {
+        let value = json!({
+            "code": 200,
+            "success": true,
+            "data": {
+                "level": "max",
+                "limits": [
+                    {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 42, "nextResetTime": 1778753640304_i64},
+                    {"type": "TOKENS_LIMIT", "unit": 6, "number": 1, "percentage": 78, "nextResetTime": 1781345721976_i64},
+                    {"type": "TIME_LIMIT", "unit": 5, "number": 1, "usage": 100, "remaining": 25, "percentage": 75}
+                ]
+            }
+        });
+        let quota = parse_quota_data(&value["data"]);
+        assert_eq!(quota.five_hour_used_pct, Some(42.0));
+        assert_eq!(quota.weekly_used_pct, Some(78.0));
+        assert_eq!(quota.plan_level.as_deref(), Some("max"));
+        assert_eq!(quota.tool_remaining, Some(25.0));
+        assert!(quota.five_hour_resets_at.is_some());
+    }
+
+    #[test]
+    fn smart_strategy_sticks_and_drains_near_reset() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![
+            account("a", ZcodePoolHost::Bigmodel),
+            account("b", ZcodePoolHost::Bigmodel),
+        ]);
+        pool.apply_quota("a", quota(10.0, now + 30 * 60_000, 20.0));
+        pool.apply_quota("b", quota(50.0, now + 60 * 60_000, 30.0));
+        let first = pool.pick(now).unwrap();
+        assert_eq!(first.id, "a");
+        // A is current and above the 20% safety floor, so keep using it.
+        let second = pool.pick(now).unwrap();
+        assert_eq!(second.id, "a");
+    }
+
+    #[test]
+    fn drain_strategy_prefers_earliest_reset() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![
+            account("slow", ZcodePoolHost::Bigmodel),
+            account("soon", ZcodePoolHost::Bigmodel),
+        ]);
+        pool.apply_quota("slow", quota(20.0, now + 3 * 60 * 60_000, 20.0));
+        pool.apply_quota("soon", quota(50.0, now + 15 * 60_000, 30.0));
+        pool.set_strategy(ZcodePoolStrategy::Drain);
+        assert_eq!(pool.pick(now).unwrap().id, "soon");
+    }
+
+    #[test]
+    fn skips_exhausted_accounts() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![
+            account("done", ZcodePoolHost::Bigmodel),
+            account("ready", ZcodePoolHost::Bigmodel),
+        ]);
+        pool.apply_quota("done", quota(100.0, now + 60_000, 20.0));
+        pool.apply_quota("ready", quota(45.0, now + 60 * 60_000, 10.0));
+        assert_eq!(pool.pick(now).unwrap().id, "ready");
+    }
+
+    #[test]
+    fn parses_subscription_expiry() {
+        assert!(parse_expiry_ms("2027-01-31").is_some());
+        assert!(parse_expiry_ms("2027-01-31T23:59:59+08:00").is_some());
+        assert!(parse_expiry_ms("not-a-date").is_none());
+    }
+}
+
+/// Background quota polling. The first refresh is intentionally delayed so a
+/// cold app start is not blocked, and network work runs off the widget loop.
+pub async fn run(shared: crate::state::SharedState) {
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    loop {
+        let due = {
+            let inner = shared.inner.lock().await;
+            inner.zcode_pool.refresh_due()
+        };
+        if due {
+            shared.refresh_zcode_pool().await;
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+    }
+}
+
+#[test]
+fn upserts_edits_and_deletes_accounts_without_losing_keys() {
+    let mut pool = ZcodePool::default();
+    pool.upsert(ZcodeAccountInput {
+        id: None,
+        label: "Max 1".to_string(),
+        host: ZcodePoolHost::Bigmodel,
+        api_key: Some("id.secret".to_string()),
+        subscription_expires_at: Some("2027-06-30".to_string()),
+        enabled: Some(true),
+    })
+    .unwrap();
+    let id = pool.config.accounts[0].id.clone();
+    pool.upsert(ZcodeAccountInput {
+        id: Some(id.clone()),
+        label: "Max 1 edited".to_string(),
+        host: ZcodePoolHost::Bigmodel,
+        api_key: None,
+        subscription_expires_at: Some("2027-07-01".to_string()),
+        enabled: Some(false),
+    })
+    .unwrap();
+    assert_eq!(pool.config.accounts[0].label, "Max 1 edited");
+    assert_eq!(pool.config.accounts[0].api_key, "id.secret");
+    assert!(!pool.config.accounts[0].enabled);
+    assert!(pool.delete(&id));
+    assert!(pool.config.accounts.is_empty());
+}

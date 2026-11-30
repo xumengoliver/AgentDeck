@@ -10,14 +10,15 @@ import {
   Loader2,
   RefreshCw,
   ShieldAlert,
+  Wallet,
   X
 } from "lucide-react";
-import type { Agent, Approval, DashboardSnapshot, QuotaWindow } from "../types";
+import type { Agent, Approval, DashboardSnapshot, QuotaWindow, ZcodeAccountView, ZcodePoolSnapshot } from "../types";
 import { deck, isTauriRuntime } from "../lib/deckClient";
 import { activeAgentsForWidget, groupAgents, type AgentGroup } from "../lib/agents";
 import { dockSideForBounds, type DockSide } from "../lib/dock";
 import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
-import { cn, relativeTime, riskLabel } from "../lib/format";
+import { cn, relativeTime, resetCountdown, riskLabel } from "../lib/format";
 import { quotaTinyText } from "../lib/quotas";
 import { findQuotaAlerts, type QuotaAlert } from "../lib/quotaAlerts";
 import { AgentDeckLogo } from "../components/AgentDeckLogo";
@@ -128,6 +129,7 @@ export function WidgetApp() {
   const [side, setSide] = useState<DockSide>(loadSide);
   const [expanded, setExpanded] = useState(isPreview() && !previewCollapsed);
   const [focusGroupId, setFocusGroupId] = useState<string | null>(null);
+  const [focusPool, setFocusPool] = useState(false);
   const [busyApproval, setBusyApproval] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [quotaBannerOpen, setQuotaBannerOpen] = useState(false);
@@ -281,6 +283,13 @@ export function WidgetApp() {
     [snapshot?.agents]
   );
   const groups = useMemo(() => groupAgents(widgetAgents), [widgetAgents]);
+  const pool = snapshot?.zcodePool;
+  const poolAccounts = pool?.accounts.filter((account) => account.enabled) ?? [];
+  const poolCurrent =
+    pool?.accounts.find((account) => account.id === pool.currentAccountId) ??
+    pool?.accounts.find((account) => account.status === "ready") ??
+    pool?.accounts[0] ??
+    null;
   const subagentCount = widgetAgents.filter((agent) => agent.isSubagent).length;
   const active = widgetAgents.filter(
     (agent) => agent.status === "working" || agent.status === "approval"
@@ -620,7 +629,9 @@ export function WidgetApp() {
         )}
 
         <div className="widget-body-scroll">
-          {focusGroup ? (
+          {focusPool && pool ? (
+            <WidgetPool pool={pool} onBack={() => setFocusPool(false)} />
+          ) : focusGroup ? (
             <WidgetFocus
               group={focusGroup}
               pending={pending}
@@ -628,6 +639,29 @@ export function WidgetApp() {
             />
           ) : (
             <>
+              {pool && pool.enabled && poolAccounts.length > 0 && (
+                <button
+                  type="button"
+                  className="widget-pool-strip"
+                  onClick={() => setFocusPool(true)}
+                  title={poolAccounts
+                    .map((account) => {
+                      const five = account.quota.fiveHourRemainingPct;
+                      const weekly = account.quota.weeklyRemainingPct;
+                      return `${account.label} · 5h ${five == null ? "—" : `${Math.round(five)}%`} · 周 ${weekly == null ? "—" : `${Math.round(weekly)}%`} · ${resetCountdown(account.quota.fiveHourResetsAt)} · ${poolExpiry(account.subscriptionExpiresAt)}`;
+                    })
+                    .join("\n")}
+                >
+                  <span className="widget-pool-icon">
+                    <Wallet size={12} />
+                  </span>
+                  <span className="widget-pool-strip-main">
+                    <span className="widget-pool-strip-title">账号池 · {poolCurrent?.label ?? "未选择"}</span>
+                    <span className="widget-pool-strip-meta">{poolSummary(poolCurrent)}</span>
+                  </span>
+                  <ChevronRight size={12} className="widget-pool-chevron" />
+                </button>
+              )}
               <div className="widget-section-head">
                 <span>Agent 进度</span>
                 <span className="widget-section-hint">
@@ -749,6 +783,90 @@ function WidgetAgentCard({
       )}
       {children.length > 0 && <ChevronRight size={12} className="widget-agent-chevron" />}
     </button>
+  );
+}
+
+function poolSummary(account: ZcodeAccountView | null): string {
+  if (!account) return "查看账号额度与重置时间";
+  const five = account.quota.fiveHourRemainingPct;
+  const weekly = account.quota.weeklyRemainingPct;
+  const fiveText = five == null ? "—" : `${Math.round(five)}%`;
+  const weeklyText = weekly == null ? "—" : `${Math.round(weekly)}%`;
+  return `5h 余 ${fiveText} · 周余 ${weeklyText}`;
+}
+
+function poolStatusLabel(status: string): string {
+  return (
+    {
+      ready: "可用",
+      pending: "待刷新",
+      error: "异常",
+      cooldown: "冷却中",
+      exhausted: "已用尽",
+      expired: "已到期",
+      disabled: "停用",
+      unconfigured: "缺 Key"
+    }[status] ?? status
+  );
+}
+
+function poolExpiry(value?: string | null): string {
+  if (!value) return "到期未设置";
+  const stamp = Date.parse(value);
+  if (Number.isNaN(stamp)) return value;
+  const days = Math.ceil((stamp - Date.now()) / 86_400_000);
+  if (days < 0) return "订阅已到期";
+  return `${value.slice(0, 10)} 到期 · ${days} 天`;
+}
+
+function WidgetPool({ pool, onBack }: { pool: ZcodePoolSnapshot; onBack: () => void }) {
+  return (
+    <div className="widget-pool-view">
+      <div className="widget-pool-view-head">
+        <button type="button" className="widget-icon-button" onClick={onBack} title="返回">
+          <ChevronLeft size={14} />
+        </button>
+        <Wallet size={13} />
+        <span className="widget-pool-view-title">ZCode 账号池</span>
+        <span className="widget-pool-view-count">{pool.accounts.length}</span>
+      </div>
+      <div className="widget-pool-accounts">
+        {pool.accounts.map((account) => {
+          const current = account.id === pool.currentAccountId;
+          const five = account.quota.fiveHourRemainingPct;
+          const weekly = account.quota.weeklyRemainingPct;
+          return (
+            <article key={account.id} className={cn("widget-pool-account", current && "is-current")}>
+              <div className="widget-pool-account-head">
+                <strong>{account.label}</strong>
+                {current && <span className="widget-pool-current">当前</span>}
+                <span className={cn("widget-pool-status", `status-${account.status}`)}>
+                  {poolStatusLabel(account.status)}
+                </span>
+              </div>
+              <div className="widget-pool-metrics">
+                <div>
+                  <span>5h 余额</span>
+                  <strong>{five == null ? "—" : `${Math.round(five)}%`}</strong>
+                  <small>{resetCountdown(account.quota.fiveHourResetsAt) || "重置未知"}</small>
+                </div>
+                <div>
+                  <span>周余额</span>
+                  <strong>{weekly == null ? "—" : `${Math.round(weekly)}%`}</strong>
+                  <small>{resetCountdown(account.quota.weeklyResetsAt) || "重置未知"}</small>
+                </div>
+              </div>
+              <div className="widget-pool-account-foot">
+                <span>{account.quota.planLevel ? account.quota.planLevel.toUpperCase() : account.host}</span>
+                <span>{poolExpiry(account.subscriptionExpiresAt)}</span>
+              </div>
+              {account.quota.error && <span className="widget-pool-error">{account.quota.error}</span>}
+            </article>
+          );
+        })}
+        {pool.accounts.length === 0 && <span className="widget-focus-empty">还没有配置账号</span>}
+      </div>
+    </div>
   );
 }
 

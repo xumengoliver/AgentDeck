@@ -172,6 +172,65 @@ export interface ServerInfo {
   uptimeSec: number;
 }
 
+
+export type ZcodePoolHost = "bigmodel" | "zai";
+export type ZcodePoolStrategy = "smart" | "sticky" | "drain";
+export type ZcodeAccountStatus =
+  | "ready"
+  | "pending"
+  | "error"
+  | "cooldown"
+  | "exhausted"
+  | "expired"
+  | "disabled"
+  | "unconfigured";
+
+export interface ZcodeQuotaView {
+  fiveHourUsedPct?: number;
+  fiveHourResetsAt?: string;
+  fiveHourRemainingPct?: number;
+  weeklyUsedPct?: number;
+  weeklyResetsAt?: string;
+  weeklyRemainingPct?: number;
+  toolUsedPct?: number;
+  toolRemaining?: number;
+  planLevel?: string;
+  updatedAt?: string;
+  error?: string;
+}
+
+export interface ZcodeAccountView {
+  id: string;
+  label: string;
+  host: ZcodePoolHost;
+  enabled: boolean;
+  hasKey: boolean;
+  subscriptionExpiresAt?: string | null;
+  status: ZcodeAccountStatus;
+  lastUsedAt?: string | null;
+  cooldownUntil?: string | null;
+  quota: ZcodeQuotaView;
+}
+
+export interface ZcodePoolSnapshot {
+  enabled: boolean;
+  strategy: ZcodePoolStrategy;
+  proxyUrl: string;
+  proxyKey: string;
+  currentAccountId?: string | null;
+  accounts: ZcodeAccountView[];
+  updatedAt: string;
+}
+
+export interface ZcodeAccountInput {
+  id?: string | null;
+  label: string;
+  host: ZcodePoolHost;
+  apiKey?: string | null;
+  subscriptionExpiresAt?: string | null;
+  enabled?: boolean;
+}
+
 export interface DashboardSnapshot {
   agents: Agent[];
   events: DeckEvent[];
@@ -179,6 +238,7 @@ export interface DashboardSnapshot {
   integrations: Integration[];
   settings: DeckSettings;
   server: ServerInfo;
+  zcodePool?: ZcodePoolSnapshot;
   updatedAt: string;
   demo: boolean;
 }

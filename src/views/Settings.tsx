@@ -20,6 +20,7 @@ import type { DashboardSnapshot, DeckSettings } from "../types";
 import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
+import { ZcodePoolSettings } from "../components/ZcodePoolSettings";
 
 function Toggle({
   checked,
@@ -76,6 +77,7 @@ interface SettingsProps {
   onOpenPath: (path: string) => void;
   onClearEvents: () => void;
   onToast: (message: string) => void;
+  onRefresh: () => Promise<void>;
 }
 
 export function Settings({
@@ -84,7 +86,8 @@ export function Settings({
   onToggleDemo,
   onOpenPath,
   onClearEvents,
-  onToast
+  onToast,
+  onRefresh
 }: SettingsProps) {
   const workspaceAgent = primaryWorkspaceAgent(snapshot.agents);
   const [form, setForm] = useState<DeckSettings>({ ...snapshot.settings, demoMode: snapshot.demo });
@@ -247,6 +250,12 @@ export function Settings({
               </div>
             </SettingRow>
           </section>
+
+          <ZcodePoolSettings
+            pool={snapshot.zcodePool}
+            onRefresh={onRefresh}
+            onToast={onToast}
+          />
 
           <section className="settings-card">
             <div className="settings-card-head">

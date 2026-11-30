@@ -201,3 +201,89 @@ pub async fn quit_app(state: State<'_, SharedState>) -> Result<(), String> {
     state.app.exit(0);
     Ok(())
 }
+
+#[tauri::command]
+pub async fn save_zcode_account(
+    state: State<'_, SharedState>,
+    account: crate::zcode_pool::ZcodeAccountInput,
+) -> Result<ControlResult, String> {
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        if let Err(error) = inner.zcode_pool.upsert(account) {
+            return Ok(ControlResult::err(error));
+        }
+        if let Err(error) = inner.zcode_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.refresh_zcode_pool().await;
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("账号已保存"))
+}
+
+#[tauri::command]
+pub async fn delete_zcode_account(
+    state: State<'_, SharedState>,
+    id: String,
+) -> Result<ControlResult, String> {
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        if !inner.zcode_pool.delete(&id) {
+            return Ok(ControlResult::err("账号不存在"));
+        }
+        if let Err(error) = inner.zcode_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("账号已删除"))
+}
+
+#[tauri::command]
+pub async fn set_zcode_pool_enabled(
+    state: State<'_, SharedState>,
+    enabled: bool,
+) -> Result<ControlResult, String> {
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.zcode_pool.set_enabled(enabled);
+        if let Err(error) = inner.zcode_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    if enabled {
+        state.refresh_zcode_pool().await;
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(if enabled {
+        "ZCode 账号池已启用"
+    } else {
+        "ZCode 账号池已停用"
+    }))
+}
+
+#[tauri::command]
+pub async fn set_zcode_pool_strategy(
+    state: State<'_, SharedState>,
+    strategy: crate::zcode_pool::ZcodePoolStrategy,
+) -> Result<ControlResult, String> {
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.zcode_pool.set_strategy(strategy);
+        if let Err(error) = inner.zcode_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("账号切换策略已更新"))
+}
+
+#[tauri::command]
+pub async fn refresh_zcode_pool(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    state.refresh_zcode_pool().await;
+    Ok(ControlResult::ok("账号额度已刷新"))
+}

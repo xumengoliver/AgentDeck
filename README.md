@@ -204,6 +204,56 @@ pnpm desktop:build  # 构建当前平台安装包
 
 ---
 
+## ZCode 账号池（实验性）
+
+ZCode 官方同一时间只保留一个登录身份。AgentDeck 提供另一种用法：把多个 BigModel Coding Plan API Key 配置成账号池，通过一个本地 Anthropic 兼容代理接收 ZCode 请求，ZCode 不需要退出登录，会话也不会中断。
+
+### 配置步骤
+
+1. 为每个 BigModel 账号创建一个 **Coding Plan API Key**（完整 `<id>.<secret>`）。
+2. 打开 AgentDeck → 设置 → **ZCode 账号池**，启用账号池并添加账号；订阅到期日可手动填写（额度接口不返回订阅到期时间）。
+3. 复制面板里的 **Base URL** 与 **代理 API Key**。
+4. 在 ZCode → 设置 → 模型设置 → 添加供应商 → **创建自定义供应商**：
+   - API 格式：`Anthropic Messages`
+   - Base URL：`http://127.0.0.1:47823/zcode-pool`
+   - API Key：AgentDeck 面板里的代理 Key
+   - 模型：`GLM-5.4`、`GLM-5.3-Flash`（按你的套餐可用模型填写）
+5. 在 ZCode 中选择这个自定义供应商。之后的新请求会自动走账号池。
+
+![ZCode 账号池设置](docs/screenshots/settings-pool.png)
+
+
+### 额度与切换策略
+
+AgentDeck 使用 BigModel 官方接口读取每个 Key 的 5 小时池、每周池、重置时间和套餐等级：
+
+```http
+GET https://open.bigmodel.cn/api/monitor/usage/quota/limit
+authorization: <完整 API Key>
+```
+
+- `TOKENS_LIMIT + unit=3 + number=5` → 5 小时额度
+- `TOKENS_LIMIT + unit=6 + number=1` → 每周额度
+- `nextResetTime` → 下次重置时间
+
+| 策略 | 行为 | 适用 |
+| --- | --- | --- |
+| 智能（默认） | 当前账号余量 ≥20% 时保持粘性；需要切换时，优先选 5 小时窗口最早重置且 5 小时余量 ≥25% 的账号，其次选总余量最大的账号 | 日常使用，减少切换和额度过期浪费 |
+| 粘性 | 持续使用当前账号，直到额度用尽 / 冷却 / 到期才切换 | 长任务、希望减少切换 |
+| 清仓 | 优先使用 5 小时窗口最早重置且仍有 ≥10% 余量的账号 | 最大化消耗即将重置的额度 |
+
+![账号池余额、重置与订阅到期](docs/screenshots/widget-pool.png)
+
+“最高利用率”和“最小切换”无法同时严格保证：任务长度、额度消耗速度和重置时间都是动态的，以上是可解释的启发式策略。代理只在**请求边界**切号；如果流式响应已经开始输出后才遇到额度错误，当前轮无法撤回已输出内容，下一轮会自动切换。
+
+### 安全与边界
+
+- API Key 只保存在本机 `~/.agentdeck/zcode-pool.json`，文件权限 `0600`；不会上传到网络。
+- 本地代理只监听回环地址，并要求代理 API Key；真实 Coding Plan Key 只注入到上游请求，不返回给 ZCode。
+- 额度接口和自定义供应商行为可能随 ZCode / BigModel 版本变化；账号池标记为实验性。
+- 自动轮换多个订阅账号时，请自行确认 BigModel / Z.ai 的套餐与公平使用条款。
+- 如果你在 ZCode 中还需要使用官方 OAuth 登录，两个供应商可以并存；账号池是独立的自定义供应商。
+
 ## 数据来源与持久化
 
 AgentDeck **不保存自己的任务/会话数据库**，也不复制 Agent 的完整历史。
@@ -338,7 +388,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 
 ## 测试与验证
 
-- Rust：`cargo test --lib` → **51 passed**（适配器解析、子智能体父子关系、额度解析、审批/通知、状态机、安装器）
+- Rust：`cargo test --lib` → **57 passed**（适配器解析、子智能体父子关系、额度解析、审批/通知、账号池策略、状态机、安装器）
 - 前端：`pnpm test` → **25 passed**；`pnpm typecheck`、`pnpm build` 通过
 - macOS 生产构建实测：
   - 启动默认只出现 18×150 的竖向贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）

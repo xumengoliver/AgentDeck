@@ -4,7 +4,9 @@ import type {
   ControlResult,
   DashboardSnapshot,
   DeckSettings,
-  Integration
+  Integration,
+  ZcodeAccountInput,
+  ZcodePoolStrategy
 } from "../types";
 import { demoSnapshot } from "../demo/demoSnapshot";
 
@@ -270,6 +272,41 @@ class DeckClient {
     }
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("resolve_approval", { decision });
+  }
+
+  async saveZcodeAccount(account: ZcodeAccountInput): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能保存账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("save_zcode_account", { account });
+  }
+
+  async deleteZcodeAccount(id: string): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能删除账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("delete_zcode_account", { id });
+  }
+
+  async setZcodePoolEnabled(enabled: boolean): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能切换账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("set_zcode_pool_enabled", { enabled });
+  }
+
+  async setZcodePoolStrategy(strategy: ZcodePoolStrategy): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能切换账号池策略" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("set_zcode_pool_strategy", { strategy });
+  }
+
+  async refreshZcodePool(): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式没有账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("refresh_zcode_pool");
   }
 
   async saveSettings(settings: DeckSettings): Promise<ControlResult> {

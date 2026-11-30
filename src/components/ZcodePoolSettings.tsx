@@ -1,0 +1,373 @@
+import { useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  Clock3,
+  Copy,
+  KeyRound,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Wallet,
+  X
+} from "lucide-react";
+import type {
+  ZcodeAccountInput,
+  ZcodeAccountView,
+  ZcodePoolSnapshot,
+  ZcodePoolStrategy
+} from "../types";
+import { copyToClipboard, deck } from "../lib/deckClient";
+import { cn } from "../lib/format";
+import "./ZcodePoolSettings.css";
+
+interface ZcodePoolSettingsProps {
+  pool?: ZcodePoolSnapshot;
+  onRefresh: () => Promise<void>;
+  onToast: (message: string) => void;
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  ready: "可用",
+  pending: "待刷新",
+  error: "额度异常",
+  cooldown: "冷却中",
+  exhausted: "额度用尽",
+  expired: "订阅到期",
+  disabled: "已停用",
+  unconfigured: "缺少 Key"
+};
+
+const HOST_LABEL = { bigmodel: "BigModel", zai: "Z.ai" } as const;
+
+function emptyForm(): ZcodeAccountInput {
+  return {
+    label: "",
+    host: "bigmodel",
+    apiKey: "",
+    subscriptionExpiresAt: "",
+    enabled: true
+  };
+}
+
+function pct(value?: number): string {
+  if (value === undefined || value === null || Number.isNaN(value)) return "—";
+  return `${Math.round(value)}%`;
+}
+
+function relativeReset(value?: string | null): string {
+  if (!value) return "重置时间未知";
+  const stamp = Date.parse(value);
+  if (Number.isNaN(stamp)) return "重置时间未知";
+  const delta = stamp - Date.now();
+  if (delta <= 0) return "即将重置";
+  const minutes = Math.ceil(delta / 60_000);
+  if (minutes < 60) return `${minutes} 分钟后重置`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours < 24) return rest > 0 ? `${hours} 小时 ${rest} 分后重置` : `${hours} 小时后重置`;
+  const days = Math.floor(hours / 24);
+  return `${days} 天 ${hours % 24} 小时后重置`;
+}
+
+function expiryLabel(value?: string | null): string {
+  if (!value) return "订阅到期未设置";
+  const stamp = Date.parse(value);
+  if (Number.isNaN(stamp)) return value;
+  const days = Math.ceil((stamp - Date.now()) / 86_400_000);
+  if (days < 0) return `已于 ${value.slice(0, 10)} 到期`;
+  if (days === 0) return "今天到期";
+  return `${value.slice(0, 10)} 到期 · ${days} 天`;
+}
+
+function AccountCard({
+  account,
+  onEdit,
+  onDelete
+}: {
+  account: ZcodeAccountView;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const quota = account.quota;
+  return (
+    <article className={cn("pool-account-card", `status-${account.status}`)}>
+      <div className="pool-account-head">
+        <span className="pool-account-badge">{HOST_LABEL[account.host]}</span>
+        <strong>{account.label}</strong>
+        <span className={cn("pool-status-pill", `status-${account.status}`)}>
+          {STATUS_LABEL[account.status] ?? account.status}
+        </span>
+        <span className="pool-account-spacer" />
+        <button type="button" className="pool-icon-button" onClick={onEdit} title="编辑账号">
+          <Pencil size={13} />
+        </button>
+        <button type="button" className="pool-icon-button danger" onClick={onDelete} title="删除账号">
+          <Trash2 size={13} />
+        </button>
+      </div>
+      <div className="pool-metrics">
+        <div>
+          <span>5h 剩余</span>
+          <strong>{pct(quota.fiveHourRemainingPct)}</strong>
+          <small>{relativeReset(quota.fiveHourResetsAt)}</small>
+        </div>
+        <div>
+          <span>周剩余</span>
+          <strong>{pct(quota.weeklyRemainingPct)}</strong>
+          <small>{relativeReset(quota.weeklyResetsAt)}</small>
+        </div>
+        <div>
+          <span>订阅</span>
+          <strong>{quota.planLevel?.toUpperCase() ?? "—"}</strong>
+          <small>{expiryLabel(account.subscriptionExpiresAt)}</small>
+        </div>
+      </div>
+      {quota.error && <p className="pool-account-error">{quota.error}</p>}
+    </article>
+  );
+}
+
+export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSettingsProps) {
+  const [editing, setEditing] = useState<ZcodeAccountInput | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [showKey, setShowKey] = useState(false);
+
+  if (!pool) {
+    return (
+      <section className="settings-card zcode-pool-card">
+        <div className="settings-card-head">
+          <span className="settings-card-icon">
+            <Wallet size={16} />
+          </span>
+          <div>
+            <h2>ZCode 账号池</h2>
+            <p>多账号自动切换</p>
+          </div>
+        </div>
+        <p className="zcode-pool-empty">演示模式不读取本机账号池；切换到实时数据后可配置 API Key 账号。</p>
+      </section>
+    );
+  }
+
+  const act = async (task: () => Promise<{ ok: boolean; message: string }>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await task();
+      onToast(result.message);
+      if (result.ok) await onRefresh();
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveAccount = async () => {
+    if (!editing) return;
+    await act(async () => {
+      const result = await deck.saveZcodeAccount(editing);
+      if (result.ok) setEditing(null);
+      return result;
+    });
+  };
+
+  const removeAccount = async (account: ZcodeAccountView) => {
+    if (!window.confirm(`删除账号「${account.label}」？`)) return;
+    await act(() => deck.deleteZcodeAccount(account.id));
+  };
+
+  const copy = async (value: string, label: string) => {
+    await copyToClipboard(value);
+    onToast(`已复制${label}`);
+  };
+
+  return (
+    <section className="settings-card zcode-pool-card">
+      <div className="settings-card-head zcode-pool-head">
+        <span className="settings-card-icon">
+          <Wallet size={16} />
+        </span>
+        <div>
+          <h2>ZCode 账号池</h2>
+          <p>国内 BigModel Coding Plan · 自动额度路由</p>
+        </div>
+        <span className="pool-head-actions">
+          <button
+            type="button"
+            className={cn("pool-enable-pill", pool.enabled && "is-on")}
+            onClick={() => void act(() => deck.setZcodePoolEnabled(!pool.enabled))}
+            disabled={busy}
+          >
+            <span />
+            {pool.enabled ? "已启用" : "已停用"}
+          </button>
+          <button
+            type="button"
+            className="button button-quiet pool-refresh"
+            onClick={() => void act(() => deck.refreshZcodePool())}
+            disabled={busy}
+          >
+            <RefreshCw size={13} className={busy ? "spin" : undefined} /> 刷新额度
+          </button>
+        </span>
+      </div>
+
+      <div className="pool-strategy-row">
+        <label htmlFor="pool-strategy">切换策略</label>
+        <div className="pool-select-wrap">
+          <select
+            id="pool-strategy"
+            value={pool.strategy}
+            onChange={(event) =>
+              void act(() => deck.setZcodePoolStrategy(event.target.value as ZcodePoolStrategy))
+            }
+            disabled={busy}
+          >
+            <option value="smart">智能：粘性 + 优先消耗将重置额度</option>
+            <option value="sticky">粘性：当前账号用尽再切换</option>
+            <option value="drain">清仓：优先使用最早重置的账号</option>
+          </select>
+          <ChevronDown size={13} />
+        </div>
+        <p>
+          智能策略会在当前账号低于安全余量时，优先切到 5 小时窗口最早重置且有足够余量的账号，减少额度过期浪费。
+        </p>
+      </div>
+
+      <div className="pool-account-list">
+        {pool.accounts.map((account) => (
+          <AccountCard
+            key={account.id}
+            account={account}
+            onEdit={() =>
+              setEditing({
+                id: account.id,
+                label: account.label,
+                host: account.host,
+                apiKey: "",
+                subscriptionExpiresAt: account.subscriptionExpiresAt ?? "",
+                enabled: account.enabled
+              })
+            }
+            onDelete={() => void removeAccount(account)}
+          />
+        ))}
+        {pool.accounts.length === 0 && (
+          <div className="pool-empty-box">
+            <KeyRound size={18} />
+            <strong>还没有绑定账号</strong>
+            <p>添加 3 个 BigModel Coding Plan API Key，ZCode 就能在同一个会话里自动换号。</p>
+          </div>
+        )}
+      </div>
+
+      {editing ? (
+        <div className="pool-editor">
+          <div className="pool-editor-head">
+            <strong>{editing.id ? "编辑账号" : "添加账号"}</strong>
+            <button type="button" className="pool-icon-button" onClick={() => setEditing(null)} title="关闭">
+              <X size={14} />
+            </button>
+          </div>
+          <div className="pool-editor-grid">
+            <label>
+              <span>账号名称</span>
+              <input
+                value={editing.label}
+                placeholder="例如：Max 1"
+                autoFocus
+                onChange={(event) => setEditing({ ...editing, label: event.target.value })}
+              />
+            </label>
+            <label>
+              <span>区域</span>
+              <select
+                value={editing.host}
+                onChange={(event) =>
+                  setEditing({ ...editing, host: event.target.value as "bigmodel" | "zai" })
+                }
+              >
+                <option value="bigmodel">BigModel（国内）</option>
+                <option value="zai">Z.ai（海外）</option>
+              </select>
+            </label>
+            <label className="wide">
+              <span>API Key</span>
+              <input
+                type={showKey ? "text" : "password"}
+                value={editing.apiKey ?? ""}
+                placeholder={editing.id ? "留空保留原 Key" : "粘贴 Coding Plan API Key"}
+                onChange={(event) => setEditing({ ...editing, apiKey: event.target.value })}
+              />
+              <button type="button" className="pool-key-toggle" onClick={() => setShowKey((value) => !value)}>
+                {showKey ? "隐藏" : "显示"}
+              </button>
+            </label>
+            <label>
+              <span>订阅到期（手动）</span>
+              <input
+                type="date"
+                value={editing.subscriptionExpiresAt ?? ""}
+                onChange={(event) =>
+                  setEditing({ ...editing, subscriptionExpiresAt: event.target.value })
+                }
+              />
+            </label>
+            <label className="pool-checkbox">
+              <input
+                type="checkbox"
+                checked={editing.enabled ?? true}
+                onChange={(event) => setEditing({ ...editing, enabled: event.target.checked })}
+              />
+              <span>参与自动切换</span>
+            </label>
+          </div>
+          <div className="pool-editor-actions">
+            <button type="button" className="button button-quiet" onClick={() => setEditing(null)}>
+              取消
+            </button>
+            <button type="button" className="button button-primary" onClick={() => void saveAccount()} disabled={busy || !editing.label.trim()}>
+              {busy ? <span className="button-spinner" /> : <Check size={14} />} 保存账号
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="button button-quiet pool-add-button" onClick={() => setEditing(emptyForm())}>
+          <Plus size={14} /> 添加账号
+        </button>
+      )}
+
+      <div className="pool-proxy-box">
+        <div className="pool-proxy-head">
+          <KeyRound size={14} />
+          <strong>ZCode 自定义供应商</strong>
+          <span>用下面的地址替换官方登录，ZCode 会话无需重新登录</span>
+        </div>
+        <div className="pool-copy-row">
+          <span>Base URL</span>
+          <code>{pool.proxyUrl}</code>
+          <button type="button" className="pool-icon-button" onClick={() => void copy(pool.proxyUrl, " Base URL")} title="复制">
+            <Copy size={13} />
+          </button>
+        </div>
+        <div className="pool-copy-row">
+          <span>API Key</span>
+          <code>{showKey ? pool.proxyKey : "••••••••••••••••"}</code>
+          <button type="button" className="pool-icon-button" onClick={() => void copy(pool.proxyKey, "代理 Key")} title="复制">
+            <Copy size={13} />
+          </button>
+          <button type="button" className="pool-icon-button" onClick={() => setShowKey((value) => !value)} title={showKey ? "隐藏" : "显示"}>
+            {showKey ? "隐藏" : "显示"}
+          </button>
+        </div>
+        <p className="pool-proxy-help">
+          ZCode → 设置 → 模型设置 → 添加供应商 → 创建自定义供应商；协议选 Anthropic Messages，模型填 GLM-5.4 / GLM-5.3-Flash。
+          API Key 只保存在本机 <code>~/.agentdeck/zcode-pool.json</code>（权限 600），不会上传。
+        </p>
+      </div>
+    </section>
+  );
+}

@@ -747,8 +747,81 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.1.4",
+    version: "0.1.5",
     uptimeSec: 5_423
+  },
+  zcodePool: {
+    enabled: true,
+    strategy: "smart",
+    proxyUrl: "http://127.0.0.1:47823/zcode-pool",
+    proxyKey: "agentdeck-local-pool-demo",
+    currentAccountId: "zcode-account-1",
+    updatedAt: new Date().toISOString(),
+    accounts: [
+      {
+        id: "zcode-account-1",
+        label: "Max 主号",
+        host: "bigmodel",
+        enabled: true,
+        hasKey: true,
+        subscriptionExpiresAt: "2027-06-30",
+        status: "ready",
+        lastUsedAt: ago(0.2),
+        cooldownUntil: null,
+        quota: {
+          fiveHourUsedPct: 32,
+          fiveHourRemainingPct: 68,
+          fiveHourResetsAt: later(126),
+          weeklyUsedPct: 44,
+          weeklyRemainingPct: 56,
+          weeklyResetsAt: later(4_240),
+          planLevel: "max",
+          updatedAt: ago(0.2)
+        }
+      },
+      {
+        id: "zcode-account-2",
+        label: "Max 备号",
+        host: "bigmodel",
+        enabled: true,
+        hasKey: true,
+        subscriptionExpiresAt: "2027-04-18",
+        status: "ready",
+        lastUsedAt: ago(2.4),
+        cooldownUntil: null,
+        quota: {
+          fiveHourUsedPct: 61,
+          fiveHourRemainingPct: 39,
+          fiveHourResetsAt: later(42),
+          weeklyUsedPct: 28,
+          weeklyRemainingPct: 72,
+          weeklyResetsAt: later(6_120),
+          planLevel: "max",
+          updatedAt: ago(0.2)
+        }
+      },
+      {
+        id: "zcode-account-3",
+        label: "Max 三号",
+        host: "bigmodel",
+        enabled: true,
+        hasKey: true,
+        subscriptionExpiresAt: "2026-12-22",
+        status: "exhausted",
+        lastUsedAt: ago(5.8),
+        cooldownUntil: null,
+        quota: {
+          fiveHourUsedPct: 100,
+          fiveHourRemainingPct: 0,
+          fiveHourResetsAt: later(18),
+          weeklyUsedPct: 73,
+          weeklyRemainingPct: 27,
+          weeklyResetsAt: later(3_660),
+          planLevel: "max",
+          updatedAt: ago(0.2)
+        }
+      }
+    ]
   },
   updatedAt: new Date().toISOString(),
   demo: true

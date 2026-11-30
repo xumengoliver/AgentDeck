@@ -159,11 +159,31 @@ DSH 余额请求在独立 OS 线程执行，避免阻塞 3s 扫描循环；结�
 | 恢复 | 生成恢复命令复制到剪贴板 | 不自动注入终端 |
 | 暂停/恢复 | 当前版本不注入 PTY，返回不支持 | 避免误杀或冻结共享进程 |
 
+
+## ZCode 账号池与本地代理
+
+ZCode 只支持单登录身份，因此多账号通过 **自定义供应商 + 本地代理** 实现，而不是修改 ZCode 的 OAuth 凭据：
+
+```text
+ZCode session
+  → http://127.0.0.1:<port>/zcode-pool/v1/messages
+  → AgentDeck proxy（校验本地 proxy key）
+  → 选中账号的 BigModel Coding Plan API Key
+  → https://open.bigmodel.cn/api/anthropic/v1/messages
+```
+
+- 账号配置和 API Key 保存在 `~/.agentdeck/zcode-pool.json`（权限 0600）；快照只暴露 `hasKey`，不返回真实 Key。
+- 额度通过 `GET /api/monitor/usage/quota/limit` 获取，解析 5 小时池（`unit=3,number=5`）、周池（`unit=6,number=1`）、套餐等级和重置时间。
+- `ZcodePool::pick` 在请求开始时选择账号；失败时标记冷却并尝试下一个账号。已在流式传输的响应不能中途换号。
+- 智能策略：当前账号有足够余量时保持；切换时优先消耗最早重置且有安全余量的额度，减少过期浪费。
+- 代理只绑定回环地址，并使用随机代理 Key；真实 Key 只在上游请求的 `Authorization: Bearer` 中短暂使用。
+
 ## 数据位置
 
 | 路径 | 内容 |
 | --- | --- |
 | `~/.agentdeck/settings.json` | 本地设置 |
+| `~/.agentdeck/zcode-pool.json` | ZCode 账号池配置（含 API Key，权限 600） |
 | `~/.agentdeck/bin/` | 自动生成的 hook/statusline 脚本 |
 | `~/.agentdeck/backups/` | Claude settings 备份 |
 | `~/.agentdeck/statusline/claude/` | 最近一次 statusLine 快照 |

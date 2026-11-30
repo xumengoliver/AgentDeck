@@ -22,7 +22,7 @@ GET /api/health
 {
   "ok": true,
   "app": "AgentDeck",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "running": true,
   "port": 47823,
   "approvalsPending": 0,
@@ -102,7 +102,7 @@ GET /api/v1/state
     "running": true,
     "host": "127.0.0.1",
     "port": 47823,
-    "version": "0.1.4",
+    "version": "0.1.5",
     "uptimeSec": 342
   },
   "updatedAt": "2026-11-29T08:00:03.000Z",
@@ -399,3 +399,18 @@ report("job-1", "idle", "分析完成", result="发现 3 个异常，已生成�
 ## 版本
 
 当前 API 版本为 v1（`/api/v1/*`）。后续若发生不兼容变更，会引入 `/api/v2`，旧的 v1 至少保留一个 minor 版本。
+
+---
+
+## ZCode 账号池本地代理
+
+AgentDeck 在同一个本地网关暴露一个仅供 ZCode 自定义供应商使用的 Anthropic Messages 兼容端点：
+
+```text
+POST http://127.0.0.1:47823/zcode-pool/v1/messages
+x-api-key: <AgentDeck 设置页中的代理 API Key>
+```
+
+代理会在账号池中选择一个可用 Coding Plan 账号，并将真实 API Key 注入上游的 BigModel Anthropic 端点。真实 Key 不会出现在响应中。
+
+账号池的只读状态包含在 `GET /api/v1/state` 的 `zcodePool` 字段中（不包含 API Key）。

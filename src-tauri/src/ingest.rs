@@ -1,11 +1,11 @@
 use crate::model::*;
 use crate::state::SharedState;
 use crate::util;
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State as AxumState};
-use axum::http::{HeaderMap, StatusCode};
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path, State as AxumState};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -60,7 +60,8 @@ fn build_router(shared: SharedState) -> Router {
         .route("/api/v1/ui/dock/{side}", post(dock_widget))
         .route("/hooks/{provider}", post(provider_hook))
         .route("/statusline/claude", post(claude_statusline))
-        .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
+        .route("/zcode-pool/{*path}", any(zcode_pool_proxy))
+        .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
         .with_state(shared)
 }
 
@@ -194,6 +195,202 @@ async fn dock_widget(
         .app
         .emit_to(crate::windows::WIDGET_LABEL, "deck://dock", side.clone());
     Json(json!({"ok": true, "side": side})).into_response()
+}
+
+/// Anthropic-compatible proxy exposed to ZCode as a custom provider.
+/// Incoming auth is a local pool token; the real Coding Plan key is injected
+/// only on the upstream request and never returned to the caller.
+async fn zcode_pool_proxy(
+    AxumState(shared): AxumState<SharedState>,
+    Path(path): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let (enabled, proxy_key, account_count) = {
+        let inner = shared.inner.lock().await;
+        (
+            inner.zcode_pool.config.enabled,
+            inner.zcode_pool.config.proxy_key.clone(),
+            inner.zcode_pool.config.accounts.len(),
+        )
+    };
+    if !enabled {
+        return proxy_error(StatusCode::SERVICE_UNAVAILABLE, "ZCode 账号池未启用");
+    }
+    let provided_key = headers
+        .get("x-api-key")
+        .and_then(|value| value.to_str().ok())
+        .or_else(|| {
+            headers
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.strip_prefix("Bearer ").unwrap_or(value))
+        })
+        .unwrap_or_default();
+    if !proxy_key.is_empty() && provided_key != proxy_key {
+        return proxy_error(StatusCode::UNAUTHORIZED, "账号池代理 Key 不正确");
+    }
+
+    let suffix = path.trim_start_matches('/');
+    let mut last_error: Option<(StatusCode, Bytes)> = None;
+    for _ in 0..account_count.max(1) {
+        let picked = {
+            let mut inner = shared.inner.lock().await;
+            inner.zcode_pool.pick(chrono::Utc::now().timestamp_millis())
+        };
+        let Some(account) = picked else {
+            break;
+        };
+        let mut url = format!(
+            "{}/{}",
+            account.host.anthropic_base_url().trim_end_matches('/'),
+            suffix
+        );
+        if let Some(query) = uri.query() {
+            url.push('?');
+            url.push_str(query);
+        }
+
+        let mut upstream_headers = HeaderMap::new();
+        for (name, value) in headers.iter() {
+            let name_str = name.as_str().to_ascii_lowercase();
+            if matches!(
+                name_str.as_str(),
+                "host"
+                    | "authorization"
+                    | "x-api-key"
+                    | "content-length"
+                    | "connection"
+                    | "accept-encoding"
+                    | "transfer-encoding"
+                    | "te"
+                    | "trailer"
+                    | "upgrade"
+                    | "proxy-authorization"
+                    | "proxy-connection"
+            ) {
+                continue;
+            }
+            upstream_headers.insert(name.clone(), value.clone());
+        }
+        let auth = match HeaderValue::from_str(&format!("Bearer {}", account.api_key.trim())) {
+            Ok(value) => value,
+            Err(_) => {
+                let mut inner = shared.inner.lock().await;
+                inner.zcode_pool.mark_failure(
+                    &account.id,
+                    StatusCode::UNAUTHORIZED,
+                    "API Key 不是有效的 HTTP Header",
+                );
+                continue;
+            }
+        };
+        upstream_headers.insert(header::AUTHORIZATION, auth);
+
+        let response = shared
+            .http
+            .request(method.clone(), url)
+            .headers(upstream_headers)
+            .body(body.clone())
+            .send()
+            .await;
+
+        match response {
+            Ok(response) if response.status().is_success() => {
+                {
+                    let mut inner = shared.inner.lock().await;
+                    inner.zcode_pool.mark_success(&account.id);
+                }
+                return stream_upstream(response);
+            }
+            Ok(response) => {
+                let status = StatusCode::from_u16(response.status().as_u16())
+                    .unwrap_or(StatusCode::BAD_GATEWAY);
+                let response_headers = response.headers().clone();
+                let text = response.bytes().await.unwrap_or_default();
+                if matches!(
+                    status,
+                    StatusCode::BAD_REQUEST
+                        | StatusCode::NOT_FOUND
+                        | StatusCode::UNPROCESSABLE_ENTITY
+                ) {
+                    return raw_response(status, response_headers, text);
+                }
+                {
+                    let mut inner = shared.inner.lock().await;
+                    inner.zcode_pool.mark_failure(
+                        &account.id,
+                        status,
+                        &util::truncate_chars(&String::from_utf8_lossy(&text), 160),
+                    );
+                }
+                last_error = Some((status, text));
+            }
+            Err(error) => {
+                {
+                    let mut inner = shared.inner.lock().await;
+                    inner.zcode_pool.mark_failure(
+                        &account.id,
+                        StatusCode::BAD_GATEWAY,
+                        &error.to_string(),
+                    );
+                }
+                last_error = Some((
+                    StatusCode::BAD_GATEWAY,
+                    Bytes::from(format!("upstream request failed: {error}")),
+                ));
+            }
+        }
+    }
+
+    if let Some((status, body)) = last_error {
+        return raw_response(status, HeaderMap::new(), body);
+    }
+    proxy_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "账号池没有可用账号；请检查额度、订阅到期时间或冷却状态",
+    )
+}
+
+fn proxy_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"ok": false, "error": message}))).into_response()
+}
+
+fn raw_response(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
+    let mut builder = Response::builder().status(status);
+    for (name, value) in headers.iter() {
+        if matches!(
+            name.as_str().to_ascii_lowercase().as_str(),
+            "content-length" | "transfer-encoding" | "connection"
+        ) {
+            continue;
+        }
+        builder = builder.header(name, value);
+    }
+    builder
+        .body(Body::from(body))
+        .unwrap_or_else(|_| proxy_error(StatusCode::BAD_GATEWAY, "无法构造上游响应"))
+}
+
+fn stream_upstream(response: reqwest::Response) -> Response {
+    let status = StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::OK);
+    let headers = response.headers().clone();
+    let stream = response.bytes_stream();
+    let mut builder = Response::builder().status(status);
+    for (name, value) in headers.iter() {
+        if matches!(
+            name.as_str().to_ascii_lowercase().as_str(),
+            "content-length" | "transfer-encoding" | "connection"
+        ) {
+            continue;
+        }
+        builder = builder.header(name, value);
+    }
+    builder
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| proxy_error(StatusCode::BAD_GATEWAY, "无法构造流式响应"))
 }
 
 async fn provider_hook(
