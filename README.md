@@ -3,19 +3,32 @@
 [![CI](https://github.com/xumengoliver/AgentDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/xumengoliver/AgentDeck/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/xumengoliver/AgentDeck?sort=semver)](https://github.com/xumengoliver/AgentDeck/releases)
+[![Download](https://img.shields.io/badge/Download-macOS%20Apple%20Silicon-c8f56a)](https://github.com/xumengoliver/AgentDeck/releases/latest)
 
-> 一块屏幕，掌握所有 AI Agent 的状态、额度、任务与结果。  
-> 默认以贴边悬浮小组件出现 · 跨平台 · 本地优先 · 无需硬件，也无需老款 Mac。
+**本地优先的多 Agent 指挥甲板。**<br>
+一个窗口看清 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode 与 Gemini CLI 的状态、任务、审批、额度和账号池。默认是一只贴边浮窗；展开就是 Flight Deck。
 
-![AgentDeck 悬浮小组件](docs/screenshots/widget.png)
+<img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、纸质飞行条、放行条与信号日志" width="100%">
 
-默认启动形态是一个贴边悬浮小组件：不抢焦点，鼠标移入展开，移开自动收起；需要时可直接在小组件里批准/拒绝审批，点击「打开控制台」进入完整面板。
+<p align="center"><em>v0.2.0 · Flight Deck — 纸面飞行条、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+
+**它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
+
+- **不切终端**：Claude Code、Codex、DSH、OpenCode、ZCode 的会话、任务和额度进同一个视野。
+- **不抢焦点**：默认是贴边浮窗；有审批时短暂展开，鼠标移入展开、移开收起，不打断当前工作。
+- **不依赖云端控制面**：本地只读发现优先，hooks 只做增强，所有控制动作都在本机留痕。
+
+<p align="center">
+  <img src="docs/screenshots/widget.png" width="280" alt="AgentDeck 默认贴边浮窗：审批、账号池和 Agent 进度">
+  <img src="docs/screenshots/widget-focus.png" width="280" alt="AgentDeck 浮窗子智能体详情">
+  <img src="docs/screenshots/widget-pool.png" width="280" alt="AgentDeck ZCode 账号池浮窗：余额、重置与到期">
+</p>
+
+<p align="center"><em>默认浮窗 / 子智能体详情 / ZCode 账号池余额</em></p>
 
 ![AgentDeck Logo](docs/brand/logo.png)
 
 Logo 由层叠 Agent 面板、命令提示符和状态点组成，设计说明见 [docs/brand](docs/brand/README.md)。
-
-![AgentDeck 指挥中心](docs/screenshots/overview.png)
 
 AgentDeck 是一个面向「多平台、多 Agent、多任务」场景的本地监控与控制台。它把 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode、Gemini CLI 以及任意自研 Agent 的本地会话，聚合成一条统一事件流：
 
@@ -70,8 +83,11 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 有待审批时自动短暂展开，并推送系统通知；通知上可直接「批准 / 拒绝」
 - 一键打开完整控制台；控制台关闭后自动回到小组件
 
-![子智能体环形进度](docs/screenshots/widget-focus.png)
-![顶部横向收起](docs/screenshots/widget-top.png)
+<p align="center">
+  <img src="docs/screenshots/widget-top.png" width="380" alt="AgentDeck 顶部横向收起态">
+</p>
+
+<p align="center"><em>顶部横向收起：只保留活跃数、告警和入口。</em></p>
 
 ### 指挥中心
 
@@ -204,7 +220,7 @@ pnpm desktop:build  # 构建当前平台安装包
 | Codex CLI | rollout JSONL（`~/.codex/sessions`） | 准实时 | `rate_limits`（5h/7d） | `update_plan` | 无（单会话） | 打开目录、resume |
 | DeepSeek Harness | session_projcache + 会话日志 | 实时 | 平台账户余额（本地 token 查询） | todos / agentTeam | ✅ parentSession | 打开目录 |
 | OpenCode | 只读 SQLite + service 文件 | 准实时 | session cost / token（视本地数据） | todo 表 | ✅ parent_id | 打开目录、resume |
-| ZCode | 只读 SQLite + 本地日志额度 | 实时 | 计划 token 余额（日/活动额度） | todo 表 | ✅ subagent_child | 打开目录 |
+| ZCode | 只读 SQLite + 官方额度 API + 本地代理 | 实时 | 官方 5h/周额度 + 套餐等级（账号池） | todo 表 | ✅ subagent_child | 打开目录、账号池路由 |
 | Gemini CLI | append-only JSONL | 准实时 | 不落盘 | tool 事件 | 暂无可靠父子信息 | 打开目录 |
 | Cursor | hooks（实验性） | 仅检测 | — | — | — | — |
 | 通用 Agent | HTTP / Hook | 实时 | 自定义 | 自定义 | 自定义 parentId | 自定义 state |
@@ -229,7 +245,7 @@ ZCode 官方同一时间只保留一个登录身份。AgentDeck 提供另一种�
    - 模型：`GLM-5.4`、`GLM-5.3-Flash`（按你的套餐可用模型填写）
 5. 在 ZCode 中选择这个自定义供应商。之后的新请求会自动走账号池。
 
-![ZCode 账号池设置](docs/screenshots/settings-pool.png)
+<img src="docs/screenshots/settings-pool.png" alt="AgentDeck ZCode 账号池设置：账号、5 小时/周余额、重置与订阅到期" width="100%">
 
 
 ### 额度与切换策略
@@ -251,7 +267,6 @@ authorization: <完整 API Key>
 | 粘性 | 持续使用当前账号，直到额度用尽 / 冷却 / 到期才切换 | 长任务、希望减少切换 |
 | 清仓 | 优先使用 5 小时窗口最早重置且仍有 ≥10% 余量的账号 | 最大化消耗即将重置的额度 |
 
-![账号池余额、重置与订阅到期](docs/screenshots/widget-pool.png)
 
 “最高利用率”和“最小切换”无法同时严格保证：任务长度、额度消耗速度和重置时间都是动态的，以上是可解释的启发式策略。代理只在**请求边界**切号；如果流式响应已经开始输出后才遇到额度错误，当前轮无法撤回已输出内容，下一轮会自动切换。
 
