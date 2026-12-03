@@ -6,7 +6,7 @@
 [![Download](https://img.shields.io/badge/Download-macOS%20Apple%20Silicon-c8f56a)](https://github.com/xumengoliver/AgentDeck/releases/latest)
 
 **本地优先的多 Agent 指挥甲板。**<br>
-一个窗口看清 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode 与 Gemini CLI 的状态、任务、审批、额度和账号池。默认是一只贴边浮窗；展开就是 Flight Deck。
+一个窗口看清 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode 与 Gemini CLI 的状态、任务、审批、额度、账号池，以及 5h/周额度重置倒计时。默认是一只贴边浮窗；展开就是 Flight Deck。
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、纸质飞行条、放行条与信号日志" width="100%">
 
