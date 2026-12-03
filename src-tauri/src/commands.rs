@@ -197,6 +197,35 @@ pub async fn close_quota_widget(state: State<'_, SharedState>) -> Result<Control
 }
 
 #[tauri::command]
+pub fn show_quota_cards(
+    state: State<'_, SharedState>,
+    ids: Vec<String>,
+) -> Result<ControlResult, String> {
+    crate::windows::show_quota_cards(&state.app, &ids)
+        .map_err(|error| format!("无法显示限额悬浮条：{error}"))?;
+    Ok(ControlResult::ok("限额悬浮条已显示"))
+}
+
+#[tauri::command]
+pub fn sync_quota_cards(
+    state: State<'_, SharedState>,
+    ids: Vec<String>,
+) -> Result<ControlResult, String> {
+    crate::windows::sync_quota_cards_hidden(&state.app, &ids)
+        .map_err(|error| format!("无法同步限额悬浮条：{error}"))?;
+    Ok(ControlResult::ok("限额悬浮条已同步"))
+}
+
+#[tauri::command]
+pub fn dismiss_quota_card(
+    state: State<'_, SharedState>,
+    id: String,
+) -> Result<ControlResult, String> {
+    crate::windows::dismiss_quota_card(&state.app, &id);
+    Ok(ControlResult::ok("已收起该限额悬浮条"))
+}
+
+#[tauri::command]
 pub async fn notify_quota_warning(
     state: State<'_, SharedState>,
     title: String,

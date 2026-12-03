@@ -389,6 +389,23 @@ class DeckClient {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("close_quota_widget");
   }
+  async showQuotaCards(ids: string[]): Promise<ControlResult> {
+    if (!isTauriRuntime()) return { ok: true, message: "预览模式" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("show_quota_cards", { ids });
+  }
+
+  async syncQuotaCards(ids: string[]): Promise<ControlResult> {
+    if (!isTauriRuntime()) return { ok: true, message: "预览模式" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("sync_quota_cards", { ids });
+  }
+
+  async dismissQuotaCard(id: string): Promise<ControlResult> {
+    if (!isTauriRuntime()) return { ok: true, message: "预览模式" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("dismiss_quota_card", { id });
+  }
 
   async openWidget(): Promise<ControlResult> {
     if (!isTauriRuntime()) return { ok: false, message: "浮窗模式需要桌面版" };

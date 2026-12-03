@@ -4,6 +4,7 @@
 //! The dashboard is a hidden main window that the widget can reveal. Closing the
 //! dashboard returns to the widget instead of quitting.
 
+use std::collections::HashSet;
 use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -13,6 +14,9 @@ use tauri::{
 pub const WIDGET_LABEL: &str = "widget";
 pub const DASHBOARD_LABEL: &str = "main";
 pub const QUOTA_LABEL: &str = "quota";
+const QUOTA_CARD_PREFIX: &str = "quota-card-";
+const QUOTA_CARD_WIDTH: f64 = 360.0;
+const QUOTA_CARD_HEIGHT: f64 = 96.0;
 
 pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     let app_handle = app.handle().clone();
@@ -77,20 +81,77 @@ fn build_widget(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
         .build()
 }
 
-/// A separate always-on-top reset board for 5h / weekly subscription limits.
-/// It is created lazily so users who only want the agent widget are not given
-/// a second floating window at every launch.
+/// A tiny hidden controller plus one notification-sized window per subscription.
+/// The controller only computes the subscription ids and keeps the card stack
+/// in sync; it is intentionally invisible so the user sees only the small
+/// notification-like quota slips.
 pub fn open_quota_widget(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(QUOTA_LABEL) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        return Ok(());
+    if app.get_webview_window(QUOTA_LABEL).is_none() {
+        build_quota_manager(app)?;
+    }
+    let _ = app.emit_to(QUOTA_LABEL, "deck://quota-open", true);
+    Ok(())
+}
+
+fn build_quota_manager(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let window = WebviewWindowBuilder::new(app, QUOTA_LABEL, WebviewUrl::App("index.html".into()))
+        .title("AgentDeck quota controller")
+        .inner_size(2.0, 2.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(false)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(true)
+        .focused(false)
+        .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'quota';")
+        .build()?;
+    let _ = window.set_ignore_cursor_events(true);
+    if let Some(monitor) = window.primary_monitor()?.or(window.current_monitor()?) {
+        let x = monitor.position().x;
+        let y = monitor.position().y + monitor.size().height as i32 - 2;
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
+    Ok(window)
+}
+
+/// Create/position the small cards, hide removed ones. `show_existing` is only
+/// true for an explicit open action; snapshot sync must not resurrect a card
+/// the user individually dismissed.
+fn sync_quota_cards(app: &AppHandle, ids: &[String], show_existing: bool) -> tauri::Result<()> {
+    let mut desired = HashSet::new();
+    for (index, id) in ids.iter().enumerate() {
+        let label = quota_card_label(id);
+        desired.insert(label.clone());
+        let window = match app.get_webview_window(&label) {
+            Some(window) => {
+                if show_existing {
+                    let _ = window.show();
+                }
+                window
+            }
+            None => build_quota_card(app, &label, id)?,
+        };
+        position_quota_card(&window, index)?;
     }
 
-    let window = WebviewWindowBuilder::new(app, QUOTA_LABEL, WebviewUrl::App("index.html".into()))
-        .title("AgentDeck · 限额重置")
-        .inner_size(380.0, 480.0)
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(QUOTA_CARD_PREFIX) && !desired.contains(&label) {
+            let _ = window.hide();
+        }
+    }
+    Ok(())
+}
+
+fn build_quota_card(app: &AppHandle, label: &str, id: &str) -> tauri::Result<WebviewWindow> {
+    let id = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".to_string());
+    let init = format!(
+        "window.__AGENTDECK_WINDOW_KIND__ = 'quota-card'; window.__AGENTDECK_QUOTA_ID__ = {id};"
+    );
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title("AgentDeck quota")
+        .inner_size(QUOTA_CARD_WIDTH, QUOTA_CARD_HEIGHT)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -98,12 +159,11 @@ pub fn open_quota_widget(app: &AppHandle) -> tauri::Result<()> {
         .resizable(false)
         .shadow(false)
         .visible(true)
-        .focused(true)
+        .focused(false)
         .accept_first_mouse(true)
-        .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'quota';")
+        .initialization_script(&init)
         .build()?;
-
-    position_quota(&window)?;
+    let _ = window.set_visible_on_all_workspaces(true);
     let handle = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
@@ -111,25 +171,56 @@ pub fn open_quota_widget(app: &AppHandle) -> tauri::Result<()> {
             let _ = handle.hide();
         }
     });
-    let _ = window.set_visible_on_all_workspaces(true);
-    Ok(())
+    Ok(window)
 }
 
-fn position_quota(window: &WebviewWindow) -> tauri::Result<()> {
+fn quota_card_label(id: &str) -> String {
+    // Stable FNV-1a hash keeps one window per subscription across reorderings.
+    let mut hash = 2_166_136_261u32;
+    for byte in id.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    format!("{QUOTA_CARD_PREFIX}{hash:08x}")
+}
+
+fn position_quota_card(window: &WebviewWindow, index: usize) -> tauri::Result<()> {
     let Some(monitor) = window.primary_monitor()?.or(window.current_monitor()?) else {
         return Ok(());
     };
+    let scale = window.scale_factor()?;
     let size = window.outer_size()?;
-    let margin = 18i32;
-    let x = monitor.position().x + margin;
-    let y = monitor.position().y + (monitor.size().height as i32 - size.height as i32).max(0) / 2;
+    let margin = (12.0 * scale) as i32;
+    let gap = (8.0 * scale) as i32;
+    let top = (48.0 * scale) as i32;
+    let per_column = 8usize;
+    let column = index / per_column;
+    let row = index % per_column;
+    let x = monitor.position().x + margin + column as i32 * (size.width as i32 + gap);
+    let y = monitor.position().y + top + row as i32 * (size.height as i32 + gap);
     window.set_position(PhysicalPosition::new(x, y))?;
     Ok(())
 }
 
-pub fn close_quota_widget(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(QUOTA_LABEL) {
+pub fn show_quota_cards(app: &AppHandle, ids: &[String]) -> tauri::Result<()> {
+    sync_quota_cards(app, ids, true)
+}
+
+pub fn sync_quota_cards_hidden(app: &AppHandle, ids: &[String]) -> tauri::Result<()> {
+    sync_quota_cards(app, ids, false)
+}
+
+pub fn dismiss_quota_card(app: &AppHandle, id: &str) {
+    if let Some(window) = app.get_webview_window(&quota_card_label(id)) {
         let _ = window.hide();
+    }
+}
+
+pub fn close_quota_widget(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label == QUOTA_LABEL || label.starts_with(QUOTA_CARD_PREFIX) {
+            let _ = window.hide();
+        }
     }
 }
 
