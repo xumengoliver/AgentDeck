@@ -10,7 +10,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、纸质飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.2.0 · Flight Deck — 纸面飞行条、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.3.0 · Flight Deck — 纸面飞行条、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -83,6 +83,16 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 有待审批时自动短暂展开，并推送系统通知；通知上可直接「批准 / 拒绝」
 - 一键打开完整控制台；控制台关闭后自动回到小组件
 
+
+### 限额重置小组件（5h / 周额度）
+
+- 独立常驻桌面窗口，专门监督有 5 小时 + 周额度限制的订阅
+- 每个订阅显示 5h / 周余额、实时倒计时、本地重置时间和额度进度
+- 自动聚合 Claude Code、Codex CLI 的共享订阅；ZCode 账号池按每个账号单独列出
+- 最近重置置顶提示；倒计时每秒更新，额度数据每 60 秒同步
+- 从悬浮小组件顶部的计时器按钮，或设置 → 打开限额重置小组件
+
+<img src="docs/screenshots/quota-widget.png" width="300" alt="AgentDeck 限额重置小组件：5 小时与周额度倒计时、余额和本地重置时间">
 
 ### 指挥中心
 
@@ -409,7 +419,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 ## 测试与验证
 
 - Rust：`cargo test --lib` → **57 passed**（适配器解析、子智能体父子关系、额度解析、审批/通知、账号池策略、状态机、安装器）
-- 前端：`pnpm test` → **25 passed**；`pnpm typecheck`、`pnpm build` 通过
+- 前端：`pnpm test` → **29 passed**；`pnpm typecheck`、`pnpm build` 通过
 - macOS 生产构建实测：
   - 启动默认只出现 18×150 的竖向贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）
   - 待审批到达时自动展开为 260×360，8 秒无交互自动收起

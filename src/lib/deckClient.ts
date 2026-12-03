@@ -373,6 +373,23 @@ class DeckClient {
     return invoke<ControlResult>("open_dashboard");
   }
 
+  async openQuotaWidget(): Promise<ControlResult> {
+    if (this.httpLive || this.demo || !isTauriRuntime()) {
+      const params = new URLSearchParams(window.location.search);
+      params.set("window", "quota");
+      window.open(`/?${params.toString()}`, "_blank", "width=430,height=560");
+      return { ok: true, message: "已在浏览器预览中打开限额小组件" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("open_quota_widget");
+  }
+
+  async closeQuotaWidget(): Promise<ControlResult> {
+    if (!isTauriRuntime()) return { ok: true, message: "预览窗口可直接关闭" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("close_quota_widget");
+  }
+
   async openWidget(): Promise<ControlResult> {
     if (!isTauriRuntime()) return { ok: false, message: "浮窗模式需要桌面版" };
     const { invoke } = await import("@tauri-apps/api/core");

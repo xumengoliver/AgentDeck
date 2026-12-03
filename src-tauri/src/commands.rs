@@ -180,6 +180,23 @@ pub async fn open_widget(state: State<'_, SharedState>) -> Result<ControlResult,
 }
 
 #[tauri::command]
+pub fn open_quota_widget(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    match crate::windows::open_quota_widget(&state.app) {
+        Ok(()) => Ok(ControlResult::ok("限额重置小组件已打开")),
+        Err(error) => {
+            tracing::error!("failed to open quota widget: {error}");
+            Err(format!("无法打开限额小组件：{error}"))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn close_quota_widget(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    crate::windows::close_quota_widget(&state.app);
+    Ok(ControlResult::ok("限额重置小组件已收起"))
+}
+
+#[tauri::command]
 pub async fn notify_quota_warning(
     state: State<'_, SharedState>,
     title: String,

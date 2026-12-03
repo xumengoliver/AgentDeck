@@ -11,6 +11,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Timer,
   ShieldCheck,
   Sparkles,
   Volume2
@@ -334,6 +335,9 @@ export function Settings({
             <div className="settings-side-actions">
               <button type="button" className="button button-ghost full" onClick={() => void deck.openWidget()}>
                 <PanelRight size={14} /> 打开悬浮小组件
+              </button>
+              <button type="button" className="button button-ghost full" onClick={() => void deck.openQuotaWidget()}>
+                <Timer size={14} /> 打开限额重置小组件
               </button>
               <button type="button" className="button button-ghost full" onClick={() => onOpenPath("~/.agentdeck")}>
                 <FolderOpen size={14} /> 打开数据目录

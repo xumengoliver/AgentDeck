@@ -10,6 +10,7 @@ import {
   Loader2,
   RefreshCw,
   ShieldAlert,
+  Timer,
   Wallet,
   X
 } from "lucide-react";
@@ -515,7 +516,6 @@ export function WidgetApp() {
               <span className="widget-brand-sub">
                 {active} 活跃 · {groups.length} 组
                 {subagentCount > 0 ? ` · ${subagentCount} 子` : ""}
-                {quotaAlerts.length > 0 ? ` · ${quotaAlerts.length} 告警` : ""}
               </span>
             </div>
           </div>
@@ -530,6 +530,19 @@ export function WidgetApp() {
                 <AlertTriangle size={13} />
               </button>
             )}
+            <button
+              type="button"
+              className="widget-icon-button"
+              onClick={() => {
+                void deck
+                  .openQuotaWidget()
+                  .then((result) => setMessage(result.message))
+                  .catch((error) => setMessage(error instanceof Error ? error.message : String(error)));
+              }}
+              title="限额重置小组件"
+            >
+              <Timer size={13} />
+            </button>
             <button type="button" className="widget-icon-button" onClick={refresh} title="刷新">
               <RefreshCw size={13} />
             </button>

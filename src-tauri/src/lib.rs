@@ -70,6 +70,8 @@ pub fn run() {
             commands::reveal_data_dir,
             commands::open_dashboard,
             commands::open_widget,
+            commands::open_quota_widget,
+            commands::close_quota_widget,
             commands::notify_quota_warning,
             commands::save_zcode_account,
             commands::delete_zcode_account,

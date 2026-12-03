@@ -12,6 +12,7 @@ use tauri::{
 
 pub const WIDGET_LABEL: &str = "widget";
 pub const DASHBOARD_LABEL: &str = "main";
+pub const QUOTA_LABEL: &str = "quota";
 
 pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     let app_handle = app.handle().clone();
@@ -71,8 +72,65 @@ fn build_widget(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
         .shadow(false)
         .visible(true)
         .focused(false)
+        .accept_first_mouse(true)
         .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'widget';")
         .build()
+}
+
+/// A separate always-on-top reset board for 5h / weekly subscription limits.
+/// It is created lazily so users who only want the agent widget are not given
+/// a second floating window at every launch.
+pub fn open_quota_widget(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(QUOTA_LABEL) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    let window = WebviewWindowBuilder::new(app, QUOTA_LABEL, WebviewUrl::App("index.html".into()))
+        .title("AgentDeck · 限额重置")
+        .inner_size(380.0, 480.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(true)
+        .focused(true)
+        .accept_first_mouse(true)
+        .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'quota';")
+        .build()?;
+
+    position_quota(&window)?;
+    let handle = window.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = handle.hide();
+        }
+    });
+    let _ = window.set_visible_on_all_workspaces(true);
+    Ok(())
+}
+
+fn position_quota(window: &WebviewWindow) -> tauri::Result<()> {
+    let Some(monitor) = window.primary_monitor()?.or(window.current_monitor()?) else {
+        return Ok(());
+    };
+    let size = window.outer_size()?;
+    let margin = 18i32;
+    let x = monitor.position().x + margin;
+    let y = monitor.position().y + (monitor.size().height as i32 - size.height as i32).max(0) / 2;
+    window.set_position(PhysicalPosition::new(x, y))?;
+    Ok(())
+}
+
+pub fn close_quota_widget(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(QUOTA_LABEL) {
+        let _ = window.hide();
+    }
 }
 
 /// Keep the collapsed widget pinned to the right edge, vertically centered.
