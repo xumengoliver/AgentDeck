@@ -10,7 +10,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、纸质飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.3.1 · Flight Deck — 纸面飞行条、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.3.2 · Flight Deck — 纸面飞行条、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -86,14 +86,14 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 ### 限额重置悬浮条（5h / 周额度）
 
-- **每个订阅一条 360×96 的通知式小悬浮窗**，不再用一整块大窗口
+- **每个订阅一条 310×72 的通知式小悬浮窗**，不再用一整块大窗口
 - 多条在桌面左侧自动堆叠；每条可单独收起，重新打开时恢复全部
 - 每条显示：5h / 周余额、实时倒计时、本地重置日期时间、当前状态
 - 自动聚合 Claude Code、Codex CLI 的共享订阅；ZCode 账号池按每个账号单独列出
 - 倒计时每秒更新，额度数据每 60 秒同步
 - 从悬浮小组件顶部的计时器按钮，或设置 → 打开限额重置悬浮条
 
-<img src="docs/screenshots/quota-widget.png" width="330" alt="AgentDeck 限额重置悬浮条：每个订阅一条通知式小窗口，显示 5 小时与周额度倒计时">
+<img src="docs/screenshots/quota-widget.png" width="300" alt="AgentDeck 限额重置悬浮条：每个订阅一条通知式小窗口，显示 5 小时与周额度倒计时">
 
 ### 指挥中心
 

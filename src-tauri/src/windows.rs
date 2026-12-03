@@ -15,8 +15,8 @@ pub const WIDGET_LABEL: &str = "widget";
 pub const DASHBOARD_LABEL: &str = "main";
 pub const QUOTA_LABEL: &str = "quota";
 const QUOTA_CARD_PREFIX: &str = "quota-card-";
-const QUOTA_CARD_WIDTH: f64 = 360.0;
-const QUOTA_CARD_HEIGHT: f64 = 96.0;
+const QUOTA_CARD_WIDTH: f64 = 310.0;
+const QUOTA_CARD_HEIGHT: f64 = 72.0;
 
 pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     let app_handle = app.handle().clone();
