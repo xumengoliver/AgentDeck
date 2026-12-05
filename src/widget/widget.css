@@ -2173,94 +2173,102 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
 .widget-btn { font-size: 9px; height: 23px; }
 .widget-quota-alert-text { font-size: 8.5px; }
 
-/* Account slips are paper, like the flight strips on the main deck. */
+/* Account pool uses the same dark instrument material as the widget. */
 .widget-pool-strip {
   border-radius: 4px;
-  border-color: rgba(255, 255, 255, 0.16);
-  background: var(--paper);
-  color: var(--paper-ink);
+  border-color: rgba(255, 255, 255, 0.09);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.035), transparent 58%),
+    rgba(10, 15, 21, 0.78);
+  color: var(--text);
 }
 
 .widget-pool-strip:hover {
-  border-color: rgba(200, 245, 106, 0.6);
-  background: var(--paper-raised);
+  border-color: rgba(200, 245, 106, 0.32);
+  background:
+    linear-gradient(145deg, rgba(200, 245, 106, 0.06), transparent 58%),
+    rgba(12, 18, 25, 0.9);
 }
 
 .widget-pool-icon {
-  background: rgba(27, 31, 26, 0.08);
-  color: var(--paper-ink);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--accent);
 }
 
 .widget-pool-strip-title {
-  color: var(--paper-ink);
+  color: var(--text);
 }
 
 .widget-pool-strip-meta {
-  color: var(--paper-muted);
+  color: var(--faint);
 }
 
 .widget-pool-chevron {
-  color: var(--paper-muted);
+  color: var(--faint);
 }
 
 .widget-pool-account {
   border-radius: 4px;
-  border-color: var(--paper-line);
-  background: var(--paper);
-  color: var(--paper-ink);
+  border-color: var(--line);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.03), transparent 58%),
+    rgba(10, 15, 21, 0.74);
+  color: var(--text);
 }
 
 .widget-pool-account.is-current {
-  border-color: rgba(47, 122, 82, 0.5);
-  background: var(--paper-raised);
+  border-color: rgba(200, 245, 106, 0.3);
+  background:
+    linear-gradient(90deg, rgba(200, 245, 106, 0.055), transparent 62%),
+    rgba(10, 15, 21, 0.82);
 }
 
 .widget-pool-account-head strong {
-  color: var(--paper-ink);
+  color: var(--text);
 }
 
 .widget-pool-current {
-  background: rgba(47, 122, 82, 0.12);
-  color: #2f7a52;
+  background: rgba(200, 245, 106, 0.1);
+  color: var(--accent);
 }
 
 .widget-pool-status {
-  color: #2f7a52;
+  color: #84c49f;
 }
 
 .widget-pool-status.status-exhausted,
 .widget-pool-status.status-expired,
 .widget-pool-status.status-cooldown {
-  color: #a86624;
+  color: #d3a15e;
 }
 
 .widget-pool-status.status-error {
-  color: #a83d34;
+  color: #d98a80;
 }
 
 .widget-pool-status.status-disabled,
 .widget-pool-status.status-unconfigured {
-  color: var(--paper-muted);
+  color: var(--faint);
 }
 
 .widget-pool-account-stats {
-  color: var(--paper-muted);
+  color: var(--faint);
 }
 
 .widget-pool-account-stats strong {
-  color: var(--paper-ink);
+  color: var(--text);
 }
 
 .widget-pool-account-stats em {
-  color: var(--paper-muted);
+  color: var(--faint);
 }
 
 .widget-pool-account-foot {
-  color: var(--paper-muted);
+  color: var(--faint);
 }
 
 .widget-pool-error {
-  color: #96382f;
+  color: #d98a80;
 }
 
 .widget-foot-mode {
