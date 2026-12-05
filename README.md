@@ -10,7 +10,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.5.8 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.6.0 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -95,6 +95,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 菜单栏右键菜单提供：显示限额监控 / 打开控制台 / 退出 AgentDeck
 - ZCode 账号卡会显示周卡 / 5h 卡数量与到期时间；有可用卡时可在设置中确认后直接使用
 - 启动、每 6 小时和设置页手动检查 GitHub 最新版本；可自动下载 DMG 并打开安装器
+- **DeepSeek 账号池**：多 Key 余额汇总、低余额预警、OpenAI 兼容代理和按请求自动换 Key
 
 <img src="docs/screenshots/quota-widget.png" width="300" alt="AgentDeck 菜单栏限额面板：5 小时与周额度倒计时、余额和本地重置时间">
 
@@ -265,6 +266,24 @@ ZCode 官方同一时间只保留一个登录身份。AgentDeck 提供另一种�
 
 <img src="docs/screenshots/settings-pool.png" alt="AgentDeck ZCode 账号池设置：账号、5 小时/周余额、重置与订阅到期" width="100%">
 
+
+### DeepSeek 账号池（余额充值）
+
+DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 DeepSeek 账号** 的 API Key 添加到设置 → **DeepSeek 账号池**：
+
+- 每 60 秒调用 `GET /user/balance`，显示 CNY/USD 余额、充值余额和赠送余额
+- 每组 Key 可单独设置低余额预警阈值；低于阈值时发送原生通知（不会重复刷屏）
+- 启用账号池后，把 OpenAI 客户端的 Base URL 改为面板中的 `http://127.0.0.1:47823/deepseek-pool`，API Key 使用面板中的代理 Key
+- 代理按策略选择 Key：
+  - 智能：当前账号高于阈值时保持，否则切到余额最高的账号
+  - 粘性：持续使用当前账号，直到报错或余额不足
+  - 余额优先：每次请求选择余额最高的账号
+- 401/402/403/429 会在请求边界自动换 Key；400/404/422 原样返回，便于定位请求错误
+- 流式响应一旦开始输出，不会中途换 Key
+
+> 同一 DeepSeek 账号下的多个 Key 共享余额，换 Key 没有意义；要准备不同账号的 Key。余额查询不需要启用代理。
+
+<img src="docs/screenshots/settings-deepseek.png" alt="AgentDeck DeepSeek 账号池：余额、预警阈值、切换策略和 OpenAI 兼容代理" width="100%">
 
 ### 额度与切换策略
 

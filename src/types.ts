@@ -228,6 +228,50 @@ export interface ZcodeAccountView {
   resetCards: ZcodeResetCards;
 }
 
+export type DeepseekStrategy = "smart" | "sticky" | "balance";
+
+export interface DeepseekBalanceInfo {
+  currency: string;
+  total: number;
+  granted: number;
+  toppedUp: number;
+}
+
+export interface DeepseekAccountView {
+  id: string;
+  label: string;
+  enabled: boolean;
+  hasKey: boolean;
+  baseUrl: string;
+  lowBalanceThreshold: number;
+  status: "ready" | "low" | "empty" | "error" | "disabled" | "unconfigured" | "pending" | "cooldown";
+  current: boolean;
+  available: boolean;
+  balances: DeepseekBalanceInfo[];
+  error?: string | null;
+  updatedAt?: string | null;
+  lastUsedAt?: string | null;
+}
+
+export interface DeepseekPoolSnapshot {
+  enabled: boolean;
+  strategy: DeepseekStrategy;
+  proxyUrl: string;
+  proxyKey: string;
+  currentAccountId?: string | null;
+  accounts: DeepseekAccountView[];
+  updatedAt: string;
+}
+
+export interface DeepseekAccountInput {
+  id?: string | null;
+  label: string;
+  apiKey?: string | null;
+  baseUrl?: string | null;
+  lowBalanceThreshold?: number | null;
+  enabled?: boolean;
+}
+
 export interface ZcodePoolSnapshot {
   enabled: boolean;
   strategy: ZcodePoolStrategy;
@@ -264,6 +308,7 @@ export interface DashboardSnapshot {
   settings: DeckSettings;
   server: ServerInfo;
   zcodePool?: ZcodePoolSnapshot;
+  deepseekPool?: DeepseekPoolSnapshot;
   updatedAt: string;
   demo: boolean;
 }

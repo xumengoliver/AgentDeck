@@ -5,6 +5,8 @@ import type {
   DashboardSnapshot,
   DeckSettings,
   Integration,
+  DeepseekAccountInput,
+  DeepseekStrategy,
   UpdateInfo,
   ZcodeAccountInput,
   ZcodePoolStrategy
@@ -314,6 +316,41 @@ class DeckClient {
     if (this.demo) return { ok: false, message: "演示模式不能使用重置卡" };
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("use_zcode_reset_card", { accountId, resetType });
+  }
+
+  async saveDeepseekAccount(account: DeepseekAccountInput): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能保存 DeepSeek 账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("save_deepseek_account", { account });
+  }
+
+  async deleteDeepseekAccount(id: string): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能删除 DeepSeek 账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("delete_deepseek_account", { id });
+  }
+
+  async setDeepseekPoolEnabled(enabled: boolean): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能切换 DeepSeek 账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("set_deepseek_pool_enabled", { enabled });
+  }
+
+  async setDeepseekStrategy(strategy: DeepseekStrategy): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能切换 DeepSeek 账号池策略" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("set_deepseek_pool_strategy", { strategy });
+  }
+
+  async refreshDeepseekPool(): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式没有 DeepSeek 账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("refresh_deepseek_pool");
   }
 
   async setWidgetEnabled(enabled: boolean): Promise<ControlResult> {

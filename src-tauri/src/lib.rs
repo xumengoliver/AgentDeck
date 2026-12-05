@@ -2,6 +2,7 @@ mod adapter;
 mod adapters;
 mod commands;
 mod control;
+mod deepseek_pool;
 mod ingest;
 mod integrations;
 mod model;
@@ -51,6 +52,10 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 zcode_pool::run(pool_state).await;
             });
+            let deepseek_state = context.clone();
+            tauri::async_runtime::spawn(async move {
+                deepseek_pool::run(deepseek_state).await;
+            });
 
             setup_notifications(&context);
             windows::setup(app, widget_enabled)?;
@@ -80,6 +85,11 @@ pub fn run() {
             commands::set_zcode_pool_enabled,
             commands::set_zcode_pool_strategy,
             commands::refresh_zcode_pool,
+            commands::refresh_deepseek_pool,
+            commands::save_deepseek_account,
+            commands::delete_deepseek_account,
+            commands::set_deepseek_pool_enabled,
+            commands::set_deepseek_pool_strategy,
             commands::use_zcode_reset_card,
             commands::check_update,
             commands::download_update,

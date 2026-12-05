@@ -30,6 +30,7 @@ pub struct AppState {
     pub app_home: PathBuf,
     pub settings: Settings,
     pub zcode_pool: crate::zcode_pool::ZcodePool,
+    pub deepseek_pool: crate::deepseek_pool::DeepseekPool,
     pub adapters: Vec<Box<dyn Adapter>>,
     pub agents: Vec<Agent>,
     pub events: VecDeque<DeckEvent>,
@@ -105,6 +106,41 @@ impl AppCtx {
             }
             if changed {
                 let _ = inner.zcode_pool.save(&inner.app_home);
+            }
+        }
+        self.emit_snapshot().await;
+    }
+
+    /// Poll DeepSeek balance for every configured key. Low balances emit one
+    /// native notification until the account recovers above its threshold.
+    pub async fn refresh_deepseek_pool(&self) {
+        let accounts = {
+            let mut inner = self.inner.lock().await;
+            inner.deepseek_pool.begin_refresh()
+        };
+        if accounts.is_empty() {
+            return;
+        }
+        let results = crate::deepseek_pool::refresh_balances(&self.http, &accounts).await;
+        let alerts = {
+            let mut inner = self.inner.lock().await;
+            for (id, balance) in results {
+                inner.deepseek_pool.apply_balance(&id, balance);
+            }
+            inner.deepseek_pool.low_balance_alerts()
+        };
+        let notifications = {
+            let inner = self.inner.lock().await;
+            inner.settings.notifications
+        };
+        if notifications {
+            for (label, total, currency) in alerts {
+                self.notify_native(
+                    None,
+                    "DeepSeek 余额不足",
+                    &format!("{label} 剩余 {currency} {total:.2}，请及时充值"),
+                    false,
+                );
             }
         }
         self.emit_snapshot().await;
@@ -246,6 +282,7 @@ impl AppState {
             app_home: app_home.clone(),
             settings: settings.clone(),
             zcode_pool: crate::zcode_pool::ZcodePool::load(&app_home),
+            deepseek_pool: crate::deepseek_pool::DeepseekPool::load(&app_home),
             adapters: adapters::default_adapters(),
             agents: Vec::new(),
             events: VecDeque::new(),
@@ -284,6 +321,10 @@ impl AppState {
             zcode_pool: self
                 .zcode_pool
                 .snapshot(pool_url, Utc::now().timestamp_millis()),
+            deepseek_pool: self.deepseek_pool.snapshot(
+                format!("http://127.0.0.1:{}/deepseek-pool", self.server_port),
+                Utc::now().timestamp_millis(),
+            ),
             server: ServerInfo {
                 running: self.server_running,
                 host: "127.0.0.1".to_string(),

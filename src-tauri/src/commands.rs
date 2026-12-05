@@ -506,6 +506,104 @@ pub async fn set_zcode_pool_strategy(
 }
 
 #[tauri::command]
+pub async fn refresh_deepseek_pool(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    state.refresh_deepseek_pool().await;
+    Ok(ControlResult::ok("DeepSeek 余额已刷新"))
+}
+
+#[tauri::command]
+pub async fn save_deepseek_account(
+    state: State<'_, SharedState>,
+    account: crate::deepseek_pool::DeepseekAccountInput,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        if let Err(error) = inner.deepseek_pool.upsert(account) {
+            return Ok(ControlResult::err(error));
+        }
+        if let Err(error) = inner.deepseek_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.refresh_deepseek_pool().await;
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("DeepSeek 账号已保存"))
+}
+
+#[tauri::command]
+pub async fn delete_deepseek_account(
+    state: State<'_, SharedState>,
+    id: String,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        if !inner.deepseek_pool.delete(&id) {
+            return Ok(ControlResult::err("DeepSeek 账号不存在"));
+        }
+        if let Err(error) = inner.deepseek_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("DeepSeek 账号已删除"))
+}
+
+#[tauri::command]
+pub async fn set_deepseek_pool_enabled(
+    state: State<'_, SharedState>,
+    enabled: bool,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.deepseek_pool.set_enabled(enabled);
+        if let Err(error) = inner.deepseek_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    if enabled {
+        state.refresh_deepseek_pool().await;
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(if enabled {
+        "DeepSeek 账号池已启用"
+    } else {
+        "DeepSeek 账号池已停用"
+    }))
+}
+
+#[tauri::command]
+pub async fn set_deepseek_pool_strategy(
+    state: State<'_, SharedState>,
+    strategy: crate::deepseek_pool::DeepseekStrategy,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.deepseek_pool.set_strategy(strategy);
+        if let Err(error) = inner.deepseek_pool.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("DeepSeek 切换策略已更新"))
+}
+
+#[tauri::command]
 pub async fn refresh_zcode_pool(state: State<'_, SharedState>) -> Result<ControlResult, String> {
     state.refresh_zcode_pool().await;
     Ok(ControlResult::ok("账号额度已刷新"))

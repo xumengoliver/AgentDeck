@@ -23,6 +23,7 @@ import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
 import { ZcodePoolSettings } from "../components/ZcodePoolSettings";
+import { DeepseekPoolSettings } from "../components/DeepseekPoolSettings";
 
 function Toggle({
   checked,
@@ -320,6 +321,12 @@ export function Settings({
 
           <ZcodePoolSettings
             pool={snapshot.zcodePool}
+            onRefresh={onRefresh}
+            onToast={onToast}
+          />
+
+          <DeepseekPoolSettings
+            pool={snapshot.deepseekPool}
             onRefresh={onRefresh}
             onToast={onToast}
           />

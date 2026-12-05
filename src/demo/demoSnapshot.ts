@@ -749,7 +749,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.5.8",
+    version: "0.6.0",
     uptimeSec: 5_423
   },
   zcodePool: {
@@ -833,6 +833,46 @@ export const demoSnapshot: DashboardSnapshot = {
           fiveHour: [{ recordId: 401, grantType: "ACTIVITY", expireTime: "2026-12-10 12:00:00", available: true }],
           error: null
         }
+      }
+    ]
+  },
+  deepseekPool: {
+    enabled: true,
+    strategy: "smart",
+    proxyUrl: "http://127.0.0.1:47823/deepseek-pool",
+    proxyKey: "agentdeck-deepseek-demo",
+    currentAccountId: "deepseek-account-1",
+    updatedAt: new Date().toISOString(),
+    accounts: [
+      {
+        id: "deepseek-account-1",
+        label: "DeepSeek 主号",
+        enabled: true,
+        hasKey: true,
+        baseUrl: "https://api.deepseek.com",
+        lowBalanceThreshold: 20,
+        status: "ready",
+        current: true,
+        available: true,
+        balances: [{ currency: "CNY", total: 416.88, granted: 0, toppedUp: 416.88 }],
+        error: null,
+        updatedAt: ago(0.2),
+        lastUsedAt: ago(0.1)
+      },
+      {
+        id: "deepseek-account-2",
+        label: "DeepSeek 备号",
+        enabled: true,
+        hasKey: true,
+        baseUrl: "https://api.deepseek.com",
+        lowBalanceThreshold: 20,
+        status: "low",
+        current: false,
+        available: true,
+        balances: [{ currency: "CNY", total: 12.4, granted: 0, toppedUp: 12.4 }],
+        error: null,
+        updatedAt: ago(0.3),
+        lastUsedAt: null
       }
     ]
   },
