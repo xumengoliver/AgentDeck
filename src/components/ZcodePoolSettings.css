@@ -659,3 +659,8 @@
 .pool-reset-cards button:disabled {
   opacity: 0.45;
 }
+
+.pool-reset-expire {
+  color: var(--faint);
+  font-size: 8.5px;
+}

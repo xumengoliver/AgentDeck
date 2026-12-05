@@ -99,6 +99,10 @@ function AccountCard({
   const expiry = expiryParts(account.subscriptionExpiresAt);
   const weekCards = account.resetCards?.week?.length ?? 0;
   const fiveHourCards = account.resetCards?.fiveHour?.length ?? 0;
+  const earliestResetExpiry = [...(account.resetCards?.week ?? []), ...(account.resetCards?.fiveHour ?? [])]
+    .map((card) => card.expireTime)
+    .filter((value): value is string => Boolean(value))
+    .sort()[0];
   return (
     <article className={cn("pool-account-row", current && "is-current", `status-${account.status}`)}>
       <div className="pool-account-identity">
@@ -121,6 +125,11 @@ function AccountCard({
           <span className="pool-reset-label">重置卡</span>
           <span className={cn(weekCards > 0 && "has-cards")}>周 ×{weekCards}</span>
           <span className={cn(fiveHourCards > 0 && "has-cards")}>5h ×{fiveHourCards}</span>
+          {earliestResetExpiry && (
+            <span className="pool-reset-expire" title={earliestResetExpiry}>
+              最早 {earliestResetExpiry.slice(5, 16)} 到期
+            </span>
+          )}
           {weekCards > 0 && (
             <button type="button" disabled={busy} onClick={() => onUseReset("week")}>
               用周卡
