@@ -193,6 +193,7 @@ pub fn show_quota_popover(app: &AppHandle, anchor: Option<Rect>) {
     let Ok(window) = ensure_quota_popover(app) else {
         return;
     };
+    #[cfg(target_os = "macos")]
     let _ = app.show();
     let _ = position_quota_popover(&window, anchor);
     let _ = window.show();
