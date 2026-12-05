@@ -115,9 +115,9 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
         })
         .build(app)?;
 
-    // The tray manager keeps a handle internally; retaining this binding also
-    // makes the lifetime explicit for future menu/title updates.
-    let _ = tray;
+    // TrayIcon is reference-counted: dropping the last handle removes the menu
+    // bar item. Keep it managed for the whole app lifetime.
+    app.manage(tray);
     Ok(())
 }
 
