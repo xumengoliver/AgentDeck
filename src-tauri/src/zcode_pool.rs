@@ -7,7 +7,7 @@
 //! `/api/monitor/usage/quota/limit`.
 
 use crate::util;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use futures_util::future::join_all;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -224,11 +224,37 @@ pub struct ZcodePoolSnapshot {
     pub updated_at: String,
 }
 
+/// What the upstream said when it refused an account. Decides whether a
+/// clean quota poll may lift the cooldown and whether waiting can help.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZcodeCooldown {
+    /// Rate limit or upstream hiccup: lapses within a client's retry budget.
+    Transient,
+    /// 401/403: the key itself was refused.
+    Unauthorized,
+    /// BigModel 1113: no usable Coding Plan package.
+    PackageUnavailable,
+}
+
+/// Why the pool could not serve a request once every account has been tried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZcodePoolBlock {
+    /// An account sits out a short cooldown and comes back on its own, so the
+    /// client's own retry will ride it out.
+    Transient,
+    /// Nothing recovers without the user or a quota reset. Carries a
+    /// per-account explanation for the client to show.
+    Blocked(String),
+}
+
 pub struct ZcodePool {
     pub config: ZcodePoolConfig,
     quotas: HashMap<String, ZcodeQuota>,
     reset_cards: HashMap<String, ZcodeResetCards>,
     cooldowns: HashMap<String, i64>,
+    /// What kind of refusal each cooldown is for. The quota endpoint still
+    /// answers for a refused key, so a clean poll must not bring it back.
+    cooldown_kinds: HashMap<String, ZcodeCooldown>,
     last_used: HashMap<String, i64>,
     last_request_ms: Option<i64>,
     current_id: Option<String>,
@@ -242,6 +268,7 @@ impl Default for ZcodePool {
             quotas: HashMap::new(),
             reset_cards: HashMap::new(),
             cooldowns: HashMap::new(),
+            cooldown_kinds: HashMap::new(),
             last_used: HashMap::new(),
             last_request_ms: None,
             current_id: None,
@@ -288,19 +315,28 @@ impl ZcodePool {
         let api_key = input.api_key.unwrap_or_default().trim().to_string();
         let key_present = !api_key.is_empty();
         if let Some(id) = input.id.as_deref() {
-            let Some(account) = self.config.accounts.iter_mut().find(|item| item.id == id) else {
-                return Err("账号不存在".to_string());
+            let credential_changed = {
+                let Some(account) = self.config.accounts.iter_mut().find(|item| item.id == id)
+                else {
+                    return Err("账号不存在".to_string());
+                };
+                let changed =
+                    account.host != input.host || (key_present && account.api_key != api_key);
+                account.label = label.to_string();
+                account.host = input.host;
+                if key_present {
+                    account.api_key = api_key;
+                }
+                account.subscription_expires_at = input
+                    .subscription_expires_at
+                    .and_then(|value| empty_to_none(&value));
+                if let Some(enabled) = input.enabled {
+                    account.enabled = enabled;
+                }
+                changed
             };
-            account.label = label.to_string();
-            account.host = input.host;
-            if key_present {
-                account.api_key = api_key;
-            }
-            account.subscription_expires_at = input
-                .subscription_expires_at
-                .and_then(|value| empty_to_none(&value));
-            if let Some(enabled) = input.enabled {
-                account.enabled = enabled;
+            if credential_changed {
+                self.forget_failure(id);
             }
             return Ok(());
         }
@@ -325,6 +361,7 @@ impl ZcodePool {
         self.config.accounts.retain(|account| account.id != id);
         self.quotas.remove(id);
         self.cooldowns.remove(id);
+        self.cooldown_kinds.remove(id);
         self.last_used.remove(id);
         if self.current_id.as_deref() == Some(id) {
             self.current_id = None;
@@ -378,7 +415,23 @@ impl ZcodePool {
             quota.weekly_used_pct = Some(weekly.clamp(0.0, 100.0));
             quota.weekly_remaining_pct = Some((100.0 - weekly.clamp(0.0, 100.0)).clamp(0.0, 100.0));
         }
-        if quota.error.is_none() && !quota.exhausted() {
+        // A clean poll only proves the quota endpoint accepts the key; the
+        // model endpoint may still refuse it (BigModel 1113, a revoked key).
+        // Only a transient cooldown lapses on that. A refused key keeps its
+        // cooldown and verdict until they end or the user refreshes.
+        let refused = self
+            .cooldown_kinds
+            .get(id)
+            .is_some_and(|kind| *kind != ZcodeCooldown::Transient);
+        if refused {
+            if let Some(verdict) = self
+                .quotas
+                .get(id)
+                .and_then(|previous| previous.error.clone())
+            {
+                quota.error = Some(verdict);
+            }
+        } else if quota.error.is_none() && !quota.exhausted() {
             self.cooldowns.remove(id);
         }
         self.quotas.insert(id.to_string(), quota);
@@ -415,7 +468,15 @@ impl ZcodePool {
                 _ => 30 * 1000,
             }
         };
+        let kind = if package_unavailable {
+            ZcodeCooldown::PackageUnavailable
+        } else if matches!(status.as_u16(), 401 | 403) {
+            ZcodeCooldown::Unauthorized
+        } else {
+            ZcodeCooldown::Transient
+        };
         self.cooldowns.insert(id.to_string(), now + cooldown);
+        self.cooldown_kinds.insert(id.to_string(), kind);
         let quota = self.quotas.entry(id.to_string()).or_default();
         quota.error = Some(format!("{}：{}", status.as_u16(), message));
         quota.updated_at = Some(util::iso_now());
@@ -423,12 +484,24 @@ impl ZcodePool {
 
     pub fn mark_success(&mut self, id: &str) {
         self.cooldowns.remove(id);
+        self.cooldown_kinds.remove(id);
     }
 
     /// Manual refresh should give a topped-up/renewed account an immediate
     /// retry instead of waiting out the package-error cooldown.
     pub fn clear_failures(&mut self) {
         self.cooldowns.clear();
+        self.cooldown_kinds.clear();
+    }
+
+    /// A replaced key or host is a different upstream identity. Without this
+    /// a swapped-in Coding Plan key would sit out the old key's cooldown.
+    fn forget_failure(&mut self, id: &str) {
+        self.cooldowns.remove(id);
+        self.cooldown_kinds.remove(id);
+        if let Some(quota) = self.quotas.get_mut(id) {
+            quota.error = None;
+        }
     }
 
     pub fn pick(&mut self, now_ms: i64) -> Option<ZcodePoolAccount> {
@@ -513,6 +586,95 @@ impl ZcodePool {
             .iter()
             .filter_map(|account| self.quotas.get(&account.id)?.error.clone())
             .next()
+    }
+
+    /// The HTTP status `mark_failure` recorded for an account, e.g. "401".
+    fn failure_status(&self, id: &str) -> String {
+        self.quotas
+            .get(id)
+            .and_then(|quota| quota.error.as_deref())
+            .and_then(|error| error.split('：').next())
+            .map_or_else(
+                || "错误".to_string(),
+                |status| util::truncate_chars(status, 12),
+            )
+    }
+
+    /// Why `pick` has nothing to offer, so the proxy can tell a shortfall the
+    /// client can wait out from one that retrying only burns time on.
+    pub fn block(&self, now_ms: i64) -> ZcodePoolBlock {
+        if self.config.accounts.is_empty() {
+            return ZcodePoolBlock::Blocked(
+                "账号池里还没有账号。请在 AgentDeck 的 ZCode 账号池设置里添加 Coding Plan 专用 API Key"
+                    .to_string(),
+            );
+        }
+        let mut reasons: Vec<String> = Vec::new();
+        for account in &self.config.accounts {
+            if !account.enabled {
+                reasons.push(format!("{} 已停用", account.label));
+                continue;
+            }
+            if account.api_key.trim().is_empty() {
+                reasons.push(format!("{} 未填写 API Key", account.label));
+                continue;
+            }
+            if subscription_expired(account, now_ms) {
+                reasons.push(format!("{} 订阅已到期", account.label));
+                continue;
+            }
+            if let Some(until) = self
+                .cooldowns
+                .get(&account.id)
+                .copied()
+                .filter(|until| *until > now_ms)
+            {
+                let kind = self
+                    .cooldown_kinds
+                    .get(&account.id)
+                    .copied()
+                    .unwrap_or(ZcodeCooldown::Transient);
+                let retry = local_clock(until);
+                let reason = match kind {
+                    ZcodeCooldown::Transient => return ZcodePoolBlock::Transient,
+                    ZcodeCooldown::PackageUnavailable => format!(
+                        "{} 返回 1113（Key 可能不是 Coding Plan 专用 Key），{retry} 重试",
+                        account.label
+                    ),
+                    ZcodeCooldown::Unauthorized => format!(
+                        "{} 被上游拒绝（{}），{retry} 重试",
+                        account.label,
+                        self.failure_status(&account.id)
+                    ),
+                };
+                reasons.push(reason);
+                continue;
+            }
+            if let Some(quota) = self
+                .quotas
+                .get(&account.id)
+                .filter(|quota| quota.exhausted())
+            {
+                let (window, resets_at) = if quota.weekly_used_pct.is_some_and(|used| used >= 100.0)
+                {
+                    ("周额度已用尽", quota.weekly_resets_at.as_deref())
+                } else {
+                    ("5 小时额度已用尽", quota.five_hour_resets_at.as_deref())
+                };
+                reasons.push(format!(
+                    "{} {window}{}",
+                    account.label,
+                    reset_clock(resets_at)
+                ));
+            }
+        }
+        if reasons.is_empty() {
+            return ZcodePoolBlock::Transient;
+        }
+        ZcodePoolBlock::Blocked(format!(
+            "账号池没有可用账号：{}。处理后可在 AgentDeck 点「刷新额度」立即重试",
+            reasons.join("；")
+        ))
     }
 
     pub fn snapshot(&self, proxy_url: impl Into<String>, now_ms: i64) -> ZcodePoolSnapshot {
@@ -660,6 +822,21 @@ fn parse_iso_ms(raw: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(raw.trim())
         .ok()
         .map(|value| value.timestamp_millis())
+}
+
+/// Local wall-clock for a message the user reads; storage stays in UTC.
+fn local_clock(ms: i64) -> String {
+    DateTime::from_timestamp_millis(ms)
+        .map(|at| at.with_timezone(&Local).format("%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "-".to_string())
+}
+
+/// "，MM-DD HH:MM 重置" when the reset time is known, else empty.
+fn reset_clock(resets_at: Option<&str>) -> String {
+    resets_at
+        .and_then(parse_iso_ms)
+        .map(|ms| format!("，{} 重置", local_clock(ms)))
+        .unwrap_or_default()
 }
 
 pub async fn refresh_quotas(
@@ -1260,6 +1437,140 @@ mod tests {
             .and_then(|q| q.error.as_deref())
             .unwrap_or("")
             .contains("1113"));
+    }
+
+    #[test]
+    fn quota_poll_keeps_a_1113_cooldown() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![account("a", ZcodePoolHost::Bigmodel)]);
+        pool.mark_failure(
+            "a",
+            StatusCode::TOO_MANY_REQUESTS,
+            "[1113][余额不足或无可用资源包]",
+        );
+        // The quota endpoint accepts the same key the model endpoint refused.
+        pool.apply_quota("a", quota(10.0, now + 60_000, 20.0));
+        assert!(pool.pick(now + 1000).is_none());
+        assert!(pool
+            .quotas
+            .get("a")
+            .and_then(|q| q.error.as_deref())
+            .unwrap_or("")
+            .contains("1113"));
+    }
+
+    #[test]
+    fn quota_poll_keeps_an_auth_cooldown() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![account("a", ZcodePoolHost::Bigmodel)]);
+        pool.mark_failure("a", StatusCode::UNAUTHORIZED, "Authorization Token 非法");
+        pool.apply_quota("a", quota(10.0, now + 60_000, 20.0));
+        assert!(pool.pick(now + 1000).is_none());
+    }
+
+    #[test]
+    fn quota_poll_still_clears_a_transient_cooldown() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![account("a", ZcodePoolHost::Bigmodel)]);
+        pool.mark_failure("a", StatusCode::TOO_MANY_REQUESTS, "[1302][速率限制]");
+        assert!(pool.pick(now + 1000).is_none());
+        pool.apply_quota("a", quota(10.0, now + 60_000, 20.0));
+        assert_eq!(pool.pick(now + 1000).unwrap().id, "a");
+    }
+
+    #[test]
+    fn replacing_the_key_lifts_a_1113_cooldown() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![account("a", ZcodePoolHost::Bigmodel)]);
+        pool.mark_failure("a", StatusCode::TOO_MANY_REQUESTS, "[1113][余额不足]");
+        let edit = |key: Option<&str>| ZcodeAccountInput {
+            id: Some("a".to_string()),
+            label: "a".to_string(),
+            host: ZcodePoolHost::Bigmodel,
+            api_key: key.map(str::to_string),
+            subscription_expires_at: None,
+            enabled: None,
+        };
+        // Saving anything else must not lift the old key's cooldown.
+        pool.upsert(edit(None)).unwrap();
+        assert!(pool.pick(now + 1000).is_none());
+        pool.upsert(edit(Some("new.secret"))).unwrap();
+        assert_eq!(pool.pick(now + 1000).unwrap().id, "a");
+        assert!(pool.quotas.get("a").unwrap().error.is_none());
+    }
+
+    #[test]
+    fn manual_refresh_forgets_a_1113_failure() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![account("a", ZcodePoolHost::Bigmodel)]);
+        pool.mark_failure("a", StatusCode::TOO_MANY_REQUESTS, "[1113][余额不足]");
+        pool.clear_failures();
+        // A later clean poll must not resurrect the cleared verdict either.
+        pool.apply_quota("a", quota(10.0, now + 60_000, 20.0));
+        assert_eq!(pool.pick(now + 1000).unwrap().id, "a");
+        assert!(pool.quotas.get("a").unwrap().error.is_none());
+    }
+
+    #[test]
+    fn block_explains_every_unusable_account() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![
+            account("a", ZcodePoolHost::Bigmodel),
+            account("b", ZcodePoolHost::Bigmodel),
+            account("c", ZcodePoolHost::Bigmodel),
+        ]);
+        pool.mark_failure(
+            "a",
+            StatusCode::TOO_MANY_REQUESTS,
+            "[1113][余额不足或无可用资源包]",
+        );
+        let mut drained = quota(10.0, now + 60_000, 100.0);
+        drained.weekly_resets_at = Some(util::iso_from_millis(now + 3 * 60 * 60_000));
+        pool.apply_quota("b", drained);
+        pool.config.accounts[2].enabled = false;
+        let ZcodePoolBlock::Blocked(message) = pool.block(now) else {
+            panic!("expected a blocked pool");
+        };
+        assert!(message.contains("a 返回 1113"));
+        assert!(message.contains("Coding Plan 专用 Key"));
+        assert!(message.contains("b 周额度已用尽"));
+        assert!(message.contains("c 已停用"));
+        assert!(message.contains("刷新额度"));
+    }
+
+    #[test]
+    fn block_waits_out_only_transient_cooldowns() {
+        let now = Utc::now().timestamp_millis();
+        let mut pool = pool_with(vec![
+            account("a", ZcodePoolHost::Bigmodel),
+            account("b", ZcodePoolHost::Bigmodel),
+        ]);
+        pool.mark_failure(
+            "a",
+            StatusCode::TOO_MANY_REQUESTS,
+            "[1113][余额不足或无可用资源包]",
+        );
+        // A rate-limited sibling comes back on its own, so let the client wait.
+        pool.mark_failure("b", StatusCode::TOO_MANY_REQUESTS, "[1302][速率限制]");
+        assert_eq!(pool.block(now), ZcodePoolBlock::Transient);
+        pool.mark_failure(
+            "b",
+            StatusCode::UNAUTHORIZED,
+            "[1000]Authorization Token 非法",
+        );
+        let ZcodePoolBlock::Blocked(message) = pool.block(now) else {
+            panic!("expected a blocked pool");
+        };
+        assert!(message.contains("b 被上游拒绝（401）"));
+    }
+
+    #[test]
+    fn block_names_an_empty_pool() {
+        let pool = pool_with(vec![]);
+        let ZcodePoolBlock::Blocked(message) = pool.block(0) else {
+            panic!("expected a blocked pool");
+        };
+        assert!(message.contains("还没有账号"));
     }
 }
 

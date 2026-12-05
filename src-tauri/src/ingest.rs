@@ -1,6 +1,7 @@
 use crate::model::*;
 use crate::state::SharedState;
 use crate::util;
+use crate::zcode_pool::ZcodePoolBlock;
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, OriginalUri, Path, State as AxumState};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -350,6 +351,18 @@ async fn zcode_pool_proxy(
         }
     }
 
+    // A short cooldown lapses on its own: relay the upstream answer, or a
+    // retryable 503, and let the client's own retry ride it out. Anything
+    // else no retry can fix, so say why instead of spinning the client.
+    let block = {
+        let inner = shared.inner.lock().await;
+        inner
+            .zcode_pool
+            .block(chrono::Utc::now().timestamp_millis())
+    };
+    if let ZcodePoolBlock::Blocked(message) = block {
+        return blocked_response(&message);
+    }
     if let Some((status, body)) = last_error {
         return raw_response(status, HeaderMap::new(), body);
     }
@@ -674,6 +687,20 @@ async fn provider_pool_proxy(
 
 fn proxy_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"ok": false, "error": message}))).into_response()
+}
+
+/// A shortfall no retry can fix. ZCode retries 408/409/429/5xx, so the answer
+/// is a 400 carrying the explanation in Anthropic error shape, which the
+/// client shows verbatim instead of a generic "server error".
+fn blocked_response(message: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({
+            "type": "error",
+            "error": {"type": "invalid_request_error", "message": message}
+        })),
+    )
+        .into_response()
 }
 
 fn raw_response(status: StatusCode, headers: HeaderMap, body: Bytes) -> Response {
@@ -1324,4 +1351,24 @@ fn json_str(payload: &Value, keys: &[&str]) -> Option<String> {
 #[allow(dead_code)]
 fn transcript_path_from(payload: &Value) -> Option<PathBuf> {
     json_str(payload, &["transcript_path"]).map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn blocked_answer_is_a_non_retryable_400_carrying_the_explanation() {
+        let response = blocked_response("账号池没有可用账号：a 返回 1113");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(headers.get("content-type").unwrap(), "application/json");
+        assert_eq!(body["type"], "error");
+        assert_eq!(body["error"]["type"], "invalid_request_error");
+        assert_eq!(body["error"]["message"], "账号池没有可用账号：a 返回 1113");
+    }
 }

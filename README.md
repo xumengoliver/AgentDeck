@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.9.5 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.9.6 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -272,6 +272,8 @@ ZCode 官方同一时间只保留一个登录身份。AgentDeck 提供另一种�
    - 自 2026-10-16 起，标准模型 API Key 和 Coding Plan API Key 分开管理，互不通用
    - 标准 API Key 即使账号仍有套餐额度，也会返回 `1113 余额不足或无可用资源包`
    - 如果看到 1113，请到 BigModel 控制台按 Coding Plan 产品类型重新创建 Key 后替换
+   - 1113 的冷却持续 30 分钟，换 Key 或点「刷新额度」可立即解除
+   - 账号全部不可用时（1113、额度用尽、订阅到期），代理直接返回每个账号的原因和恢复时间，不会让 ZCode 反复重试；短暂限流仍由 ZCode 自动重试接上
 3. 复制面板里的 **Base URL** 与 **代理 API Key**。
 4. 在 ZCode → 设置 → 模型设置 → 添加供应商 → **创建自定义供应商**：
    - API 格式：`Anthropic Messages`
