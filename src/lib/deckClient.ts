@@ -316,6 +316,17 @@ class DeckClient {
     return invoke<ControlResult>("use_zcode_reset_card", { accountId, resetType });
   }
 
+  async setWidgetEnabled(enabled: boolean): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) {
+      this.state.settings = { ...this.state.settings, widgetEnabled: enabled };
+      this.emit();
+      return { ok: true, message: enabled ? "悬浮小组件已显示（演示）" : "悬浮小组件已隐藏（演示）" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("set_widget_enabled", { enabled });
+  }
+
   async saveSettings(settings: DeckSettings): Promise<ControlResult> {
     if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
     if (this.demo) {

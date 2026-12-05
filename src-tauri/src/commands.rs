@@ -59,6 +59,31 @@ pub async fn resolve_approval(
 }
 
 #[tauri::command]
+pub async fn set_widget_enabled(
+    state: State<'_, SharedState>,
+    enabled: bool,
+) -> Result<ControlResult, String> {
+    {
+        let mut inner = state.inner.lock().await;
+        inner.settings.widget_enabled = enabled;
+        if let Err(error) = inner.save_settings() {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    let app = state.app.clone();
+    let app_for_call = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = crate::windows::apply_widget_visible(&app_for_call, enabled);
+    });
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(if enabled {
+        "悬浮小组件已显示"
+    } else {
+        "悬浮小组件已隐藏"
+    }))
+}
+
+#[tauri::command]
 pub async fn save_settings(
     state: State<'_, SharedState>,
     settings: Settings,

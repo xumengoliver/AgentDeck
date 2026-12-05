@@ -63,6 +63,7 @@ pub fn run() {
             commands::control_agent,
             commands::resolve_approval,
             commands::save_settings,
+            commands::set_widget_enabled,
             commands::install_integration,
             commands::uninstall_integration,
             commands::open_path,

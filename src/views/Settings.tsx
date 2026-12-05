@@ -96,6 +96,7 @@ export function Settings({
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [widgetBusy, setWidgetBusy] = useState(false);
 
   const checkForUpdate = async (announce: boolean) => {
     setCheckingUpdate(true);
@@ -134,11 +135,14 @@ export function Settings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot.demo]);
 
-  useEffect(() => {
-    setForm({ ...snapshot.settings, demoMode: snapshot.demo });
-  }, [snapshot.settings, snapshot.demo]);
-
   const dirty = JSON.stringify(form) !== JSON.stringify({ ...snapshot.settings, demoMode: snapshot.demo });
+
+  useEffect(() => {
+    // Live snapshots arrive every 3s. Do not overwrite changes the user is
+    // still editing; only synchronize when the form is clean or after save.
+    if (dirty) return;
+    setForm({ ...snapshot.settings, demoMode: snapshot.demo });
+  }, [snapshot.settings, snapshot.demo, dirty]);
 
   const patch = <K extends keyof DeckSettings>(key: K, value: DeckSettings[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -153,6 +157,22 @@ export function Settings({
       window.setTimeout(() => setSaved(false), 2_500);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const toggleWidget = async (enabled: boolean) => {
+    if (widgetBusy) return;
+    setWidgetBusy(true);
+    patch("widgetEnabled", enabled);
+    try {
+      const result = await deck.setWidgetEnabled(enabled);
+      onToast(result.message);
+      if (!result.ok) patch("widgetEnabled", !enabled);
+    } catch (cause) {
+      patch("widgetEnabled", !enabled);
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setWidgetBusy(false);
     }
   };
 
@@ -219,7 +239,8 @@ export function Settings({
             >
               <Toggle
                 checked={form.widgetEnabled}
-                onChange={(checked) => patch("widgetEnabled", checked)}
+                disabled={widgetBusy}
+                onChange={(checked) => void toggleWidget(checked)}
               />
             </SettingRow>
             <SettingRow
