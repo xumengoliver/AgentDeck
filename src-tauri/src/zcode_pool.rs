@@ -729,11 +729,27 @@ async fn fetch_subscription_expiry(client: &Client, account: &ZcodePoolAccount) 
         if !matches!(status, "VALID" | "ACTIVE" | "SUCCESS") {
             continue;
         }
+        let auto_renew = subscription
+            .get("autoRenew")
+            .map(auto_renew_enabled)
+            .unwrap_or(false);
+        // `valid` can describe the next unpaid billing period (for example
+        // 2026-12-19 → 2027-01-19 while nextRenewTime is 2026-12-19). The
+        // subscription term ends at nextRenewTime; only without auto-renew and
+        // without nextRenewTime do we fall back to the end of `valid`.
         let raw = subscription
-            .get("valid")
+            .get("nextRenewTime")
             .and_then(Value::as_str)
-            .and_then(valid_range_end)
-            .or_else(|| subscription.get("nextRenewTime").and_then(Value::as_str));
+            .or_else(|| {
+                if auto_renew {
+                    None
+                } else {
+                    subscription
+                        .get("valid")
+                        .and_then(Value::as_str)
+                        .and_then(valid_range_end)
+                }
+            });
         let Some(expiry) = raw.and_then(parse_beijing_expiry) else {
             continue;
         };
@@ -746,6 +762,10 @@ async fn fetch_subscription_expiry(client: &Client, account: &ZcodePoolAccount) 
         }
     }
     best
+}
+
+fn auto_renew_enabled(value: &Value) -> bool {
+    value.as_bool() == Some(true) || value.as_i64() == Some(1)
 }
 
 /// Subscription `valid` is `start-end` in Beijing local time; split at the
@@ -1104,6 +1124,21 @@ mod tests {
             parse_beijing_expiry("2027-01-19 10:00:00").as_deref(),
             Some("2027-01-19T02:00:00+00:00")
         );
+    }
+
+    #[test]
+    fn prefers_next_renew_over_future_valid_period() {
+        let value = json!({
+            "status": "VALID",
+            "valid": "2026-12-19 10:00:00-2027-01-19 10:00:00",
+            "autoRenew": 0,
+            "nextRenewTime": "2026-12-19"
+        });
+        let expiry = value
+            .get("nextRenewTime")
+            .and_then(Value::as_str)
+            .and_then(parse_beijing_expiry);
+        assert_eq!(expiry.as_deref(), Some("2026-12-19T15:59:59+00:00"));
     }
 
     #[test]
