@@ -46,6 +46,8 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
     setBusy(true);
     setError(null);
     try {
+      // Open the page first; this must not depend on the device-code request.
+      await deck.openGitHubLogin("https://github.com/login/device");
       const snapshot = await deck.githubLoginStart();
       if (snapshot.device) {
         await deck.openExternal(snapshot.device.verificationUri);

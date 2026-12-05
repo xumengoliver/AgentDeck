@@ -147,7 +147,7 @@ function AccountCard({
           )}
         </div>
       </div>
-      <div className="pool-row-metrics">
+      <div className="pool-account-metrics">
         <div className="pool-row-metric">
           <span>5 小时余额</span>
           <strong>{pct(quota.fiveHourRemainingPct)}</strong>
@@ -234,6 +234,8 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
     await act(() => deck.useZcodeResetCard(account.id, type));
   };
 
+  const current = pool.accounts.find((account) => account.id === pool.currentAccountId);
+
   const copy = async (value: string, label: string) => {
     await copyToClipboard(value);
     onToast(`已复制${label}`);
@@ -285,7 +287,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
         </button>
       </div>
 
-      <div className="pool-strategy-row">
+      <div className="pool-toolbar">
         <label htmlFor="pool-strategy">切换策略</label>
         <div className="pool-select-wrap">
           <select
@@ -302,10 +304,9 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
           </select>
           <ChevronDown size={13} />
         </div>
-        <p>
-          智能策略会在当前账号低于安全余量时，优先切到 5 小时窗口最早重置且有足够余量的账号，减少额度过期浪费。
-          启动或空闲 5 分钟后会重新评估最佳账号。
-        </p>
+        <span className="pool-toolbar-note">
+          {current ? `当前：${current.label}` : "尚未选择当前账号"} · 启动或空闲 5 分钟后重选
+        </span>
       </div>
 
       <div className="pool-account-list">
@@ -407,11 +408,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
       )}
 
       <div className="pool-proxy-box">
-        <div className="pool-proxy-head">
-          <KeyRound size={14} />
-          <strong>ZCode 自定义供应商</strong>
-          <span>用下面的地址替换官方登录，ZCode 会话无需重新登录</span>
-        </div>
+        <div className="pool-proxy-head"><KeyRound size={13} /><strong>代理地址</strong></div>
         <div className="pool-copy-row">
           <span>Base URL</span>
           <code>{pool.proxyUrl}</code>
@@ -430,8 +427,8 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
           </button>
         </div>
         <p className="pool-proxy-help">
-          ZCode → 设置 → 模型设置 → 添加供应商 → 创建自定义供应商；协议选 Anthropic Messages，模型填 GLM-5.4 / GLM-5.3-Flash。
-          API Key 只保存在本机 <code>~/.agentdeck/zcode-pool.json</code>（权限 600），不会上传。
+          ZCode → 设置 → 模型设置 → 添加供应商；协议选 Anthropic Messages，模型填 GLM-5.4 / GLM-5.3-Flash。
+          真实 Key 只保存在本机，不会上传。
         </p>
       </div>
     </section>

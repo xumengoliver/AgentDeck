@@ -2,7 +2,7 @@ use crate::control;
 use crate::model::*;
 use crate::state::SharedState;
 use crate::util;
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 
 async fn read_only(state: &State<'_, SharedState>) -> bool {
@@ -107,6 +107,32 @@ fn open_github_url(url: &str) -> Result<(), String> {
 #[tauri::command]
 pub async fn open_external(url: String) -> Result<(), String> {
     open_github_url(&url)
+}
+
+/// Open GitHub's device authorization page inside a dedicated Tauri window.
+/// This bypasses every external-browser/LaunchServices failure mode and gives
+/// the user the page immediately, even if the device-code request is slow.
+#[tauri::command]
+pub async fn open_github_login_window(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/login/device") {
+        return Err("只允许打开 GitHub Device Flow 页面".to_string());
+    }
+    if let Some(window) = app.get_webview_window("github-login") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let parsed = url
+        .parse()
+        .map_err(|error| format!("GitHub 登录地址无效：{error}"))?;
+    tauri::WebviewWindowBuilder::new(&app, "github-login", tauri::WebviewUrl::External(parsed))
+        .title("GitHub 登录")
+        .inner_size(560.0, 760.0)
+        .min_inner_size(420.0, 560.0)
+        .resizable(true)
+        .build()
+        .map_err(|error| format!("无法打开 GitHub 登录窗口：{error}"))?;
+    Ok(())
 }
 
 #[tauri::command]

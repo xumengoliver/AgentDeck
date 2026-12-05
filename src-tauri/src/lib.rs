@@ -108,6 +108,7 @@ pub fn run() {
             commands::refresh_provider_pools,
             commands::github_login_start,
             commands::open_external,
+            commands::open_github_login_window,
             commands::github_login_poll,
             commands::github_sync_setup_pin,
             commands::github_sync_now,

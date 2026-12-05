@@ -71,39 +71,45 @@ function AccountRow({
 }) {
   const balance = account.balances[0];
   return (
-    <article className={cn("ds-account", `status-${account.status}`, account.current && "is-current")}>
-      <div className="ds-account-main">
-        <div className="ds-account-title">
+    <article className={cn("pool-account-row", `status-${account.status}`, account.current && "is-current")}>
+      <div className="pool-account-identity">
+        <div className="pool-account-titleline">
+          <span className="pool-account-badge">DeepSeek</span>
           <strong>{account.label}</strong>
-          {account.current && <span className="ds-current">当前</span>}
-          <span className={cn("ds-status", `status-${account.status}`)}>
+          {account.current && <span className="pool-current-chip">当前</span>}
+          <span className={cn("pool-status-pill", `status-${account.status}`)}>
             {STATUS_LABEL[account.status] ?? account.status}
           </span>
         </div>
-        <span className="ds-account-meta">
-          {account.hasKey ? "API Key 已保存" : "缺少 API Key"} · 预警阈值{" "}
-          {money(balance?.currency ?? "CNY", account.lowBalanceThreshold)}
+        <span className="pool-account-keyline">
+          {account.hasKey ? "API Key 已保存" : "缺少 API Key"} · 预警阈值 {money(balance?.currency ?? "CNY", account.lowBalanceThreshold)}
+        </span>
+        <span className="pool-account-subline">
+          <b>余额充值</b>
+          <span>{balance ? "参与余额路由" : "等待余额数据"}</span>
         </span>
       </div>
-      <div className="ds-account-balance">
-        <span>余额</span>
-        <strong>{balance ? money(balance.currency, balance.total) : "—"}</strong>
-        {balance && (
-          <small>
-            充值 {money(balance.currency, balance.toppedUp)}
-            {balance.granted > 0 ? ` · 赠送 ${money(balance.currency, balance.granted)}` : ""}
-          </small>
-        )}
+      <div className="pool-account-metrics">
+        <div className="pool-row-metric">
+          <span>余额</span>
+          <strong>{balance ? money(balance.currency, balance.total) : "—"}</strong>
+          {balance && (
+            <small>
+              充值 {money(balance.currency, balance.toppedUp)}
+              {balance.granted > 0 ? ` · 赠送 ${money(balance.currency, balance.granted)}` : ""}
+            </small>
+          )}
+        </div>
       </div>
-      <div className="ds-account-actions">
-        <button type="button" className="ds-icon-button" onClick={onEdit} title="编辑" disabled={busy}>
+      <div className="pool-row-actions">
+        <button type="button" className="pool-icon-button" onClick={onEdit} title="编辑" disabled={busy}>
           <Pencil size={14} />
         </button>
-        <button type="button" className="ds-icon-button danger" onClick={onDelete} title="删除" disabled={busy}>
+        <button type="button" className="pool-icon-button danger" onClick={onDelete} title="删除" disabled={busy}>
           <Trash2 size={14} />
         </button>
       </div>
-      {account.error && <p className="ds-account-error">{account.error}</p>}
+      {account.error && <p className="pool-account-error">{account.error}</p>}
     </article>
   );
 }
@@ -221,10 +227,11 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
         </div>
       )}
 
-      <div className="ds-toolbar">
-        <label>
-          <span>切换策略</span>
+      <div className="pool-toolbar">
+        <label htmlFor="deepseek-strategy">切换策略</label>
+        <div className="pool-select-wrap">
           <select
+            id="deepseek-strategy"
             value={pool.strategy}
             onChange={(event) =>
               void act(() => deck.setDeepseekStrategy(event.target.value as DeepseekStrategy))
@@ -235,13 +242,14 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
               <option key={strategy} value={strategy}>{STRATEGY_LABEL[strategy]}</option>
             ))}
           </select>
-        </label>
-        <span className="ds-current-account">
-          {current ? `当前：${current.label}` : "尚未选择当前账号"}
+          <ChevronDown size={13} />
+        </div>
+        <span className="pool-toolbar-note">
+          {current ? `当前：${current.label}` : "尚未选择当前账号"} · 启动或空闲 5 分钟后重选
         </span>
       </div>
 
-      <div className="ds-account-list">
+      <div className="pool-account-list">
         {accounts.map((account) => (
           <AccountRow
             key={account.id}
@@ -329,27 +337,27 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
           </div>
         </div>
       ) : (
-        <button type="button" className="ds-add-button" onClick={() => setEditing(emptyForm())} disabled={busy}>
+        <button type="button" className="pool-add-button" onClick={() => setEditing(emptyForm())} disabled={busy}>
           <Plus size={14} /> 添加 DeepSeek Key
         </button>
       )}
 
-      <div className="ds-proxy-box">
-        <div className="ds-proxy-head"><KeyRound size={13} /> OpenAI 兼容代理</div>
-        <div className="ds-proxy-row">
+      <div className="pool-proxy-box">
+        <div className="pool-proxy-head"><KeyRound size={13} /><strong>代理地址</strong></div>
+        <div className="pool-copy-row">
           <span>Base URL</span>
           <code>{pool.proxyUrl}</code>
-          <button type="button" onClick={() => void copy(pool.proxyUrl, " Base URL")} title="复制"><Copy size={12} /></button>
+          <button type="button" className="pool-icon-button" onClick={() => void copy(pool.proxyUrl, " Base URL")} title="复制"><Copy size={13} /></button>
         </div>
-        <div className="ds-proxy-row">
+        <div className="pool-copy-row">
           <span>API Key</span>
-          <code>{pool.proxyKey}</code>
-          <button type="button" onClick={() => void copy(pool.proxyKey, "代理 Key")} title="复制"><Copy size={12} /></button>
+          <code>{showKey ? pool.proxyKey : "••••••••••••••••"}</code>
+          <button type="button" className="pool-icon-button" onClick={() => void copy(pool.proxyKey, "代理 Key")} title="复制"><Copy size={13} /></button>
+          <button type="button" className="pool-icon-button" onClick={() => setShowKey((value) => !value)} title={showKey ? "隐藏" : "显示"}>{showKey ? "隐藏" : "显示"}</button>
         </div>
-        <p>
-          把 OpenAI 客户端的 Base URL 指向这里，使用代理 Key 访问。只会按请求边界切换 Key；
-          流式响应中途不会换号。启动或空闲 5 分钟后会重新评估最佳账号。
-          DeepSeek 余额查询与低余额预警不需要启用代理。
+        <p className="pool-proxy-help">
+          把 OpenAI 客户端的 Base URL 指向这里，使用代理 Key 访问；真实 Key 只保存在本机。
+          启动或空闲 5 分钟后会重新评估最佳账号。
         </p>
       </div>
     </section>

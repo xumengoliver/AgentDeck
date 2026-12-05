@@ -8240,3 +8240,63 @@ kbd {
   font-size: 8.5px;
   line-height: 1.4;
 }
+
+/* Shared account-pool toolbar and metrics (ZCode + DeepSeek). */
+.pool-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 13px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.pool-toolbar > label {
+  color: var(--faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.pool-toolbar .pool-select-wrap {
+  width: min(320px, 100%);
+}
+
+.pool-toolbar-note {
+  margin-left: auto;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  white-space: nowrap;
+}
+
+.pool-account-metrics {
+  display: flex;
+  align-items: flex-start;
+  gap: 28px;
+}
+
+.pool-account-row.status-low,
+.pool-account-row.status-empty {
+  border-color: rgba(240, 180, 41, 0.28);
+}
+
+.pool-account-row.status-cooldown {
+  border-color: rgba(211, 161, 94, 0.25);
+}
+
+.pool-account-row.status-error {
+  border-color: rgba(255, 107, 107, 0.26);
+}
+
+.pool-status-pill.status-low,
+.pool-status-pill.status-empty,
+.pool-status-pill.status-cooldown {
+  background: rgba(211, 161, 94, 0.1);
+  color: #d3a15e;
+}
+
+.pool-status-pill.status-pending {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--faint);
+}

@@ -398,6 +398,15 @@ class DeckClient {
     return invoke<SyncSnapshot>("github_login_start");
   }
 
+  async openGitHubLogin(url: string): Promise<void> {
+    if (this.httpLive || this.demo) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_github_login_window", { url });
+  }
+
   async openExternal(url: string): Promise<void> {
     if (this.httpLive || this.demo) {
       window.open(url, "_blank", "noopener,noreferrer");
