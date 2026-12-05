@@ -8169,3 +8169,61 @@ kbd {
   font-size: 10px;
   white-space: nowrap;
 }
+
+/* Account pools: shared collapsed state */
+.account-pool-card.is-collapsed > :not(.settings-card-head):not(.pool-collapsed-note) {
+  display: none;
+}
+
+.account-pool-card .pool-collapsed-note {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px 13px;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.account-pool-card.is-collapsed .pool-collapsed-note {
+  display: flex;
+}
+
+.account-pool-card .pool-collapsed-note button {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-soft);
+  font-size: 9.5px;
+}
+
+.account-pool-card .pool-collapsed-note button:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.pool-collapse-button {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--faint);
+}
+
+.pool-collapse-button:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+.pool-collapse-button svg {
+  transition: transform 150ms ease;
+}
+
+.pool-collapse-button svg.is-collapsed {
+  transform: rotate(-90deg);
+}

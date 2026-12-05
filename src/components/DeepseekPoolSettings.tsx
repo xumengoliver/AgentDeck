@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ChevronDown,
   Copy,
   KeyRound,
   Pencil,
@@ -111,6 +112,11 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
   const [editing, setEditing] = useState<DeepseekAccountInput | null>(null);
   const [busy, setBusy] = useState(false);
   const [showKey, setShowKey] = useState(false);
+  const [expanded, setExpanded] = useState((pool?.accounts.length ?? 0) > 0);
+
+  useEffect(() => {
+    setExpanded((pool?.accounts.length ?? 0) > 0);
+  }, [pool?.accounts.length]);
 
   useEffect(() => {
     if (!pool) setEditing(null);
@@ -166,7 +172,7 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
   const low = accounts.filter((account) => account.status === "low" || account.status === "empty");
 
   return (
-    <section className="settings-card zcode-pool-card ds-pool-card">
+    <section className={cn("settings-card zcode-pool-card ds-pool-card account-pool-card", !expanded && "is-collapsed")}>
       <div className="settings-card-head zcode-pool-head">
         <span className="settings-card-icon"><Wallet size={16} /></span>
         <div>
@@ -190,7 +196,22 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
           >
             <RefreshCw size={13} className={busy ? "spin" : undefined} /> 刷新余额
           </button>
+          <button
+            type="button"
+            className="pool-collapse-button"
+            onClick={() => setExpanded((value) => !value)}
+            title={expanded ? "收起账号池" : "展开账号池"}
+          >
+            <ChevronDown size={14} className={expanded ? undefined : "is-collapsed"} />
+          </button>
         </span>
+      </div>
+
+      <div className="pool-collapsed-note">
+        <span>{pool.accounts.length === 0 ? "未配置账号 · 默认收起" : `${pool.accounts.length} 个账号 · 已收起`}</span>
+        <button type="button" onClick={() => setExpanded(true)}>
+          {pool.accounts.length === 0 ? "配置账号池" : "展开"}
+        </button>
       </div>
 
       {low.length > 0 && (
