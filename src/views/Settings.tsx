@@ -25,6 +25,7 @@ import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
 import { ZcodePoolSettings } from "../components/ZcodePoolSettings";
 import { DeepseekPoolSettings } from "../components/DeepseekPoolSettings";
 import { GithubSyncSettings } from "../components/GithubSyncSettings";
+import { ModelCatalogSettings } from "../components/ModelCatalogSettings";
 
 function Toggle({
   checked,
@@ -324,6 +325,8 @@ export function Settings({
             sync={snapshot.sync}
             onToast={onToast}
           />
+
+          <ModelCatalogSettings />
 
           <ZcodePoolSettings
             pool={snapshot.zcodePool}

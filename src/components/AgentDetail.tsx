@@ -24,6 +24,7 @@ import { useEffect, useState } from "react";
 import type { Agent, Approval, DeckEvent } from "../types";
 import { providerOf, STATUS } from "../lib/providers";
 import { cacheHitRate } from "../lib/format";
+import { formatTokens, profileSourceLabel, resolveModel } from "../lib/modelCatalog";
 import {
   clockTime,
   cn,
@@ -155,6 +156,15 @@ export function AgentDetail({
             <div className="drawer-meta">
               <span className="meta-label">模型</span>
               <span className="meta-value">{agent.model}</span>
+              {(() => {
+                const profile = resolveModel(agent.provider, agent.model);
+                return (
+                  <span className="model-profile-hint" title={`${profileSourceLabel(profile)} · 参考值，不自动改写客户端`}>
+                    上下文 {formatTokens(profile.contextWindow)} · 建议输入 {formatTokens(profile.recommendedInput)} · 输出 {formatTokens(profile.maxOutput)} · 推理 {profile.reasoningEffort}
+                    {profile.matched === "default" ? " · 默认配置" : ""}
+                  </span>
+                );
+              })()}
             </div>
             <div className="drawer-meta">
               <span className="meta-label">已运行</span>

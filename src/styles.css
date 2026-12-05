@@ -8227,3 +8227,13 @@ kbd {
 .pool-collapse-button svg.is-collapsed {
   transform: rotate(-90deg);
 }
+
+/* Model capability hint in agent detail */
+.model-profile-hint {
+  display: block;
+  margin-top: 3px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1.4;
+}

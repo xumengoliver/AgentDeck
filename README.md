@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.7.0 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.8.0 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -106,6 +106,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 启动、每 6 小时和设置页手动检查 GitHub 最新版本；可自动下载 DMG 并打开安装器
 - **DeepSeek 账号池**：多 Key 余额汇总、低余额预警、OpenAI 兼容代理和按请求自动换 Key
 - **GitHub 同步**：Device Flow 登录，配置和账号池端到端加密后自动同步到 secret Gist
+- **模型默认配置**：按模型给出上下文、建议输入、最大输出和推理深度；未匹配时使用安全默认值
 
 <img src="docs/screenshots/quota-widget.png" width="300" alt="AgentDeck 菜单栏限额面板：5 小时与周额度倒计时、余额和本地重置时间">
 
@@ -294,6 +295,20 @@ DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 Dee
 > 同一 DeepSeek 账号下的多个 Key 共享余额，换 Key 没有意义；要准备不同账号的 Key。余额查询不需要启用代理。
 
 <img src="docs/screenshots/settings-deepseek.png" alt="AgentDeck DeepSeek 账号池：余额、预警阈值、切换策略和 OpenAI 兼容代理" width="100%">
+
+### 模型默认配置
+
+设置 → **模型默认配置** 内置一份模型能力表：
+
+- 每个模型记录：上下文上限、建议输入、最大输出、推理深度、来源和更新时间
+- 未匹配到具体模型时，先回退到 Provider 默认值；Provider 也未配置时使用全局默认值
+- 当前全局兜底：**128K 上下文 / 96K 建议输入 / 16K 最大输出 / medium**
+- Agent 详情页会显示当前模型的推荐值；来源标记为 `official`、`community`、`provider-default` 或 `default`
+- 这些是**参考配置，不会静默覆盖 ZCode / Claude Code / Codex 的客户端设置**
+- 新模型或新 Provider 通过维护 `src/modelCatalog.json` 加入；未知模型始终有默认值可用
+- 表内数值来自官方/社区资料，模型版本和区域可能有差异；客户端本地配置优先
+
+<img src="docs/screenshots/settings-models.png" alt="AgentDeck 模型默认配置：上下文、输入预算、输出和推理深度" width="100%">
 
 ### GitHub 同步（可选）
 
