@@ -33,6 +33,7 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
+            let tray_only = state::load_settings(&util::app_home()).tray_only;
             let context: SharedState = Arc::new(AppCtx::new(app.handle().clone()));
             app.manage(context.clone());
 
@@ -52,7 +53,7 @@ pub fn run() {
             });
 
             setup_notifications(&context);
-            windows::setup(app)?;
+            windows::setup(app, tray_only)?;
             let _ = app.handle().emit("deck://ready", true);
             Ok(())
         })
@@ -72,9 +73,6 @@ pub fn run() {
             commands::open_widget,
             commands::open_quota_widget,
             commands::close_quota_widget,
-            commands::show_quota_cards,
-            commands::sync_quota_cards,
-            commands::dismiss_quota_card,
             commands::notify_quota_warning,
             commands::save_zcode_account,
             commands::delete_zcode_account,

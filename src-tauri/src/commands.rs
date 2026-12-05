@@ -60,6 +60,10 @@ pub async fn save_settings(
         let inner = state.inner.lock().await;
         inner.settings.launch_at_login
     };
+    let previous_tray_only = {
+        let inner = state.inner.lock().await;
+        inner.settings.tray_only
+    };
     let mut autostart_warning: Option<String> = None;
     if settings.launch_at_login != previous_launch {
         let autolaunch = state.app.autolaunch();
@@ -78,6 +82,14 @@ pub async fn save_settings(
         if let Err(error) = inner.save_settings() {
             return Ok(ControlResult::err(error));
         }
+    }
+    if previous_tray_only != settings.tray_only {
+        let app = state.app.clone();
+        let enabled = settings.tray_only;
+        let app_for_call = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = crate::windows::apply_tray_only(&app_for_call, enabled);
+        });
     }
     state.emit_snapshot().await;
     if let Some(warning) = autostart_warning {
@@ -181,48 +193,14 @@ pub async fn open_widget(state: State<'_, SharedState>) -> Result<ControlResult,
 
 #[tauri::command]
 pub fn open_quota_widget(state: State<'_, SharedState>) -> Result<ControlResult, String> {
-    match crate::windows::open_quota_widget(&state.app) {
-        Ok(()) => Ok(ControlResult::ok("限额重置小组件已打开")),
-        Err(error) => {
-            tracing::error!("failed to open quota widget: {error}");
-            Err(format!("无法打开限额小组件：{error}"))
-        }
-    }
+    crate::windows::show_quota_popover(&state.app, None);
+    Ok(ControlResult::ok("限额监控已打开"))
 }
 
 #[tauri::command]
 pub async fn close_quota_widget(state: State<'_, SharedState>) -> Result<ControlResult, String> {
-    crate::windows::close_quota_widget(&state.app);
-    Ok(ControlResult::ok("限额重置小组件已收起"))
-}
-
-#[tauri::command]
-pub fn show_quota_cards(
-    state: State<'_, SharedState>,
-    ids: Vec<String>,
-) -> Result<ControlResult, String> {
-    crate::windows::show_quota_cards(&state.app, &ids)
-        .map_err(|error| format!("无法显示限额悬浮条：{error}"))?;
-    Ok(ControlResult::ok("限额悬浮条已显示"))
-}
-
-#[tauri::command]
-pub fn sync_quota_cards(
-    state: State<'_, SharedState>,
-    ids: Vec<String>,
-) -> Result<ControlResult, String> {
-    crate::windows::sync_quota_cards_hidden(&state.app, &ids)
-        .map_err(|error| format!("无法同步限额悬浮条：{error}"))?;
-    Ok(ControlResult::ok("限额悬浮条已同步"))
-}
-
-#[tauri::command]
-pub fn dismiss_quota_card(
-    state: State<'_, SharedState>,
-    id: String,
-) -> Result<ControlResult, String> {
-    crate::windows::dismiss_quota_card(&state.app, &id);
-    Ok(ControlResult::ok("已收起该限额悬浮条"))
+    crate::windows::close_quota_popover(&state.app);
+    Ok(ControlResult::ok("限额监控已收起"))
 }
 
 #[tauri::command]

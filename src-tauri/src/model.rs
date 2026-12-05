@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.3.2";
+pub const APP_VERSION: &str = "0.4.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -476,6 +476,8 @@ pub struct Settings {
     pub launch_at_login: bool,
     pub demo_mode: bool,
     pub retention_days: u32,
+    #[serde(default)]
+    pub tray_only: bool,
 }
 
 impl Default for Settings {
@@ -488,6 +490,7 @@ impl Default for Settings {
             launch_at_login: false,
             demo_mode: false,
             retention_days: 30,
+            tray_only: false,
         }
     }
 }

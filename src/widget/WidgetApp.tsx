@@ -539,7 +539,7 @@ export function WidgetApp() {
                   .then((result) => setMessage(result.message))
                   .catch((error) => setMessage(error instanceof Error ? error.message : String(error)));
               }}
-              title="限额重置小组件"
+              title="打开菜单栏限额监控"
             >
               <Timer size={13} />
             </button>

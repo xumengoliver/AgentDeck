@@ -377,7 +377,7 @@ class DeckClient {
     if (this.httpLive || this.demo || !isTauriRuntime()) {
       const params = new URLSearchParams(window.location.search);
       params.set("window", "quota");
-      window.open(`/?${params.toString()}`, "_blank", "width=430,height=560");
+      window.open(`/?${params.toString()}`, "_blank", "width=360,height=480");
       return { ok: true, message: "已在浏览器预览中打开限额小组件" };
     }
     const { invoke } = await import("@tauri-apps/api/core");
@@ -389,24 +389,6 @@ class DeckClient {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("close_quota_widget");
   }
-  async showQuotaCards(ids: string[]): Promise<ControlResult> {
-    if (!isTauriRuntime()) return { ok: true, message: "预览模式" };
-    const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<ControlResult>("show_quota_cards", { ids });
-  }
-
-  async syncQuotaCards(ids: string[]): Promise<ControlResult> {
-    if (!isTauriRuntime()) return { ok: true, message: "预览模式" };
-    const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<ControlResult>("sync_quota_cards", { ids });
-  }
-
-  async dismissQuotaCard(id: string): Promise<ControlResult> {
-    if (!isTauriRuntime()) return { ok: true, message: "预览模式" };
-    const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<ControlResult>("dismiss_quota_card", { id });
-  }
-
   async openWidget(): Promise<ControlResult> {
     if (!isTauriRuntime()) return { ok: false, message: "浮窗模式需要桌面版" };
     const { invoke } = await import("@tauri-apps/api/core");

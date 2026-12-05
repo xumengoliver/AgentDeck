@@ -773,7 +773,7 @@ fn normalize_parent_id(agent: &mut Agent) {
     }
 }
 
-fn load_settings(app_home: &PathBuf) -> Settings {
+pub fn load_settings(app_home: &PathBuf) -> Settings {
     let path = app_home.join("settings.json");
     let mut settings: Settings = util::read_json(&path).unwrap_or_default();
     if settings.port < 1024 {

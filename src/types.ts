@@ -162,6 +162,7 @@ export interface DeckSettings {
   launchAtLogin: boolean;
   demoMode: boolean;
   retentionDays: number;
+  trayOnly: boolean;
 }
 
 export interface ServerInfo {

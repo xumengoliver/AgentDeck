@@ -741,13 +741,14 @@ export const demoSnapshot: DashboardSnapshot = {
     sound: false,
     launchAtLogin: false,
     demoMode: true,
-    retentionDays: 30
+    retentionDays: 30,
+    trayOnly: false
   },
   server: {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.3.2",
+    version: "0.4.0",
     uptimeSec: 5_423
   },
   zcodePool: {

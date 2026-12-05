@@ -1,24 +1,30 @@
-//! Window lifecycle for the floating widget + full dashboard.
+//! Window lifecycle for the floating widget, full dashboard, and tray quota popover.
 //!
-//! AgentDeck starts as a small always-on-top widget docked to the right edge.
-//! The dashboard is a hidden main window that the widget can reveal. Closing the
-//! dashboard returns to the widget instead of quitting.
+//! AgentDeck normally starts as a small always-on-top widget docked to the right
+//! edge. In tray-only mode the widget is hidden, the Dock icon is removed on
+//! macOS, and all quota information lives behind a small menu bar icon.
 
-use std::collections::HashSet;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+#[cfg(target_os = "macos")]
+use tauri::ActivationPolicy;
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+    image::Image,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, PhysicalPosition, Rect, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 pub const WIDGET_LABEL: &str = "widget";
 pub const DASHBOARD_LABEL: &str = "main";
 pub const QUOTA_LABEL: &str = "quota";
-const QUOTA_CARD_PREFIX: &str = "quota-card-";
-const QUOTA_CARD_WIDTH: f64 = 310.0;
-const QUOTA_CARD_HEIGHT: f64 = 72.0;
 
-pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
+static TRAY_ONLY: AtomicBool = AtomicBool::new(false);
+static LAST_QUOTA_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn setup(app: &mut tauri::App, tray_only: bool) -> tauri::Result<()> {
     let app_handle = app.handle().clone();
 
     if let Some(main) = app.get_webview_window(DASHBOARD_LABEL) {
@@ -28,16 +34,27 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = dashboard.hide();
-                show_widget(&handle);
-                let _ = handle.emit_to(WIDGET_LABEL, "deck://collapse", true);
+                if !TRAY_ONLY.load(Ordering::Relaxed) {
+                    show_widget(&handle);
+                    let _ = handle.emit_to(WIDGET_LABEL, "deck://collapse", true);
+                }
             }
         });
     }
 
+    #[cfg(target_os = "macos")]
+    if tray_only {
+        let _ = app.set_activation_policy(ActivationPolicy::Accessory);
+    }
+
+    build_tray(app)?;
+
     if app.get_webview_window(WIDGET_LABEL).is_none() {
-        match build_widget(app) {
+        match build_widget(app, !tray_only) {
             Ok(widget) => {
-                let _ = dock_right(&widget);
+                if !tray_only {
+                    let _ = dock_right(&widget);
+                }
                 let handle = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
                     hover_monitor(handle).await;
@@ -45,10 +62,10 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
                 let handle = app_handle.clone();
                 widget.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
-                        // The widget is the app's only always-visible entry point.
-                        // Closing it would leave a headless app; keep it alive.
                         api.prevent_close();
-                        show_widget(&handle);
+                        if !TRAY_ONLY.load(Ordering::Relaxed) {
+                            show_widget(&handle);
+                        }
                     }
                 });
             }
@@ -61,10 +78,50 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
             }
         }
     }
+
+    apply_tray_only(&app_handle, tray_only)?;
     Ok(())
 }
 
-fn build_widget(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
+fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
+    let quota_item = MenuItem::with_id(app, "quota", "显示限额监控", true, None::<&str>)?;
+    let dashboard_item = MenuItem::with_id(app, "dashboard", "打开控制台", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 AgentDeck", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&quota_item, &dashboard_item, &separator, &quit_item])?;
+    let icon = Image::from_bytes(include_bytes!("../icons/trayTemplate.png"))?;
+
+    let tray = TrayIconBuilder::with_id("agentdeck-tray")
+        .icon_templated(icon)
+        .tooltip("AgentDeck · 限额")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "quota" => show_quota_popover(app, None),
+            "dashboard" => open_dashboard(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
+                ..
+            } = event
+            {
+                toggle_quota_popover(tray.app_handle(), Some(rect));
+            }
+        })
+        .build(app)?;
+
+    // The tray manager keeps a handle internally; retaining this binding also
+    // makes the lifetime explicit for future menu/title updates.
+    let _ = tray;
+    Ok(())
+}
+
+fn build_widget(app: &mut tauri::App, visible: bool) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, WIDGET_LABEL, WebviewUrl::App("index.html".into()))
         .title("AgentDeck")
         .inner_size(18.0, 150.0)
@@ -74,154 +131,121 @@ fn build_widget(app: &mut tauri::App) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .resizable(true)
         .shadow(false)
-        .visible(true)
+        .visible(visible)
         .focused(false)
         .accept_first_mouse(true)
         .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'widget';")
         .build()
 }
 
-/// A tiny hidden controller plus one notification-sized window per subscription.
-/// The controller only computes the subscription ids and keeps the card stack
-/// in sync; it is intentionally invisible so the user sees only the small
-/// notification-like quota slips.
-pub fn open_quota_widget(app: &AppHandle) -> tauri::Result<()> {
-    if app.get_webview_window(QUOTA_LABEL).is_none() {
-        build_quota_manager(app)?;
+/// A compact menu-bar panel: one window, hidden until the tray icon is clicked.
+fn ensure_quota_popover(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window(QUOTA_LABEL) {
+        return Ok(window);
     }
-    let _ = app.emit_to(QUOTA_LABEL, "deck://quota-open", true);
-    Ok(())
-}
-
-fn build_quota_manager(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, QUOTA_LABEL, WebviewUrl::App("index.html".into()))
-        .title("AgentDeck quota controller")
-        .inner_size(2.0, 2.0)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(false)
-        .skip_taskbar(true)
-        .resizable(false)
-        .shadow(false)
-        .visible(true)
-        .focused(false)
-        .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'quota';")
-        .build()?;
-    let _ = window.set_ignore_cursor_events(true);
-    if let Some(monitor) = window.primary_monitor()?.or(window.current_monitor()?) {
-        let x = monitor.position().x;
-        let y = monitor.position().y + monitor.size().height as i32 - 2;
-        let _ = window.set_position(PhysicalPosition::new(x, y));
-    }
-    Ok(window)
-}
-
-/// Create/position the small cards, hide removed ones. `show_existing` is only
-/// true for an explicit open action; snapshot sync must not resurrect a card
-/// the user individually dismissed.
-fn sync_quota_cards(app: &AppHandle, ids: &[String], show_existing: bool) -> tauri::Result<()> {
-    let mut desired = HashSet::new();
-    for (index, id) in ids.iter().enumerate() {
-        let label = quota_card_label(id);
-        desired.insert(label.clone());
-        let window = match app.get_webview_window(&label) {
-            Some(window) => {
-                if show_existing {
-                    let _ = window.show();
-                }
-                window
-            }
-            None => build_quota_card(app, &label, id)?,
-        };
-        position_quota_card(&window, index)?;
-    }
-
-    for (label, window) in app.webview_windows() {
-        if label.starts_with(QUOTA_CARD_PREFIX) && !desired.contains(&label) {
-            let _ = window.hide();
-        }
-    }
-    Ok(())
-}
-
-fn build_quota_card(app: &AppHandle, label: &str, id: &str) -> tauri::Result<WebviewWindow> {
-    let id = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".to_string());
-    let init = format!(
-        "window.__AGENTDECK_WINDOW_KIND__ = 'quota-card'; window.__AGENTDECK_QUOTA_ID__ = {id};"
-    );
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
-        .title("AgentDeck quota")
-        .inner_size(QUOTA_CARD_WIDTH, QUOTA_CARD_HEIGHT)
+        .title("AgentDeck · 限额")
+        .inner_size(330.0, 420.0)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
         .shadow(false)
-        .visible(true)
+        .visible(false)
         .focused(false)
         .accept_first_mouse(true)
-        .initialization_script(&init)
+        .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'quota';")
         .build()?;
-    let _ = window.set_visible_on_all_workspaces(true);
     let handle = window.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = handle.hide();
+            mark_quota_hidden();
         }
+        WindowEvent::Focused(false) => {
+            let _ = handle.hide();
+            mark_quota_hidden();
+        }
+        _ => {}
     });
     Ok(window)
 }
 
-fn quota_card_label(id: &str) -> String {
-    // Stable FNV-1a hash keeps one window per subscription across reorderings.
-    let mut hash = 2_166_136_261u32;
-    for byte in id.as_bytes() {
-        hash ^= u32::from(*byte);
-        hash = hash.wrapping_mul(16_777_619);
-    }
-    format!("{QUOTA_CARD_PREFIX}{hash:08x}")
-}
-
-fn position_quota_card(window: &WebviewWindow, index: usize) -> tauri::Result<()> {
-    let Some(monitor) = window.primary_monitor()?.or(window.current_monitor()?) else {
-        return Ok(());
-    };
-    let scale = window.scale_factor()?;
-    let size = window.outer_size()?;
-    let margin = (12.0 * scale) as i32;
-    let gap = (8.0 * scale) as i32;
-    let top = (48.0 * scale) as i32;
-    let per_column = 8usize;
-    let column = index / per_column;
-    let row = index % per_column;
-    let x = monitor.position().x + margin + column as i32 * (size.width as i32 + gap);
-    let y = monitor.position().y + top + row as i32 * (size.height as i32 + gap);
-    window.set_position(PhysicalPosition::new(x, y))?;
-    Ok(())
-}
-
-pub fn show_quota_cards(app: &AppHandle, ids: &[String]) -> tauri::Result<()> {
-    sync_quota_cards(app, ids, true)
-}
-
-pub fn sync_quota_cards_hidden(app: &AppHandle, ids: &[String]) -> tauri::Result<()> {
-    sync_quota_cards(app, ids, false)
-}
-
-pub fn dismiss_quota_card(app: &AppHandle, id: &str) {
-    if let Some(window) = app.get_webview_window(&quota_card_label(id)) {
-        let _ = window.hide();
-    }
-}
-
-pub fn close_quota_widget(app: &AppHandle) {
-    for (label, window) in app.webview_windows() {
-        if label == QUOTA_LABEL || label.starts_with(QUOTA_CARD_PREFIX) {
+pub fn toggle_quota_popover(app: &AppHandle, anchor: Option<Rect>) {
+    if let Some(window) = app.get_webview_window(QUOTA_LABEL) {
+        if window.is_visible().unwrap_or(false) {
             let _ = window.hide();
+            mark_quota_hidden();
+            return;
+        }
+        // Clicking the tray icon blurs the popover. Do not immediately reopen
+        // it when that blur and the tray click happen in the same interaction.
+        if recently_hidden() {
+            return;
         }
     }
+    show_quota_popover(app, anchor);
+}
+
+pub fn show_quota_popover(app: &AppHandle, anchor: Option<Rect>) {
+    let Ok(window) = ensure_quota_popover(app) else {
+        return;
+    };
+    let _ = position_quota_popover(&window, anchor);
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+pub fn close_quota_popover(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(QUOTA_LABEL) {
+        let _ = window.hide();
+        mark_quota_hidden();
+    }
+}
+
+fn mark_quota_hidden() {
+    if let Ok(mut last) = LAST_QUOTA_HIDE.lock() {
+        *last = Some(Instant::now());
+    }
+}
+
+fn recently_hidden() -> bool {
+    LAST_QUOTA_HIDE
+        .lock()
+        .ok()
+        .and_then(|last| *last)
+        .map(|last| last.elapsed() < Duration::from_millis(260))
+        .unwrap_or(false)
+}
+
+fn position_quota_popover(window: &WebviewWindow, anchor: Option<Rect>) -> tauri::Result<()> {
+    let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
+        return Ok(());
+    };
+    let size = window.outer_size()?;
+    let scale = window.scale_factor()?;
+    let margin = (8.0 * scale) as i32;
+    let monitor_x = monitor.position().x;
+    let monitor_y = monitor.position().y;
+    let monitor_w = monitor.size().width as i32;
+    let monitor_h = monitor.size().height as i32;
+    let max_x = monitor_x + monitor_w - size.width as i32 - margin;
+    let max_y = monitor_y + monitor_h - size.height as i32 - margin;
+    let (mut x, mut y) = if let Some(rect) = anchor {
+        let position = rect.position.to_physical::<f64>(scale);
+        let anchor_size = rect.size.to_physical::<f64>(scale);
+        (
+            position.x as i32 + anchor_size.width as i32 - size.width as i32,
+            position.y as i32 + anchor_size.height as i32 + margin,
+        )
+    } else {
+        (max_x, monitor_y + (40.0 * scale) as i32)
+    };
+    x = x.clamp(monitor_x + margin, max_x.max(monitor_x + margin));
+    y = y.clamp(monitor_y + margin, max_y.max(monitor_y + margin));
+    window.set_position(PhysicalPosition::new(x, y))
 }
 
 /// Keep the collapsed widget pinned to the right edge, vertically centered.
@@ -242,8 +266,10 @@ fn dock_right(widget: &WebviewWindow) -> tauri::Result<()> {
 }
 
 pub fn show_widget(app: &AppHandle) {
+    if TRAY_ONLY.load(Ordering::Relaxed) {
+        return;
+    }
     if let Some(widget) = app.get_webview_window(WIDGET_LABEL) {
-        // Keep the user-selected dock side; the webview restores exact geometry.
         let _ = widget.show();
     }
 }
@@ -260,11 +286,37 @@ pub fn open_dashboard(app: &AppHandle) {
 }
 
 pub fn open_widget(app: &AppHandle) {
+    if TRAY_ONLY.load(Ordering::Relaxed) {
+        return;
+    }
     if let Some(main) = app.get_webview_window(DASHBOARD_LABEL) {
         let _ = main.hide();
     }
     show_widget(app);
     let _ = app.emit_to(WIDGET_LABEL, "deck://collapse", true);
+}
+
+/// Switch between the normal AgentDeck interface and a menu-bar-only quota app.
+pub fn apply_tray_only(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
+    TRAY_ONLY.store(enabled, Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    {
+        let policy = if enabled {
+            ActivationPolicy::Accessory
+        } else {
+            ActivationPolicy::Regular
+        };
+        let _ = app.set_activation_policy(policy);
+    }
+    if enabled {
+        if let Some(widget) = app.get_webview_window(WIDGET_LABEL) {
+            let _ = widget.hide();
+        }
+        close_quota_popover(app);
+    } else {
+        show_widget(app);
+    }
+    Ok(())
 }
 
 /// macOS does not deliver pointer-enter events to an inactive always-on-top
@@ -274,12 +326,12 @@ async fn hover_monitor(app: AppHandle) {
     let mut inside_since: Option<std::time::Instant> = None;
     let mut outside_since: Option<std::time::Instant> = None;
     let mut last_action = std::time::Instant::now();
-    // Only collapse hover-initiated expansion. A notification/approval may
-    // auto-expand the widget while the pointer is elsewhere; the frontend owns
-    // that 8s attention window and must not be collapsed by this poller.
     let mut hover_expanded = false;
     loop {
         tokio::time::sleep(Duration::from_millis(120)).await;
+        if TRAY_ONLY.load(Ordering::Relaxed) {
+            continue;
+        }
         let Some(widget) = app.get_webview_window(WIDGET_LABEL) else {
             continue;
         };

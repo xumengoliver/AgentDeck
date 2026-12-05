@@ -178,6 +178,15 @@ export function Settings({
               />
             </SettingRow>
             <SettingRow
+              title="仅保留菜单栏图标"
+              description="隐藏 Dock 图标和 Agent 悬浮窗，只从系统菜单栏图标打开限额监控。"
+            >
+              <Toggle
+                checked={form.trayOnly}
+                onChange={(checked) => patch("trayOnly", checked)}
+              />
+            </SettingRow>
+            <SettingRow
               title="活动记录"
               description="当前版本在内存中保留最近 240 条事件，重启后由各 Agent 的本地历史自动重建。"
             >
@@ -337,7 +346,7 @@ export function Settings({
                 <PanelRight size={14} /> 打开悬浮小组件
               </button>
               <button type="button" className="button button-ghost full" onClick={() => void deck.openQuotaWidget()}>
-                <Timer size={14} /> 打开限额重置小组件
+                <Timer size={14} /> 打开限额监控
               </button>
               <button type="button" className="button button-ghost full" onClick={() => onOpenPath("~/.agentdeck")}>
                 <FolderOpen size={14} /> 打开数据目录
