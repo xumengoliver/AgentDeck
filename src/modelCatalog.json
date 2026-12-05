@@ -1,9 +1,9 @@
 {
-  "version": 3,
+  "version": 4,
   "updatedAt": "2026-12-05",
   "defaultProfile": {
     "contextWindow": 1000000,
-    "maxOutput": 64000,
+    "maxOutput": 128000,
     "recommendedInput": 768000,
     "reasoningEffort": "medium",
     "reasoningLevels": [
@@ -12,34 +12,35 @@
       "high"
     ],
     "source": "fallback",
-    "notes": "当前开发模型常见的 1M 上限；不同模型实际输出上限差异很大，未知模型请以客户端/官方配置为准。"
+    "notes": "当前主力开发模型常见 1M 上下文；输出上限因模型差异很大，未知模型按 128K 参考。"
   },
   "providers": {
     "claude": {
       "contextWindow": 1000000,
-      "maxOutput": 64000,
+      "maxOutput": 128000,
       "recommendedInput": 768000,
-      "reasoningEffort": "high",
+      "reasoningEffort": "medium",
       "reasoningLevels": [
         "low",
         "medium",
-        "high"
+        "high",
+        "max"
       ],
-      "source": "provider-default",
-      "notes": "最新 Claude 开发模型；旧会话仍按实际模型回退。"
+      "source": "official",
+      "notes": "Claude Opus 5.5：1M 上下文、128K 输出，自适应思考默认 medium。"
     },
     "codex": {
-      "contextWindow": 400000,
+      "contextWindow": 1050000,
       "maxOutput": 128000,
-      "recommendedInput": 300000,
+      "recommendedInput": 800000,
       "reasoningEffort": "high",
       "reasoningLevels": [
         "low",
         "medium",
         "high"
       ],
-      "source": "provider-default",
-      "notes": "Codex CLI；以 config.toml 本地配置优先。"
+      "source": "official",
+      "notes": "GPT-6.2 Sol：1.05M 上下文、922K 最大输入、128K 输出。"
     },
     "deepseek": {
       "contextWindow": 1000000,
@@ -52,7 +53,7 @@
         "max"
       ],
       "source": "official",
-      "notes": "DeepSeek V4 系列；普通对话与 agent 编码建议给输出预留空间。"
+      "notes": "DeepSeek V4：1M 上下文、384K 输出。"
     },
     "zcode": {
       "contextWindow": 200000,
@@ -80,22 +81,22 @@
       "notes": "Gemini 3 系列默认参考值。"
     },
     "kimi": {
-      "contextWindow": 256000,
-      "maxOutput": 32768,
-      "recommendedInput": 220000,
+      "contextWindow": 1048576,
+      "maxOutput": 943718,
+      "recommendedInput": 600000,
       "reasoningEffort": "high",
       "reasoningLevels": [
         "low",
-        "medium",
-        "high"
+        "high",
+        "max"
       ],
       "source": "community",
-      "notes": "Kimi K2.5；以平台实际配额为准。"
+      "notes": "Kimi K3.1 Pro：1M 上下文；第三方目录标称最大输出 943,718，官方常用默认 131,072。"
     },
     "minimax": {
-      "contextWindow": 204800,
-      "maxOutput": 32768,
-      "recommendedInput": 160000,
+      "contextWindow": 1048576,
+      "maxOutput": 262144,
+      "recommendedInput": 700000,
       "reasoningEffort": "medium",
       "reasoningLevels": [
         "low",
@@ -103,11 +104,11 @@
         "high"
       ],
       "source": "community",
-      "notes": "MiniMax M2.1；区域和账号类型可能不同。"
+      "notes": "MiniMax M4：1M 上下文、256K 最大输出，推荐 128K。"
     },
     "generic": {
       "contextWindow": 1000000,
-      "maxOutput": 64000,
+      "maxOutput": 128000,
       "recommendedInput": 768000,
       "reasoningEffort": "medium",
       "reasoningLevels": [
@@ -116,49 +117,10 @@
         "high"
       ],
       "source": "fallback",
-      "notes": "通用 Agent 默认参考值；不是所有模型都支持 1M 上下文或 64K 输出。"
+      "notes": "通用 Agent 参考值；不是所有模型都支持 1M 或 128K 输出。"
     }
   },
   "models": [
-    {
-      "provider": "deepseek",
-      "model": "deepseek-v4-pro",
-      "aliases": [
-        "deepseek-v4-pro",
-        "deepseek-v4-pro-0813",
-        "deepseek-v4-pro-20260813"
-      ],
-      "contextWindow": 1000000,
-      "maxOutput": 384000,
-      "recommendedInput": 600000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "low",
-        "high",
-        "max"
-      ],
-      "source": "official",
-      "notes": "V4-Pro，1M 上下文；思考模式支持 high/max。"
-    },
-    {
-      "provider": "deepseek",
-      "model": "deepseek-flash",
-      "aliases": [
-        "deepseek-flash",
-        "deepseek-v4-flash"
-      ],
-      "contextWindow": 1000000,
-      "maxOutput": 384000,
-      "recommendedInput": 600000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "low",
-        "high",
-        "max"
-      ],
-      "source": "official",
-      "notes": "V4-Flash，1M 上下文；与 Pro 相同的上下文上限。"
-    },
     {
       "provider": "zcode",
       "model": "glm-5.4",
@@ -176,44 +138,6 @@
         "high"
       ],
       "source": "community"
-    },
-    {
-      "provider": "claude",
-      "model": "claude-sonnet-5",
-      "aliases": [
-        "claude-sonnet-5",
-        "claude-sonnet-5-20260101"
-      ],
-      "contextWindow": 1000000,
-      "maxOutput": 64000,
-      "recommendedInput": 768000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "source": "community",
-      "notes": "最新 Claude Sonnet；长上下文以客户端实际配置为准。"
-    },
-    {
-      "provider": "codex",
-      "model": "gpt-5.2-codex",
-      "aliases": [
-        "gpt-5.2-codex",
-        "gpt-5.2-codex-2026"
-      ],
-      "contextWindow": 400000,
-      "maxOutput": 128000,
-      "recommendedInput": 300000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "source": "community",
-      "notes": "Codex 最新开发模型；config.toml 优先。"
     },
     {
       "provider": "gemini",
@@ -253,34 +177,72 @@
       "notes": "Gemini 3 Flash。"
     },
     {
-      "provider": "kimi",
-      "model": "kimi-k2.5",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
       "aliases": [
-        "kimi-k2.5",
-        "kimi-k2.5-2026"
+        "claude-opus-5-5",
+        "claude-opus-5.5"
       ],
-      "contextWindow": 256000,
-      "maxOutput": 32768,
-      "recommendedInput": 220000,
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "recommendedInput": 768000,
+      "reasoningEffort": "medium",
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "source": "official",
+      "notes": "Opus 5.5：1M 上下文、128K 输出；自适应思考默认 medium。"
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "aliases": [
+        "gpt-6.2-sol",
+        "gpt-6.2"
+      ],
+      "contextWindow": 1050000,
+      "maxOutput": 128000,
+      "recommendedInput": 800000,
       "reasoningEffort": "high",
       "reasoningLevels": [
         "low",
         "medium",
         "high"
       ],
+      "source": "official",
+      "notes": "GPT-6.2 Sol：1.05M 上下文、922K 最大输入、128K 输出。"
+    },
+    {
+      "provider": "kimi",
+      "model": "kimi-k3.1-pro",
+      "aliases": [
+        "kimi-k3.1-pro"
+      ],
+      "contextWindow": 1048576,
+      "maxOutput": 943718,
+      "recommendedInput": 600000,
+      "reasoningEffort": "high",
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
       "source": "community",
-      "notes": "Kimi K2.5。"
+      "notes": "1M 上下文；第三方目录最大输出 943,718，官方默认输出 131,072。"
     },
     {
       "provider": "minimax",
-      "model": "minimax-m2.1",
+      "model": "minimax-m4",
       "aliases": [
-        "minimax-m2.1",
-        "MiniMax-M2.1"
+        "minimax-m4",
+        "MiniMax-M4"
       ],
-      "contextWindow": 204800,
-      "maxOutput": 32768,
-      "recommendedInput": 160000,
+      "contextWindow": 1048576,
+      "maxOutput": 262144,
+      "recommendedInput": 700000,
       "reasoningEffort": "medium",
       "reasoningLevels": [
         "low",
@@ -288,7 +250,45 @@
         "high"
       ],
       "source": "community",
-      "notes": "MiniMax M2.1。"
+      "notes": "1M 上下文、256K 输出；推荐 128K。"
+    },
+    {
+      "provider": "deepseek",
+      "model": "deepseek-v4-pro",
+      "aliases": [
+        "deepseek-v4-pro",
+        "deepseek-v4-pro-0813"
+      ],
+      "contextWindow": 1000000,
+      "maxOutput": 384000,
+      "recommendedInput": 600000,
+      "reasoningEffort": "high",
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "source": "official",
+      "notes": "1M 上下文、384K 输出。"
+    },
+    {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "aliases": [
+        "deepseek-flash",
+        "deepseek-v4-flash"
+      ],
+      "contextWindow": 1000000,
+      "maxOutput": 384000,
+      "recommendedInput": 600000,
+      "reasoningEffort": "high",
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "source": "official",
+      "notes": "1M 上下文、384K 输出。"
     }
   ]
 }

@@ -12,9 +12,11 @@ describe("model catalog", () => {
   });
 
   it("resolves current-generation models", () => {
-    expect(resolveModel("claude", "claude-sonnet-5").contextWindow).toBe(1000000);
-    expect(resolveModel("codex", "gpt-5.2-codex").contextWindow).toBe(400000);
+    expect(resolveModel("claude", "claude-opus-5-5").maxOutput).toBe(128000);
+    expect(resolveModel("codex", "gpt-6.2-sol").contextWindow).toBe(1050000);
     expect(resolveModel("gemini", "gemini-3-pro").maxOutput).toBe(64000);
+    expect(resolveModel("kimi", "kimi-k3.1-pro").maxOutput).toBe(943718);
+    expect(resolveModel("minimax", "minimax-m4").maxOutput).toBe(262144);
     expect(resolveModel("zcode", "glm-5.4").contextWindow).toBe(200000);
   });
 
@@ -25,7 +27,7 @@ describe("model catalog", () => {
     const unknown = resolveModel("unknown-agent", "made-up-model-20261201");
     expect(unknown.matched).toBe("default");
     expect(unknown.contextWindow).toBe(1000000);
-    expect(unknown.maxOutput).toBe(64000);
+    expect(unknown.maxOutput).toBe(128000);
   });
 
   it("normalizes vendor prefixes, dates and suffixes", () => {
