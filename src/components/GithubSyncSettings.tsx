@@ -41,6 +41,25 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
     return () => window.clearInterval(timer);
   }, [sync.status, sync.device?.userCode]);
 
+  const startLogin = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const snapshot = await deck.githubLoginStart();
+      if (snapshot.device) {
+        await deck.openExternal(snapshot.device.verificationUri);
+      }
+      onToast("请按提示完成 GitHub 授权");
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(message);
+      onToast(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const act = async (task: () => Promise<SyncSnapshot>, message: string) => {
     if (busy) return;
     setBusy(true);
@@ -103,7 +122,7 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
             type="button"
             className="button button-primary sync-main-button"
             disabled={busy}
-            onClick={() => void act(() => deck.githubLoginStart(), "请按提示完成 GitHub 授权")}
+            onClick={() => void startLogin()}
           >
             <GitBranch size={14} /> 使用 GitHub 登录
           </button>

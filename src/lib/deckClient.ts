@@ -399,16 +399,17 @@ class DeckClient {
   }
 
   async openExternal(url: string): Promise<void> {
-    if (this.httpLive) {
+    if (this.httpLive || this.demo) {
       window.open(url, "_blank", "noopener,noreferrer");
       return;
     }
-    if (this.demo) {
-      window.open(url, "_blank", "noopener,noreferrer");
-      return;
+    try {
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      await openUrl(url);
+    } catch {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external", { url });
     }
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_external", { url });
   }
 
   async githubLoginPoll(): Promise<SyncSnapshot> {

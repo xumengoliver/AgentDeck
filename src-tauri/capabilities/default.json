@@ -13,6 +13,7 @@
     "core:window:allow-current-monitor",
     "core:window:allow-scale-factor",
     "notification:default",
+    "opener:default",
     "autostart:default"
   ]
 }

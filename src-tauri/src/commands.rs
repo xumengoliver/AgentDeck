@@ -117,11 +117,6 @@ pub async fn github_login_start(
         let mut sync = state.sync.lock().await;
         sync.start_login().await
     };
-    if let Ok(snapshot) = &result {
-        if let Some(device) = &snapshot.device {
-            let _ = open_github_url(&device.verification_uri);
-        }
-    }
     state.emit_snapshot().await;
     result
 }
