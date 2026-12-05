@@ -353,10 +353,15 @@ async fn zcode_pool_proxy(
     if let Some((status, body)) = last_error {
         return raw_response(status, HeaderMap::new(), body);
     }
-    proxy_error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "账号池没有可用账号；请检查额度、订阅到期时间或冷却状态",
-    )
+    let detail = {
+        let inner = shared.inner.lock().await;
+        inner.zcode_pool.last_error()
+    };
+    let message = match detail {
+        Some(detail) => format!("账号池没有可用账号；最近错误：{detail}"),
+        None => "账号池没有可用账号；请检查额度、订阅到期时间或冷却状态".to_string(),
+    };
+    proxy_error(StatusCode::SERVICE_UNAVAILABLE, &message)
 }
 
 /// OpenAI-compatible proxy for DeepSeek API-key accounts. The client talks to

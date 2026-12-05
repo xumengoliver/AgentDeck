@@ -832,6 +832,10 @@ pub async fn set_deepseek_pool_strategy(
 
 #[tauri::command]
 pub async fn refresh_zcode_pool(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    {
+        let mut inner = state.inner.lock().await;
+        inner.zcode_pool.clear_failures();
+    }
     state.refresh_zcode_pool().await;
     Ok(ControlResult::ok("账号额度已刷新"))
 }

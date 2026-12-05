@@ -401,10 +401,19 @@ impl ZcodePool {
 
     pub fn mark_failure(&mut self, id: &str, status: StatusCode, message: &str) {
         let now = Utc::now().timestamp_millis();
-        let cooldown = match status.as_u16() {
-            401 | 403 => 60 * 60 * 1000,
-            429 => 60 * 1000,
-            _ => 30 * 1000,
+        // BigModel "1113" means the account has no usable Coding Plan package,
+        // not a transient rate limit. Retrying it every minute just burns time.
+        let package_unavailable = message.contains("1113")
+            || message.contains("余额不足")
+            || message.contains("无可用资源包");
+        let cooldown = if package_unavailable {
+            30 * 60 * 1000
+        } else {
+            match status.as_u16() {
+                401 | 403 => 60 * 60 * 1000,
+                429 => 60 * 1000,
+                _ => 30 * 1000,
+            }
         };
         self.cooldowns.insert(id.to_string(), now + cooldown);
         let quota = self.quotas.entry(id.to_string()).or_default();
@@ -414,6 +423,12 @@ impl ZcodePool {
 
     pub fn mark_success(&mut self, id: &str) {
         self.cooldowns.remove(id);
+    }
+
+    /// Manual refresh should give a topped-up/renewed account an immediate
+    /// retry instead of waiting out the package-error cooldown.
+    pub fn clear_failures(&mut self) {
+        self.cooldowns.clear();
     }
 
     pub fn pick(&mut self, now_ms: i64) -> Option<ZcodePoolAccount> {
@@ -490,6 +505,14 @@ impl ZcodePool {
             .get(id)
             .map(ZcodeQuota::min_remaining)
             .unwrap_or(100.0)
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.config
+            .accounts
+            .iter()
+            .filter_map(|account| self.quotas.get(&account.id)?.error.clone())
+            .next()
     }
 
     pub fn snapshot(&self, proxy_url: impl Into<String>, now_ms: i64) -> ZcodePoolSnapshot {
@@ -1218,6 +1241,25 @@ mod tests {
         assert!(parse_expiry_ms("2027-01-31").is_some());
         assert!(parse_expiry_ms("2027-01-31T23:59:59+08:00").is_some());
         assert!(parse_expiry_ms("not-a-date").is_none());
+    }
+
+    #[test]
+    fn package_1113_gets_a_long_cooldown() {
+        let mut pool = ZcodePool::default();
+        let now = Utc::now().timestamp_millis();
+        pool.mark_failure(
+            "a",
+            StatusCode::TOO_MANY_REQUESTS,
+            "[1113][余额不足或无可用资源包]",
+        );
+        let until = pool.cooldowns.get("a").copied().unwrap_or(0);
+        assert!(until >= now + 29 * 60 * 1000);
+        assert!(pool
+            .quotas
+            .get("a")
+            .and_then(|q| q.error.as_deref())
+            .unwrap_or("")
+            .contains("1113"));
     }
 }
 
