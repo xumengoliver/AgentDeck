@@ -11,10 +11,17 @@ describe("model catalog", () => {
     expect(dated.contextWindow).toBe(1000000);
   });
 
+  it("resolves current-generation models", () => {
+    expect(resolveModel("claude", "claude-sonnet-5").contextWindow).toBe(1000000);
+    expect(resolveModel("codex", "gpt-5.2-codex").contextWindow).toBe(400000);
+    expect(resolveModel("gemini", "gemini-3-pro").maxOutput).toBe(64000);
+    expect(resolveModel("zcode", "glm-5.4").contextWindow).toBe(200000);
+  });
+
   it("falls back to provider defaults, then global defaults", () => {
     const claude = resolveModel("claude", "claude-future-9");
     expect(claude.matched).toBe("provider");
-    expect(claude.contextWindow).toBe(200000);
+    expect(claude.contextWindow).toBe(1000000);
     const unknown = resolveModel("unknown-agent", "made-up-model-20261201");
     expect(unknown.matched).toBe("default");
     expect(unknown.contextWindow).toBe(1000000);

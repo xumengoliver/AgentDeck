@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 pub const POOL_CONFIG_FILE: &str = "zcode-pool.json";
 const QUOTA_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const IDLE_RESELECT_MS: i64 = 5 * 60 * 1000;
 const QUOTA_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const QUOTA_PATH: &str = "/api/monitor/usage/quota/limit";
 const SUBSCRIPTION_PATH: &str = "/api/biz/subscription/list?pageSize=9999&pageNum=1";
@@ -229,6 +230,7 @@ pub struct ZcodePool {
     reset_cards: HashMap<String, ZcodeResetCards>,
     cooldowns: HashMap<String, i64>,
     last_used: HashMap<String, i64>,
+    last_request_ms: Option<i64>,
     current_id: Option<String>,
     last_refresh: Option<Instant>,
 }
@@ -241,6 +243,7 @@ impl Default for ZcodePool {
             reset_cards: HashMap::new(),
             cooldowns: HashMap::new(),
             last_used: HashMap::new(),
+            last_request_ms: None,
             current_id: None,
             last_refresh: None,
         }
@@ -417,6 +420,16 @@ impl ZcodePool {
         if !self.config.enabled {
             return None;
         }
+        // A new gateway process or a long idle gap means prompt-cache locality
+        // is gone; re-evaluate the best account instead of sticking to the old one.
+        if self
+            .last_request_ms
+            .map(|last| now_ms.saturating_sub(last) >= IDLE_RESELECT_MS)
+            .unwrap_or(false)
+        {
+            self.current_id = None;
+        }
+        self.last_request_ms = Some(now_ms);
         let candidates: Vec<ZcodePoolAccount> = self
             .config
             .accounts

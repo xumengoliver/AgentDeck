@@ -302,6 +302,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
         </div>
         <p>
           智能策略会在当前账号低于安全余量时，优先切到 5 小时窗口最早重置且有足够余量的账号，减少额度过期浪费。
+          启动或空闲 5 分钟后会重新评估最佳账号。
         </p>
       </div>
 

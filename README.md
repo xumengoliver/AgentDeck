@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.8.2 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.8.3 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -293,6 +293,8 @@ DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 Dee
 - 流式响应一旦开始输出，不会中途换 Key
 
 > 同一 DeepSeek 账号下的多个 Key 共享余额，换 Key 没有意义；要准备不同账号的 Key。余额查询不需要启用代理。
+
+启动时或距离上次请求超过 5 分钟（超过常见 prompt cache 记忆窗口）后，ZCode / DeepSeek 账号池会重新评估最佳账号，而不是继续粘在上一个账号。
 
 <img src="docs/screenshots/settings-deepseek.png" alt="AgentDeck DeepSeek 账号池：余额、预警阈值、切换策略和 OpenAI 兼容代理" width="100%">
 

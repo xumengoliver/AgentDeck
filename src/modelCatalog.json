@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "updatedAt": "2026-12-05",
   "defaultProfile": {
     "contextWindow": 1000000,
@@ -16,9 +16,9 @@
   },
   "providers": {
     "claude": {
-      "contextWindow": 200000,
-      "maxOutput": 32000,
-      "recommendedInput": 160000,
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "recommendedInput": 768000,
       "reasoningEffort": "high",
       "reasoningLevels": [
         "low",
@@ -26,7 +26,7 @@
         "high"
       ],
       "source": "provider-default",
-      "notes": "Claude Code 客户端有自己的上下文与压缩策略。"
+      "notes": "最新 Claude 开发模型；旧会话仍按实际模型回退。"
     },
     "codex": {
       "contextWindow": 400000,
@@ -39,7 +39,7 @@
         "high"
       ],
       "source": "provider-default",
-      "notes": "Codex CLI 的 config.toml 可覆盖这些值。"
+      "notes": "Codex CLI；以 config.toml 本地配置优先。"
     },
     "deepseek": {
       "contextWindow": 1000000,
@@ -65,19 +65,19 @@
         "high"
       ],
       "source": "provider-default",
-      "notes": "ZCode 的上下文由客户端管理，账号池不改写请求。"
+      "notes": "ZCode 客户端管理上下文；账号池不改写请求。"
     },
     "gemini": {
-      "contextWindow": 1048576,
-      "maxOutput": 65536,
-      "recommendedInput": 900000,
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "recommendedInput": 768000,
       "reasoningEffort": "high",
       "reasoningLevels": [
         "low",
         "high"
       ],
       "source": "provider-default",
-      "notes": "Gemini CLI 默认走客户端配置。"
+      "notes": "Gemini 3 系列默认参考值。"
     },
     "kimi": {
       "contextWindow": 256000,
@@ -90,7 +90,7 @@
         "high"
       ],
       "source": "community",
-      "notes": "Kimi K2 系列；不同平台配额可能不同。"
+      "notes": "Kimi K2.5；以平台实际配额为准。"
     },
     "minimax": {
       "contextWindow": 204800,
@@ -103,7 +103,7 @@
         "high"
       ],
       "source": "community",
-      "notes": "MiniMax 不同区域/账号类型可能不同。"
+      "notes": "MiniMax M2.1；区域和账号类型可能不同。"
     },
     "generic": {
       "contextWindow": 1000000,
@@ -160,94 +160,6 @@
       "notes": "V4-Flash，1M 上下文；与 Pro 相同的上下文上限。"
     },
     {
-      "provider": "deepseek",
-      "model": "deepseek-chat",
-      "aliases": [
-        "deepseek-chat"
-      ],
-      "contextWindow": 128000,
-      "maxOutput": 8192,
-      "recommendedInput": 96000,
-      "reasoningEffort": "low",
-      "reasoningLevels": [
-        "low"
-      ],
-      "source": "community",
-      "notes": "V3.x 非思考模式；以实际 API 版本为准。"
-    },
-    {
-      "provider": "deepseek",
-      "model": "deepseek-reasoner",
-      "aliases": [
-        "deepseek-reasoner"
-      ],
-      "contextWindow": 128000,
-      "maxOutput": 64000,
-      "recommendedInput": 96000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "high"
-      ],
-      "source": "community",
-      "notes": "V3.x 思考模式；64K 输出。"
-    },
-    {
-      "provider": "claude",
-      "model": "claude-sonnet-4-5",
-      "aliases": [
-        "claude-sonnet-4-5",
-        "claude-sonnet-4.5",
-        "claude-sonnet-4-5-20250929"
-      ],
-      "contextWindow": 200000,
-      "maxOutput": 32000,
-      "recommendedInput": 160000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "source": "community",
-      "notes": "Claude Sonnet 4.5；长上下文 beta 需客户端单独开启。"
-    },
-    {
-      "provider": "claude",
-      "model": "claude-opus-4-1",
-      "aliases": [
-        "claude-opus-4-1",
-        "claude-opus-4.1"
-      ],
-      "contextWindow": 200000,
-      "maxOutput": 32000,
-      "recommendedInput": 160000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "source": "community"
-    },
-    {
-      "provider": "claude",
-      "model": "claude-haiku-4-5",
-      "aliases": [
-        "claude-haiku-4-5",
-        "claude-haiku-4.5"
-      ],
-      "contextWindow": 200000,
-      "maxOutput": 32000,
-      "recommendedInput": 160000,
-      "reasoningEffort": "medium",
-      "reasoningLevels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "source": "community"
-    },
-    {
       "provider": "zcode",
       "model": "glm-5.4",
       "aliases": [
@@ -266,30 +178,86 @@
       "source": "community"
     },
     {
-      "provider": "zcode",
-      "model": "glm-5.3-flash",
+      "provider": "claude",
+      "model": "claude-sonnet-5",
       "aliases": [
-        "glm-5.3-flash",
-        "GLM-5.3-Flash"
+        "claude-sonnet-5",
+        "claude-sonnet-5-20260101"
       ],
-      "contextWindow": 200000,
-      "maxOutput": 128000,
-      "recommendedInput": 160000,
-      "reasoningEffort": "medium",
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "recommendedInput": 768000,
+      "reasoningEffort": "high",
       "reasoningLevels": [
         "low",
         "medium",
         "high"
       ],
-      "source": "community"
+      "source": "community",
+      "notes": "最新 Claude Sonnet；长上下文以客户端实际配置为准。"
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-5.2-codex",
+      "aliases": [
+        "gpt-5.2-codex",
+        "gpt-5.2-codex-2026"
+      ],
+      "contextWindow": 400000,
+      "maxOutput": 128000,
+      "recommendedInput": 300000,
+      "reasoningEffort": "high",
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "source": "community",
+      "notes": "Codex 最新开发模型；config.toml 优先。"
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3-pro",
+      "aliases": [
+        "gemini-3-pro",
+        "gemini-3-pro-preview"
+      ],
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "recommendedInput": 768000,
+      "reasoningEffort": "high",
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "source": "community",
+      "notes": "Gemini 3 Pro。"
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3-flash",
+      "aliases": [
+        "gemini-3-flash"
+      ],
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "recommendedInput": 768000,
+      "reasoningEffort": "high",
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "source": "community",
+      "notes": "Gemini 3 Flash。"
     },
     {
       "provider": "kimi",
-      "model": "kimi-k2",
+      "model": "kimi-k2.5",
       "aliases": [
-        "kimi-k2",
-        "kimi-k2-0905",
-        "kimi-k2.5"
+        "kimi-k2.5",
+        "kimi-k2.5-2026"
       ],
       "contextWindow": 256000,
       "maxOutput": 32768,
@@ -300,15 +268,15 @@
         "medium",
         "high"
       ],
-      "source": "community"
+      "source": "community",
+      "notes": "Kimi K2.5。"
     },
     {
       "provider": "minimax",
-      "model": "minimax-m2",
+      "model": "minimax-m2.1",
       "aliases": [
-        "minimax-m2",
-        "MiniMax-M2",
-        "minimax-m2.1"
+        "minimax-m2.1",
+        "MiniMax-M2.1"
       ],
       "contextWindow": 204800,
       "maxOutput": 32768,
@@ -319,24 +287,8 @@
         "medium",
         "high"
       ],
-      "source": "community"
-    },
-    {
-      "provider": "gemini",
-      "model": "gemini-2.5-pro",
-      "aliases": [
-        "gemini-2.5-pro",
-        "gemini-2.5-pro-preview"
-      ],
-      "contextWindow": 1048576,
-      "maxOutput": 65536,
-      "recommendedInput": 900000,
-      "reasoningEffort": "high",
-      "reasoningLevels": [
-        "low",
-        "high"
-      ],
-      "source": "community"
+      "source": "community",
+      "notes": "MiniMax M2.1。"
     }
   ]
 }

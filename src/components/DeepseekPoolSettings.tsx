@@ -348,7 +348,8 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
         </div>
         <p>
           把 OpenAI 客户端的 Base URL 指向这里，使用代理 Key 访问。只会按请求边界切换 Key；
-          流式响应中途不会换号。DeepSeek 余额查询与低余额预警不需要启用代理。
+          流式响应中途不会换号。启动或空闲 5 分钟后会重新评估最佳账号。
+          DeepSeek 余额查询与低余额预警不需要启用代理。
         </p>
       </div>
     </section>

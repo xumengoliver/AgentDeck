@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 pub const CONFIG_FILE: &str = "deepseek-pool.json";
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const IDLE_RESELECT_MS: i64 = 5 * 60 * 1000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_BASE_URL: &str = "https://api.deepseek.com";
 
@@ -172,6 +173,7 @@ pub struct DeepseekPool {
     balances: HashMap<String, DeepseekBalanceState>,
     cooldowns: HashMap<String, i64>,
     last_used: HashMap<String, i64>,
+    last_request_ms: Option<i64>,
     current_id: Option<String>,
     last_refresh: Option<Instant>,
     alerted: HashSet<String>,
@@ -184,6 +186,7 @@ impl Default for DeepseekPool {
             balances: HashMap::new(),
             cooldowns: HashMap::new(),
             last_used: HashMap::new(),
+            last_request_ms: None,
             current_id: None,
             last_refresh: None,
             alerted: HashSet::new(),
@@ -342,6 +345,16 @@ impl DeepseekPool {
         if !self.config.enabled {
             return None;
         }
+        // Re-evaluate after a long idle gap; prompt cache and provider affinity
+        // are no longer useful, so the old "current" account should not stick.
+        if self
+            .last_request_ms
+            .map(|last| now_ms.saturating_sub(last) >= IDLE_RESELECT_MS)
+            .unwrap_or(false)
+        {
+            self.current_id = None;
+        }
+        self.last_request_ms = Some(now_ms);
         let candidates: Vec<DeepseekAccount> = self
             .config
             .accounts
@@ -634,6 +647,39 @@ mod tests {
             low_balance_threshold: 20.0,
             enabled: true,
         }
+    }
+
+    #[test]
+    fn idle_gap_reevaluates_instead_of_sticking_to_current() {
+        let mut pool = DeepseekPool {
+            config: DeepseekPoolConfig {
+                enabled: true,
+                accounts: vec![account("a"), account("b")],
+                ..DeepseekPoolConfig::default()
+            },
+            ..DeepseekPool::default()
+        };
+        let balance = |total| DeepseekBalanceState {
+            available: true,
+            balances: vec![DeepseekBalance {
+                currency: "CNY".into(),
+                total,
+                ..Default::default()
+            }],
+            updated_at: Some(util::iso_now()),
+            ..Default::default()
+        };
+        pool.apply_balance("a", balance(100.0));
+        pool.apply_balance("b", balance(200.0));
+        let first = pool.pick(1_000).expect("first pick");
+        assert_eq!(first.id, "b");
+        pool.mark_success("b");
+        pool.apply_balance("a", balance(300.0));
+        // Without an idle gap smart sticks to the current b account.
+        assert_eq!(pool.pick(2_000).expect("sticky pick").id, "b");
+        // After the idle threshold the pool re-evaluates and picks the best.
+        let later = 2_000 + IDLE_RESELECT_MS + 1;
+        assert_eq!(pool.pick(later).expect("idle pick").id, "a");
     }
 
     #[test]
