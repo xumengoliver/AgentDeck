@@ -1,6 +1,6 @@
 [package]
 name = "agentdeck"
-version = "0.5.5"
+version = "0.5.6"
 description = "AgentDeck — cross-platform multi-agent observability and control deck"
 authors = ["AgentDeck"]
 edition = "2021"

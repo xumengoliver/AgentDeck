@@ -211,7 +211,7 @@ body.quota-preview .quota-tray-panel {
 .qcard-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 78px) auto minmax(0, 1fr);
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   min-width: 0;
   height: 19px;
@@ -245,15 +245,36 @@ body.quota-preview .quota-tray-panel {
 }
 
 .qcard-balance {
-  color: #778494;
-  font-size: 7.2px;
+  justify-self: start;
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.055);
+  color: #e2e8ee;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
   white-space: nowrap;
+}
+
+.qcard-row.is-warn .qcard-balance {
+  border-color: rgba(211, 161, 94, 0.3);
+  background: rgba(211, 161, 94, 0.09);
+  color: #e0bd88;
+}
+
+.qcard-row.is-danger .qcard-balance {
+  border-color: rgba(217, 138, 128, 0.3);
+  background: rgba(217, 138, 128, 0.08);
+  color: #e3a297;
 }
 
 .qcard-reset {
   overflow: hidden;
-  color: #64707e;
-  font-size: 7px;
+  color: #7c8896;
+  font-size: 7.2px;
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -261,6 +282,8 @@ body.quota-preview .quota-tray-panel {
 
 .qcard-row.is-empty > strong,
 .qcard-row.is-empty .qcard-balance {
+  border-color: transparent;
+  background: transparent;
   color: #66717e;
 }
 
