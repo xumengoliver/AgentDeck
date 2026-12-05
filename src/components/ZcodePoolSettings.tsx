@@ -4,6 +4,8 @@ import {
   ChevronDown,
   Clock3,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Pencil,
   Plus,
@@ -422,8 +424,8 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
           <button type="button" className="pool-icon-button" onClick={() => void copy(pool.proxyKey, "代理 Key")} title="复制">
             <Copy size={13} />
           </button>
-          <button type="button" className="pool-icon-button" onClick={() => setShowKey((value) => !value)} title={showKey ? "隐藏" : "显示"}>
-            {showKey ? "隐藏" : "显示"}
+          <button type="button" className="pool-icon-button" onClick={() => setShowKey((value) => !value)} title={showKey ? "隐藏" : "显示"} aria-label={showKey ? "隐藏代理 Key" : "显示代理 Key"}>
+            {showKey ? <EyeOff size={13} /> : <Eye size={13} />}
           </button>
         </div>
         <p className="pool-proxy-help">

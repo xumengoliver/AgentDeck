@@ -8300,3 +8300,23 @@ kbd {
   background: rgba(255, 255, 255, 0.05);
   color: var(--faint);
 }
+
+/* Align Base URL / API Key copy controls in the same columns. */
+.pool-copy-row {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) 26px 26px;
+  align-items: center;
+  gap: 6px;
+}
+
+.pool-copy-row > span {
+  width: auto;
+}
+
+.pool-copy-row code {
+  width: 100%;
+}
+
+.pool-copy-row > .pool-icon-button {
+  justify-self: end;
+}

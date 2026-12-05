@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Copy, KeyRound, Pencil, Plus, RefreshCw, Trash2, Wallet } from "lucide-react";
+import { ChevronDown, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Trash2, Wallet } from "lucide-react";
 import type {
   ProviderAccountInput,
   ProviderPoolAccount,
@@ -36,8 +36,9 @@ function emptyForm(provider: ProviderPoolView): ProviderAccountInput {
   return { label: "", apiKey: "", baseUrl: "", enabled: true };
 }
 
-function AccountRow({ account, busy, supportsBalance, onEdit, onDelete }: {
+function AccountRow({ account, provider, busy, supportsBalance, onEdit, onDelete }: {
   account: ProviderPoolAccount;
+  provider: string;
   busy: boolean;
   supportsBalance: boolean;
   onEdit: () => void;
@@ -45,34 +46,31 @@ function AccountRow({ account, busy, supportsBalance, onEdit, onDelete }: {
 }) {
   const balance = account.balance;
   return (
-    <article className={cn("prov-account", account.current && "is-current", `status-${account.status}`)}>
-      <div className="prov-account-main">
-        <div className="prov-account-title">
+    <article className={cn("pool-account-row", account.current && "is-current", `status-${account.status}`)}>
+      <div className="pool-account-identity">
+        <div className="pool-account-titleline">
+          <span className="pool-account-badge">{SHORT[provider] ?? provider}</span>
           <strong>{account.label}</strong>
-          {account.current && <span className="prov-current">当前</span>}
-          <span className={cn("prov-status", `status-${account.status}`)}>{STATUS[account.status] ?? account.status}</span>
+          {account.current && <span className="pool-current-chip">当前</span>}
+          <span className={cn("pool-status-pill", `status-${account.status}`)}>{STATUS[account.status] ?? account.status}</span>
         </div>
-        <span className="prov-account-meta">{account.hasKey ? "API Key 已保存" : "缺少 API Key"} · {account.baseUrl}</span>
-        {account.error && <span className="prov-account-error">{account.error}</span>}
+        <span className="pool-account-keyline">{account.hasKey ? "API Key 已保存" : "缺少 API Key"} · {account.baseUrl}</span>
+        <span className="pool-account-subline">
+          <b>{supportsBalance ? "余额账户" : "仅 Key 切换"}</b>
+          <span>{supportsBalance ? "每 60 秒读取余额" : "无余额接口"}</span>
+        </span>
+        {account.error && <p className="pool-account-error">{account.error}</p>}
       </div>
-      <div className="prov-account-metric">
-        {supportsBalance ? (
-          <>
-            <span>余额</span>
-            <strong>{balance ? `¥${balance.total.toFixed(2)}` : "—"}</strong>
-            {!balance && <small>等待读取</small>}
-          </>
-        ) : (
-          <>
-            <span>切换</span>
-            <strong>仅 Key</strong>
-            <small>无余额接口</small>
-          </>
-        )}
+      <div className="pool-account-metrics">
+        <div className="pool-row-metric">
+          <span>{supportsBalance ? "余额" : "切换"}</span>
+          <strong>{supportsBalance ? (balance ? `¥${balance.total.toFixed(2)}` : "—") : "仅 Key"}</strong>
+          <small>{supportsBalance ? (balance ? "可用余额" : "等待读取") : "按错误切换"}</small>
+        </div>
       </div>
-      <div className="prov-account-actions">
-        <button type="button" className="prov-icon" onClick={onEdit} disabled={busy} title="编辑"><Pencil size={14} /></button>
-        <button type="button" className="prov-icon danger" onClick={onDelete} disabled={busy} title="删除"><Trash2 size={14} /></button>
+      <div className="pool-row-actions">
+        <button type="button" className="pool-icon-button" onClick={onEdit} disabled={busy} title="编辑"><Pencil size={14} /></button>
+        <button type="button" className="pool-icon-button danger" onClick={onDelete} disabled={busy} title="删除"><Trash2 size={14} /></button>
       </div>
     </article>
   );
@@ -88,6 +86,7 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
   const [editing, setEditing] = useState<ProviderAccountInput | null>(null);
   const [busy, setBusy] = useState(false);
   const [showKey, setShowKey] = useState(false);
+  const [showProxyKey, setShowProxyKey] = useState(false);
 
   useEffect(() => {
     if (!providers.some((provider) => provider.provider === selected)) setSelected(initial);
@@ -148,6 +147,21 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
           <h2>其他账号池</h2>
           <p>API Key 池 · 自动切换 · Kimi / MiniMax / GPT / Claude</p>
         </div>
+        {current && (
+          <span className="pool-head-actions">
+            <button
+              type="button"
+              className={cn("pool-enable-pill", current.enabled && "is-on")}
+              onClick={() => void act(() => deck.setProviderPoolEnabled(current.provider, !current.enabled))}
+              disabled={busy}
+            >
+              <span />{current.enabled ? "已启用" : "已停用"}
+            </button>
+            <button type="button" className="button button-quiet pool-refresh" disabled={busy} onClick={() => void act(() => deck.refreshProviderPools())}>
+              <RefreshCw size={13} className={busy ? "spin" : undefined} /> 刷新
+            </button>
+          </span>
+        )}
       </div>
 
       <div className="prov-tabs">
@@ -167,41 +181,32 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
 
       {current && (
         <div className="prov-panel">
-          <div className="prov-toolbar">
-            <strong>{current.title}</strong>
-            <span className="prov-protocol">{current.protocol === "anthropic" ? "Anthropic Messages" : "OpenAI 兼容"}</span>
-            <button
-              type="button"
-              className={cn("pool-enable-pill", current.enabled && "is-on")}
-              onClick={() => void act(() => deck.setProviderPoolEnabled(current.provider, !current.enabled))}
-              disabled={busy}
-            >
-              <span />{current.enabled ? "已启用" : "已停用"}
-            </button>
-            <button type="button" className="button button-quiet" disabled={busy} onClick={() => void act(() => deck.refreshProviderPools())}>
-              <RefreshCw size={13} className={busy ? "spin" : undefined} /> 刷新
-            </button>
+          <div className="pool-toolbar">
+            <label htmlFor={`strategy-${current.provider}`}>切换策略</label>
+            <div className="pool-select-wrap">
+              <select
+                id={`strategy-${current.provider}`}
+                value={current.strategy}
+                disabled={busy}
+                onChange={(event) => void act(() => deck.setProviderPoolStrategy(current.provider, event.target.value as ProviderPoolStrategy))}
+              >
+                <option value="smart">智能：当前账号可用时保持</option>
+                <option value="sticky">粘性：用尽或报错再切换</option>
+                <option value="balance">余额优先</option>
+              </select>
+              <ChevronDown size={13} />
+            </div>
+            <span className="pool-toolbar-note">
+              {current.protocol === "anthropic" ? "Anthropic Messages" : "OpenAI 兼容"} · 启动或空闲 5 分钟后重选
+            </span>
           </div>
 
-          <div className="prov-strategy">
-            <span>切换策略</span>
-            <select
-              value={current.strategy}
-              disabled={busy}
-              onChange={(event) => void act(() => deck.setProviderPoolStrategy(current.provider, event.target.value as ProviderPoolStrategy))}
-            >
-              <option value="smart">智能：当前账号可用时保持</option>
-              <option value="sticky">粘性：用尽或报错再切换</option>
-              <option value="balance">余额优先</option>
-            </select>
-            <small>{current.supportsBalance ? "余额每 60 秒读取一次" : "该 Provider 不提供余额接口，只按错误切换"}</small>
-          </div>
-
-          <div className="prov-accounts">
+          <div className="pool-account-list">
             {current.accounts.map((account) => (
               <AccountRow
                 key={account.id}
                 account={account}
+                provider={current.provider}
                 busy={busy}
                 supportsBalance={current.supportsBalance}
                 onEdit={() => setEditing({ id: account.id, label: account.label, apiKey: "", baseUrl: account.baseUrl, enabled: account.enabled })}
@@ -209,7 +214,7 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
               />
             ))}
             {current.accounts.length === 0 && (
-              <div className="prov-no-account"><KeyRound size={16} /><span>还没有 {SHORT[current.provider] ?? current.title} 账号</span></div>
+              <div className="pool-empty-box"><KeyRound size={18} /><strong>还没有 {SHORT[current.provider] ?? current.title} 账号</strong><p>添加 API Key 后会自动进入切换池。</p></div>
             )}
           </div>
 
@@ -230,16 +235,28 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
               </div>
             </div>
           ) : (
-            <button type="button" className="prov-add" onClick={() => setEditing(emptyForm(current))} disabled={busy}>
+            <button type="button" className="button button-quiet pool-add-button" onClick={() => setEditing(emptyForm(current))} disabled={busy}>
               <Plus size={14} /> 添加账号
             </button>
           )}
 
-          <div className="prov-proxy">
-            <div className="prov-proxy-title"><KeyRound size={12} /> 代理地址</div>
-            <div className="prov-proxy-row"><span>Base URL</span><code>{current.proxyUrl}</code><button type="button" onClick={() => void copy(current.proxyUrl, " Base URL")}><Copy size={12} /></button></div>
-            <div className="prov-proxy-row"><span>API Key</span><code>{current.proxyKey}</code><button type="button" onClick={() => void copy(current.proxyKey, "代理 Key")}><Copy size={12} /></button></div>
-            <p>{current.protocol === "anthropic" ? "把 Anthropic 客户端的 Base URL 指向这里，使用代理 Key；真实 Key 只保存在本机。" : "把 OpenAI 兼容客户端的 Base URL 指向这里，使用代理 Key；真实 Key 只保存在本机。"} 启动或空闲 5 分钟后会重新评估最佳账号。</p>
+          <div className="pool-proxy-box">
+            <div className="pool-proxy-head"><KeyRound size={13} /><strong>代理地址</strong></div>
+            <div className="pool-copy-row">
+              <span>Base URL</span>
+              <code>{current.proxyUrl}</code>
+              <button type="button" className="pool-icon-button" onClick={() => void copy(current.proxyUrl, " Base URL")} title="复制"><Copy size={13} /></button>
+            </div>
+            <div className="pool-copy-row">
+              <span>API Key</span>
+              <code>{showProxyKey ? current.proxyKey : "••••••••••••••••"}</code>
+              <button type="button" className="pool-icon-button" onClick={() => void copy(current.proxyKey, "代理 Key")} title="复制"><Copy size={13} /></button>
+              <button type="button" className="pool-icon-button" onClick={() => setShowProxyKey((value) => !value)} title={showProxyKey ? "隐藏" : "显示"}>{showProxyKey ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+            </div>
+            <p className="pool-proxy-help">
+              {current.protocol === "anthropic" ? "把 Anthropic 客户端的 Base URL 指向这里，使用代理 Key。" : "把 OpenAI 兼容客户端的 Base URL 指向这里，使用代理 Key。"}
+              真实 Key 只保存在本机；启动或空闲 5 分钟后重新评估最佳账号。
+            </p>
           </div>
         </div>
       )}

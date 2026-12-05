@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   ChevronDown,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Pencil,
   Plus,
@@ -337,7 +339,7 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
           </div>
         </div>
       ) : (
-        <button type="button" className="pool-add-button" onClick={() => setEditing(emptyForm())} disabled={busy}>
+        <button type="button" className="button button-quiet pool-add-button" onClick={() => setEditing(emptyForm())} disabled={busy}>
           <Plus size={14} /> 添加 DeepSeek Key
         </button>
       )}
@@ -353,7 +355,7 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
           <span>API Key</span>
           <code>{showKey ? pool.proxyKey : "••••••••••••••••"}</code>
           <button type="button" className="pool-icon-button" onClick={() => void copy(pool.proxyKey, "代理 Key")} title="复制"><Copy size={13} /></button>
-          <button type="button" className="pool-icon-button" onClick={() => setShowKey((value) => !value)} title={showKey ? "隐藏" : "显示"}>{showKey ? "隐藏" : "显示"}</button>
+          <button type="button" className="pool-icon-button" onClick={() => setShowKey((value) => !value)} title={showKey ? "隐藏" : "显示"} aria-label={showKey ? "隐藏代理 Key" : "显示代理 Key"}>{showKey ? <EyeOff size={13} /> : <Eye size={13} />}</button>
         </div>
         <p className="pool-proxy-help">
           把 OpenAI 客户端的 Base URL 指向这里，使用代理 Key 访问；真实 Key 只保存在本机。
