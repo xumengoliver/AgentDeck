@@ -1,14 +1,18 @@
 {
-  "version": 1,
+  "version": 2,
   "updatedAt": "2026-12-05",
   "defaultProfile": {
-    "contextWindow": 128000,
-    "maxOutput": 16384,
-    "recommendedInput": 96000,
+    "contextWindow": 1000000,
+    "maxOutput": 64000,
+    "recommendedInput": 768000,
     "reasoningEffort": "medium",
-    "reasoningLevels": ["low", "medium", "high"],
+    "reasoningLevels": [
+      "low",
+      "medium",
+      "high"
+    ],
     "source": "fallback",
-    "notes": "未知模型的安全默认值，不按最大值拉满。"
+    "notes": "当前开发模型常见的 1M 上限；不同模型实际输出上限差异很大，未知模型请以客户端/官方配置为准。"
   },
   "providers": {
     "claude": {
@@ -16,7 +20,11 @@
       "maxOutput": 32000,
       "recommendedInput": 160000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "provider-default",
       "notes": "Claude Code 客户端有自己的上下文与压缩策略。"
     },
@@ -25,7 +33,11 @@
       "maxOutput": 128000,
       "recommendedInput": 300000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "provider-default",
       "notes": "Codex CLI 的 config.toml 可覆盖这些值。"
     },
@@ -34,7 +46,11 @@
       "maxOutput": 384000,
       "recommendedInput": 600000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "high", "max"],
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
       "source": "official",
       "notes": "DeepSeek V4 系列；普通对话与 agent 编码建议给输出预留空间。"
     },
@@ -43,7 +59,11 @@
       "maxOutput": 128000,
       "recommendedInput": 160000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "provider-default",
       "notes": "ZCode 的上下文由客户端管理，账号池不改写请求。"
     },
@@ -52,7 +72,10 @@
       "maxOutput": 65536,
       "recommendedInput": 900000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "high"],
+      "reasoningLevels": [
+        "low",
+        "high"
+      ],
       "source": "provider-default",
       "notes": "Gemini CLI 默认走客户端配置。"
     },
@@ -61,7 +84,11 @@
       "maxOutput": 32768,
       "recommendedInput": 220000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community",
       "notes": "Kimi K2 系列；不同平台配额可能不同。"
     },
@@ -70,156 +97,245 @@
       "maxOutput": 32768,
       "recommendedInput": 160000,
       "reasoningEffort": "medium",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community",
       "notes": "MiniMax 不同区域/账号类型可能不同。"
     },
     "generic": {
-      "contextWindow": 128000,
-      "maxOutput": 16384,
-      "recommendedInput": 96000,
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "recommendedInput": 768000,
       "reasoningEffort": "medium",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "fallback",
-      "notes": "通用 Agent 默认值。"
+      "notes": "通用 Agent 默认参考值；不是所有模型都支持 1M 上下文或 64K 输出。"
     }
   },
   "models": [
     {
       "provider": "deepseek",
       "model": "deepseek-v4-pro",
-      "aliases": ["deepseek-v4-pro", "deepseek-v4-pro-0813", "deepseek-v4-pro-20260813"],
+      "aliases": [
+        "deepseek-v4-pro",
+        "deepseek-v4-pro-0813",
+        "deepseek-v4-pro-20260813"
+      ],
       "contextWindow": 1000000,
       "maxOutput": 384000,
       "recommendedInput": 600000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "high", "max"],
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
       "source": "official",
       "notes": "V4-Pro，1M 上下文；思考模式支持 high/max。"
     },
     {
       "provider": "deepseek",
       "model": "deepseek-flash",
-      "aliases": ["deepseek-flash", "deepseek-v4-flash"],
+      "aliases": [
+        "deepseek-flash",
+        "deepseek-v4-flash"
+      ],
       "contextWindow": 1000000,
       "maxOutput": 384000,
       "recommendedInput": 600000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "high", "max"],
+      "reasoningLevels": [
+        "low",
+        "high",
+        "max"
+      ],
       "source": "official",
       "notes": "V4-Flash，1M 上下文；与 Pro 相同的上下文上限。"
     },
     {
       "provider": "deepseek",
       "model": "deepseek-chat",
-      "aliases": ["deepseek-chat"],
+      "aliases": [
+        "deepseek-chat"
+      ],
       "contextWindow": 128000,
       "maxOutput": 8192,
       "recommendedInput": 96000,
       "reasoningEffort": "low",
-      "reasoningLevels": ["low"],
+      "reasoningLevels": [
+        "low"
+      ],
       "source": "community",
       "notes": "V3.x 非思考模式；以实际 API 版本为准。"
     },
     {
       "provider": "deepseek",
       "model": "deepseek-reasoner",
-      "aliases": ["deepseek-reasoner"],
+      "aliases": [
+        "deepseek-reasoner"
+      ],
       "contextWindow": 128000,
       "maxOutput": 64000,
       "recommendedInput": 96000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["high"],
+      "reasoningLevels": [
+        "high"
+      ],
       "source": "community",
       "notes": "V3.x 思考模式；64K 输出。"
     },
     {
       "provider": "claude",
       "model": "claude-sonnet-4-5",
-      "aliases": ["claude-sonnet-4-5", "claude-sonnet-4.5", "claude-sonnet-4-5-20250929"],
+      "aliases": [
+        "claude-sonnet-4-5",
+        "claude-sonnet-4.5",
+        "claude-sonnet-4-5-20250929"
+      ],
       "contextWindow": 200000,
       "maxOutput": 32000,
       "recommendedInput": 160000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community",
       "notes": "Claude Sonnet 4.5；长上下文 beta 需客户端单独开启。"
     },
     {
       "provider": "claude",
       "model": "claude-opus-4-1",
-      "aliases": ["claude-opus-4-1", "claude-opus-4.1"],
+      "aliases": [
+        "claude-opus-4-1",
+        "claude-opus-4.1"
+      ],
       "contextWindow": 200000,
       "maxOutput": 32000,
       "recommendedInput": 160000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community"
     },
     {
       "provider": "claude",
       "model": "claude-haiku-4-5",
-      "aliases": ["claude-haiku-4-5", "claude-haiku-4.5"],
+      "aliases": [
+        "claude-haiku-4-5",
+        "claude-haiku-4.5"
+      ],
       "contextWindow": 200000,
       "maxOutput": 32000,
       "recommendedInput": 160000,
       "reasoningEffort": "medium",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community"
     },
     {
       "provider": "zcode",
       "model": "glm-5.4",
-      "aliases": ["glm-5.4", "GLM-5.4"],
+      "aliases": [
+        "glm-5.4",
+        "GLM-5.4"
+      ],
       "contextWindow": 200000,
       "maxOutput": 128000,
       "recommendedInput": 160000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community"
     },
     {
       "provider": "zcode",
       "model": "glm-5.3-flash",
-      "aliases": ["glm-5.3-flash", "GLM-5.3-Flash"],
+      "aliases": [
+        "glm-5.3-flash",
+        "GLM-5.3-Flash"
+      ],
       "contextWindow": 200000,
       "maxOutput": 128000,
       "recommendedInput": 160000,
       "reasoningEffort": "medium",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community"
     },
     {
       "provider": "kimi",
       "model": "kimi-k2",
-      "aliases": ["kimi-k2", "kimi-k2-0905", "kimi-k2.5"],
+      "aliases": [
+        "kimi-k2",
+        "kimi-k2-0905",
+        "kimi-k2.5"
+      ],
       "contextWindow": 256000,
       "maxOutput": 32768,
       "recommendedInput": 220000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community"
     },
     {
       "provider": "minimax",
       "model": "minimax-m2",
-      "aliases": ["minimax-m2", "MiniMax-M2", "minimax-m2.1"],
+      "aliases": [
+        "minimax-m2",
+        "MiniMax-M2",
+        "minimax-m2.1"
+      ],
       "contextWindow": 204800,
       "maxOutput": 32768,
       "recommendedInput": 160000,
       "reasoningEffort": "medium",
-      "reasoningLevels": ["low", "medium", "high"],
+      "reasoningLevels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "source": "community"
     },
     {
       "provider": "gemini",
       "model": "gemini-2.5-pro",
-      "aliases": ["gemini-2.5-pro", "gemini-2.5-pro-preview"],
+      "aliases": [
+        "gemini-2.5-pro",
+        "gemini-2.5-pro-preview"
+      ],
       "contextWindow": 1048576,
       "maxOutput": 65536,
       "recommendedInput": 900000,
       "reasoningEffort": "high",
-      "reasoningLevels": ["low", "high"],
+      "reasoningLevels": [
+        "low",
+        "high"
+      ],
       "source": "community"
     }
   ]

@@ -17,7 +17,8 @@ describe("model catalog", () => {
     expect(claude.contextWindow).toBe(200000);
     const unknown = resolveModel("unknown-agent", "made-up-model-20261201");
     expect(unknown.matched).toBe("default");
-    expect(unknown.contextWindow).toBe(128000);
+    expect(unknown.contextWindow).toBe(1000000);
+    expect(unknown.maxOutput).toBe(64000);
   });
 
   it("normalizes vendor prefixes, dates and suffixes", () => {

@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.8.1 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.8.2 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -303,7 +303,7 @@ DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 Dee
 - 入口只显示默认上下文、模型数量和版本
 - 点击「检查 / 配置」打开弹窗，才展示模型标准表
 - 未匹配到具体模型时，先回退到 Provider 默认值；Provider 也未配置时使用全局默认值
-- 当前全局兜底：**128K 上下文 / 96K 建议输入 / 16K 最大输出 / medium**
+- 当前全局兜底：**1M 上下文 / 768K 建议输入 / 64K 最大输出 / medium**
 - 可以新增/覆盖自定义模型配置，自定义项优先级最高
 - 这些是**参考配置，不会静默覆盖 ZCode / Claude Code / Codex 的客户端设置**
 
