@@ -9,7 +9,6 @@ import {
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Agent, DashboardSnapshot } from "../types";
@@ -26,7 +25,6 @@ interface CommandPaletteProps {
   onAgent: (agent: Agent) => void;
   onNavigate: (view: ViewId) => void;
   onRefresh: () => void;
-  onToggleDemo: () => void;
 }
 
 type Option =
@@ -49,8 +47,7 @@ export function CommandPalette({
   onClose,
   onAgent,
   onNavigate,
-  onRefresh,
-  onToggleDemo
+  onRefresh
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
@@ -87,16 +84,10 @@ export function CommandPalette({
         icon: RefreshCw,
         action: onRefresh
       },
-      {
-        type: "action",
-        id: "action-demo",
-        label: snapshot.demo ? "切换到真实数据" : "切换到演示数据",
-        icon: Sparkles,
-        action: onToggleDemo
-      }
+
     ].filter((item) => !needle || item.label.toLowerCase().includes(needle)) as Option[];
     return [...agents, ...navs, ...actions];
-  }, [snapshot.agents, snapshot.demo, query, onRefresh, onToggleDemo]);
+  }, [snapshot.agents, query, onRefresh]);
 
   useEffect(() => {
     setSelected((current) => Math.min(current, Math.max(0, options.length - 1)));

@@ -1,4 +1,4 @@
-import { Bell, Command, RefreshCw, Search, Wifi } from "lucide-react";
+import { Bell, Command, Lock, RefreshCw, Search, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Agent, DashboardSnapshot } from "../types";
 import { compactPath } from "../lib/agents";
@@ -73,6 +73,12 @@ export function TopBar({
         <span>{snapshot.demo ? "演示数据" : "实时同步"}</span>
         <Wifi size={12} />
       </div>
+
+      {snapshot.settings.readOnly && (
+        <span className="readonly-pill" title="只读模式：控制与写入操作已禁用">
+          <Lock size={11} /> 只读
+        </span>
+      )}
 
       <span className="topbar-clock">
         {now.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}

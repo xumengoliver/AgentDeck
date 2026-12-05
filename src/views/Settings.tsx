@@ -75,7 +75,6 @@ function SettingRow({
 interface SettingsProps {
   snapshot: DashboardSnapshot;
   onSave: (settings: DeckSettings) => Promise<void>;
-  onToggleDemo: (enabled: boolean) => void;
   onOpenPath: (path: string) => void;
   onClearEvents: () => void;
   onToast: (message: string) => void;
@@ -85,7 +84,6 @@ interface SettingsProps {
 export function Settings({
   snapshot,
   onSave,
-  onToggleDemo,
   onOpenPath,
   onClearEvents,
   onToast,
@@ -198,15 +196,12 @@ export function Settings({
               </div>
             </div>
             <SettingRow
-              title="演示模式"
-              description="使用内置示例舰队体验界面，不会读取或修改真实 Agent 数据。"
+              title="只读模式"
+              description="只查看本机 Agent 数据；禁止停止/恢复、审批、修改账号池、安装接入与清空记录。"
             >
               <Toggle
-                checked={snapshot.demo}
-                onChange={(checked) => {
-                  onToggleDemo(checked);
-                  setSaved(false);
-                }}
+                checked={form.readOnly}
+                onChange={(checked) => patch("readOnly", checked)}
               />
             </SettingRow>
             <SettingRow

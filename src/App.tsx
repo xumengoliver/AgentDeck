@@ -173,25 +173,6 @@ export default function App() {
     [toast]
   );
 
-  const toggleDemo = useCallback(
-    async (enabled?: boolean) => {
-      const nextValue = enabled ?? !(snapshot?.demo ?? false);
-      if (!("__TAURI_INTERNALS__" in window) && !nextValue) {
-        toast("浏览器预览始终使用演示数据；桌面版可切换实时数据", "warn");
-        return;
-      }
-      try {
-        deck.setDemoMode(nextValue);
-        const next = await deck.getSnapshot();
-        setSnapshot(next);
-        toast(nextValue ? "已切换到演示数据" : "已切换到实时数据", "success");
-      } catch (cause) {
-        toast(`切换失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
-      }
-    },
-    [snapshot?.demo, toast]
-  );
-
   const installIntegration = useCallback(
     async (integration: Integration) => {
       try {
@@ -259,11 +240,8 @@ export default function App() {
             <button type="button" className="button button-primary" onClick={() => window.location.reload()}>
               重试连接
             </button>
-            <button type="button" className="button button-ghost" onClick={() => toggleDemo(true)}>
-              使用演示数据
-            </button>
           </div>
-          <span className="fatal-hint">请确认 AgentDeck 桌面应用正在运行。浏览器预览请直接访问演示模式。</span>
+          <span className="fatal-hint">请确认 AgentDeck 桌面应用正在运行。</span>
         </div>
       </div>
     );
@@ -324,7 +302,6 @@ export default function App() {
               onControl={control}
               onNavigate={navigate}
               onOpenApproval={openApproval}
-              onTryDemo={() => void toggleDemo(true)}
             />
           )}
           {view === "sessions" && (
@@ -355,7 +332,6 @@ export default function App() {
               snapshot={snapshot}
               onRefresh={refresh}
               onSave={saveSettings}
-              onToggleDemo={(enabled) => void toggleDemo(enabled)}
               onOpenPath={openPath}
               onClearEvents={() => void clearEvents()}
               onToast={toast}
@@ -385,7 +361,6 @@ export default function App() {
         onAgent={openAgent}
         onNavigate={navigate}
         onRefresh={() => void refresh()}
-        onToggleDemo={() => void toggleDemo()}
       />
 
       <Toasts toasts={toasts} onDismiss={dismissToast} />

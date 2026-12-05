@@ -163,6 +163,7 @@ export interface DeckSettings {
   demoMode: boolean;
   retentionDays: number;
   widgetEnabled: boolean;
+  readOnly: boolean;
 }
 
 export interface ServerInfo {

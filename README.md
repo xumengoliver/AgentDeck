@@ -10,7 +10,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.5.4 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.5.5 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -157,7 +157,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 - 审批模式：逐项审批 / 自动放行 / 关闭
 - 开机自启（登录项）、原生系统通知
-- 网关端口、演示模式、数据目录、悬浮小组件入口
+- 网关端口、只读模式、数据目录、悬浮小组件入口
 - 快捷键与版本信息
 
 ![设置](docs/screenshots/settings.png)

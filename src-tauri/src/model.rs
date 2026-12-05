@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.5.4";
+pub const APP_VERSION: &str = "0.5.5";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -482,6 +482,8 @@ pub struct Settings {
     pub retention_days: u32,
     #[serde(default = "default_true")]
     pub widget_enabled: bool,
+    #[serde(default)]
+    pub read_only: bool,
     /// Legacy v0.5.3 setting, migrated into `widget_enabled` on load.
     #[serde(default, skip_serializing)]
     pub tray_only: bool,
@@ -498,6 +500,7 @@ impl Default for Settings {
             demo_mode: false,
             retention_days: 30,
             widget_enabled: true,
+            read_only: false,
             tray_only: false,
         }
     }

@@ -5,6 +5,14 @@ use crate::util;
 use tauri::State;
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 
+async fn read_only(state: &State<'_, SharedState>) -> bool {
+    state.inner.lock().await.settings.read_only
+}
+
+fn read_only_result() -> ControlResult {
+    ControlResult::err("只读模式已开启，请先在设置中关闭只读模式")
+}
+
 #[tauri::command]
 pub async fn get_snapshot(state: State<'_, SharedState>) -> Result<DashboardSnapshot, String> {
     state.note_snapshot_read();
@@ -21,6 +29,9 @@ pub async fn control_agent(
     state: State<'_, SharedState>,
     request: ControlRequest,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     Ok(control::control(&state, request).await)
 }
 
@@ -29,6 +40,9 @@ pub async fn resolve_approval(
     state: State<'_, SharedState>,
     decision: ApprovalDecision,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let resolved = {
         let mut inner = state.inner.lock().await;
         inner.resolve_approval(&decision.approval_id, decision.decision)
@@ -110,6 +124,9 @@ pub async fn install_integration(
     state: State<'_, SharedState>,
     provider: ProviderId,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let (home, app_home, port, settings) = {
         let inner = state.inner.lock().await;
         (
@@ -130,6 +147,9 @@ pub async fn uninstall_integration(
     state: State<'_, SharedState>,
     provider: ProviderId,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let (home, app_home, port, settings) = {
         let inner = state.inner.lock().await;
         (
@@ -152,6 +172,9 @@ pub async fn open_path(path: String) -> Result<ControlResult, String> {
 
 #[tauri::command]
 pub async fn clear_events(state: State<'_, SharedState>) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     {
         let mut inner = state.inner.lock().await;
         inner.events.clear();
@@ -370,6 +393,9 @@ pub async fn save_zcode_account(
     state: State<'_, SharedState>,
     account: crate::zcode_pool::ZcodeAccountInput,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
         let mut inner = state.inner.lock().await;
@@ -390,6 +416,9 @@ pub async fn delete_zcode_account(
     state: State<'_, SharedState>,
     id: String,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
         let mut inner = state.inner.lock().await;
@@ -409,6 +438,9 @@ pub async fn set_zcode_pool_enabled(
     state: State<'_, SharedState>,
     enabled: bool,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
         let mut inner = state.inner.lock().await;
@@ -433,6 +465,9 @@ pub async fn set_zcode_pool_strategy(
     state: State<'_, SharedState>,
     strategy: crate::zcode_pool::ZcodePoolStrategy,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
         let mut inner = state.inner.lock().await;
@@ -456,6 +491,9 @@ pub async fn use_zcode_reset_card(
     account_id: String,
     reset_type: String,
 ) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
     let (account, card) = {
         let inner = state.inner.lock().await;
         let account = inner

@@ -36,7 +36,6 @@ interface OverviewProps {
   onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
   onNavigate: (view: ViewId) => void;
   onOpenApproval: (approval: Approval) => void;
-  onTryDemo: () => void;
 }
 
 export function Overview({
@@ -46,8 +45,7 @@ export function Overview({
   onOpenAgent,
   onControl,
   onNavigate,
-  onOpenApproval,
-  onTryDemo
+  onOpenApproval
 }: OverviewProps) {
   const [filter, setFilter] = useState<QuickFilter>("all");
   const active = snapshot.agents.filter((agent) => agent.status === "working" || agent.status === "approval");
@@ -278,9 +276,6 @@ export function Overview({
               <div className="onboarding-actions">
                 <button type="button" className="button button-primary" onClick={() => onNavigate("integrations")}>
                   <Plus size={15} /> 接入第一个 Agent
-                </button>
-                <button type="button" className="button button-ghost" onClick={onTryDemo}>
-                  <Sparkles size={14} /> 先看演示数据
                 </button>
               </div>
               <div className="onboarding-note">
