@@ -608,12 +608,14 @@ fn collect_payload(app_home: &Path) -> Result<String, String> {
     let settings = read_json_value(&app_home.join("settings.json"));
     let zcode = read_json_value(&app_home.join("zcode-pool.json"));
     let deepseek = read_json_value(&app_home.join("deepseek-pool.json"));
+    let provider_pools = read_json_value(&app_home.join("provider-pools.json"));
     let payload = json!({
         "version": 1,
         "updatedAt": Utc::now().to_rfc3339(),
         "settings": settings,
         "zcodePool": zcode,
         "deepseekPool": deepseek,
+        "providerPools": provider_pools,
     });
     serde_json::to_string(&payload).map_err(|error| format!("无法序列化同步配置：{error}"))
 }
@@ -637,6 +639,7 @@ fn apply_payload(app_home: &Path, plaintext: &str) -> Result<(), String> {
     for (field, file) in [
         ("zcodePool", "zcode-pool.json"),
         ("deepseekPool", "deepseek-pool.json"),
+        ("providerPools", "provider-pools.json"),
     ] {
         if let Some(value) = value.get(field).filter(|value| !value.is_null()) {
             write_secret_json(&app_home.join(file), value)?;
@@ -658,7 +661,12 @@ fn write_secret_json(path: &Path, value: &Value) -> Result<(), String> {
 
 fn file_hash(app_home: &Path) -> String {
     let mut hasher = Sha256::new();
-    for file in ["settings.json", "zcode-pool.json", "deepseek-pool.json"] {
+    for file in [
+        "settings.json",
+        "zcode-pool.json",
+        "deepseek-pool.json",
+        "provider-pools.json",
+    ] {
         hasher.update(file.as_bytes());
         hasher.update(fs::read(app_home.join(file)).unwrap_or_default());
     }
@@ -919,6 +927,7 @@ mod tests {
         assert!(value.get("settings").is_some());
         assert!(value.get("zcodePool").is_some());
         assert!(value.get("deepseekPool").is_some());
+        assert!(value.get("providerPools").is_some());
         let _ = fs::remove_dir_all(temp);
     }
 }

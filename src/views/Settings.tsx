@@ -24,6 +24,7 @@ import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
 import { ZcodePoolSettings } from "../components/ZcodePoolSettings";
 import { DeepseekPoolSettings } from "../components/DeepseekPoolSettings";
+import { ProviderPoolsSettings } from "../components/ProviderPoolsSettings";
 import { GithubSyncSettings } from "../components/GithubSyncSettings";
 import { ModelConfigEntry } from "../components/ModelConfigEntry";
 
@@ -334,6 +335,12 @@ export function Settings({
 
           <DeepseekPoolSettings
             pool={snapshot.deepseekPool}
+            onRefresh={onRefresh}
+            onToast={onToast}
+          />
+
+          <ProviderPoolsSettings
+            pool={snapshot.providerPools}
             onRefresh={onRefresh}
             onToast={onToast}
           />

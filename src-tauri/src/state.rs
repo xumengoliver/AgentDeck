@@ -32,6 +32,7 @@ pub struct AppState {
     pub settings: Settings,
     pub zcode_pool: crate::zcode_pool::ZcodePool,
     pub deepseek_pool: crate::deepseek_pool::DeepseekPool,
+    pub provider_pools: crate::provider_pool::ProviderPools,
     pub adapters: Vec<Box<dyn Adapter>>,
     pub agents: Vec<Agent>,
     pub events: VecDeque<DeckEvent>,
@@ -128,6 +129,24 @@ impl AppCtx {
 
     /// Poll DeepSeek balance for every configured key. Low balances emit one
     /// native notification until the account recovers above its threshold.
+    pub async fn refresh_provider_pools(&self) {
+        let accounts = {
+            let mut inner = self.inner.lock().await;
+            inner.provider_pools.begin_refresh()
+        };
+        if accounts.is_empty() {
+            return;
+        }
+        let results = crate::provider_pool::refresh_balances(&self.http, accounts).await;
+        {
+            let mut inner = self.inner.lock().await;
+            for (id, balance) in results {
+                inner.provider_pools.apply_balance(&id, balance);
+            }
+        }
+        self.emit_snapshot().await;
+    }
+
     pub async fn refresh_deepseek_pool(&self) {
         let accounts = {
             let mut inner = self.inner.lock().await;
@@ -298,6 +317,7 @@ impl AppState {
             settings: settings.clone(),
             zcode_pool: crate::zcode_pool::ZcodePool::load(&app_home),
             deepseek_pool: crate::deepseek_pool::DeepseekPool::load(&app_home),
+            provider_pools: crate::provider_pool::ProviderPools::load(&app_home),
             adapters: adapters::default_adapters(),
             agents: Vec::new(),
             events: VecDeque::new(),
@@ -338,6 +358,10 @@ impl AppState {
                 .snapshot(pool_url, Utc::now().timestamp_millis()),
             deepseek_pool: self.deepseek_pool.snapshot(
                 format!("http://127.0.0.1:{}/deepseek-pool", self.server_port),
+                Utc::now().timestamp_millis(),
+            ),
+            provider_pools: self.provider_pools.snapshot(
+                &format!("http://127.0.0.1:{}", self.server_port),
                 Utc::now().timestamp_millis(),
             ),
             server: ServerInfo {

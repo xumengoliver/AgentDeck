@@ -117,7 +117,7 @@
 .pool-account-row {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 0.75fr)) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 14px;
   padding: 10px 11px;
@@ -237,6 +237,12 @@
 }
 
 
+.pool-row-metrics {
+  display: flex;
+  align-items: flex-start;
+  gap: 28px;
+}
+
 .pool-row-metric {
   min-width: 0;
   display: flex;
@@ -273,13 +279,13 @@
 }
 
 .pool-icon-button {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
   border: 0;
-  border-radius: 6px;
+  border-radius: 3px;
   background: transparent;
   color: var(--faint);
   cursor: pointer;
@@ -497,7 +503,7 @@
   }
 
   .pool-account-row {
-    grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 0.75fr)) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 10px;
   }
 

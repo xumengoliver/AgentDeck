@@ -751,7 +751,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.8.5",
+    version: "0.9.0",
     uptimeSec: 5_423
   },
   zcodePool: {
@@ -876,6 +876,15 @@ export const demoSnapshot: DashboardSnapshot = {
         updatedAt: ago(0.3),
         lastUsedAt: null
       }
+    ]
+  },
+  providerPools: {
+    updatedAt: new Date().toISOString(),
+    providers: [
+      { provider: "kimi", title: "Kimi / Moonshot", protocol: "openai", supportsBalance: true, enabled: false, strategy: "smart", proxyUrl: "http://127.0.0.1:47823/provider-pool/kimi", proxyKey: "demo-kimi", currentAccountId: null, accounts: [] },
+      { provider: "minimax", title: "MiniMax", protocol: "openai", supportsBalance: false, enabled: false, strategy: "smart", proxyUrl: "http://127.0.0.1:47823/provider-pool/minimax", proxyKey: "demo-minimax", currentAccountId: null, accounts: [] },
+      { provider: "openai", title: "OpenAI / GPT", protocol: "openai", supportsBalance: false, enabled: false, strategy: "smart", proxyUrl: "http://127.0.0.1:47823/provider-pool/openai", proxyKey: "demo-openai", currentAccountId: null, accounts: [] },
+      { provider: "claude", title: "Anthropic / Claude", protocol: "anthropic", supportsBalance: false, enabled: false, strategy: "smart", proxyUrl: "http://127.0.0.1:47823/provider-pool/claude", proxyKey: "demo-claude", currentAccountId: null, accounts: [] }
     ]
   },
   sync: {

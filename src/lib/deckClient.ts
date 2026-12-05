@@ -7,6 +7,8 @@ import type {
   Integration,
   DeepseekAccountInput,
   DeepseekStrategy,
+  ProviderAccountInput,
+  ProviderPoolStrategy,
   SyncSnapshot,
   UpdateInfo,
   ZcodeAccountInput,
@@ -352,6 +354,41 @@ class DeckClient {
     if (this.demo) return { ok: false, message: "演示模式没有 DeepSeek 账号池" };
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("refresh_deepseek_pool");
+  }
+
+  async saveProviderPoolAccount(provider: string, account: ProviderAccountInput): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能保存账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("save_provider_pool_account", { provider, account });
+  }
+
+  async deleteProviderPoolAccount(provider: string, id: string): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能删除账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("delete_provider_pool_account", { provider, id });
+  }
+
+  async setProviderPoolEnabled(provider: string, enabled: boolean): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能切换账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("set_provider_pool_enabled", { provider, enabled });
+  }
+
+  async setProviderPoolStrategy(provider: string, strategy: ProviderPoolStrategy): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能切换账号池策略" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("set_provider_pool_strategy", { provider, strategy });
+  }
+
+  async refreshProviderPools(): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式没有账号池" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("refresh_provider_pools");
   }
 
   async githubLoginStart(): Promise<SyncSnapshot> {

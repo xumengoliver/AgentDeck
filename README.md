@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.8.5 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.9.0 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -105,6 +105,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - ZCode 账号卡会显示周卡 / 5h 卡数量与到期时间；有可用卡时可在设置中确认后直接使用
 - 启动、每 6 小时和设置页手动检查 GitHub 最新版本；可自动下载 DMG 并打开安装器
 - **DeepSeek 账号池**：多 Key 余额汇总、低余额预警、OpenAI 兼容代理和按请求自动换 Key
+- **其他账号池**：Kimi / MiniMax / GPT / Claude 的 API Key 池、代理和自动切换
 - **GitHub 同步**：Device Flow 登录，配置和账号池端到端加密后自动同步到 secret Gist
 - **模型默认配置**：按模型给出上下文、建议输入、最大输出和推理深度；未匹配时使用安全默认值
 
@@ -313,13 +314,28 @@ DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 Dee
 
 <img src="docs/screenshots/settings-models-dialog.png" alt="AgentDeck 模型参数弹窗：默认配置、模型标准和 GitHub 更新" width="100%">
 
+### 其他 API Key 账号池
+
+设置 → **其他账号池**，用标签切换 Kimi / MiniMax / GPT / Claude：
+
+- **Kimi / Moonshot**：OpenAI 兼容代理，支持读取账户余额
+- **MiniMax**：OpenAI 兼容代理，余额接口因区域/账号类型而异，当前不强制读取
+- **OpenAI / GPT**：OpenAI 兼容代理；普通 API Key 没有余额接口
+- **Anthropic / Claude**：Anthropic Messages 代理；普通 API Key 没有余额接口
+- 每个 Provider 独立启用、独立策略、独立代理 Key
+- 401/402/403/429 在请求边界自动换 Key，启动或空闲 5 分钟后重新评估
+- 真实 Key 只保存在 `~/.agentdeck/provider-pools.json`（0600），不会出现在界面或客户端请求里
+- 订阅型 Claude Pro / ChatGPT Plus 账号没有官方 API Key 池，不能用这里的 API Key 代理替代
+
+<img src="docs/screenshots/settings-provider-pools.png" alt="AgentDeck 其他账号池：Kimi、MiniMax、GPT、Claude 的 API Key 池" width="100%">
+
 ### GitHub 同步（可选）
 
 设置 → **GitHub 同步**：
 
 - 使用 **GitHub Device Flow** 登录，不需要在客户端保存 OAuth Client Secret
 - 只申请 `gist` 权限，把配置写入一个 **secret Gist**
-- `settings.json`、ZCode 账号池、DeepSeek 账号池（包括 API Key 和代理 Key）整体加密
+- `settings.json`、ZCode / DeepSeek / 其他账号池（包括 API Key 和代理 Key）整体加密
 - 加密使用 Argon2id 派生密钥 + XChaCha20-Poly1305；远端只保存密文
 - 配置修改后自动上传，后台每 90 秒检查远端更新
 - 退出登录会从 macOS Keychain 删除 GitHub Token 和 PIN 派生密钥；重新登录需重新输入 PIN

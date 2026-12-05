@@ -612,6 +612,106 @@ pub async fn set_zcode_pool_strategy(
 }
 
 #[tauri::command]
+pub async fn refresh_provider_pools(
+    state: State<'_, SharedState>,
+) -> Result<ControlResult, String> {
+    state.refresh_provider_pools().await;
+    Ok(ControlResult::ok("其他账号池已刷新"))
+}
+
+#[tauri::command]
+pub async fn save_provider_pool_account(
+    state: State<'_, SharedState>,
+    provider: String,
+    account: crate::provider_pool::AccountInput,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        if let Err(error) = inner.provider_pools.upsert(&provider, account) {
+            return Ok(ControlResult::err(error));
+        }
+        if let Err(error) = inner.provider_pools.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.refresh_provider_pools().await;
+    Ok(ControlResult::ok("账号已保存"))
+}
+
+#[tauri::command]
+pub async fn delete_provider_pool_account(
+    state: State<'_, SharedState>,
+    provider: String,
+    id: String,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        if !inner.provider_pools.delete(&provider, &id) {
+            return Ok(ControlResult::err("账号不存在"));
+        }
+        if let Err(error) = inner.provider_pools.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("账号已删除"))
+}
+
+#[tauri::command]
+pub async fn set_provider_pool_enabled(
+    state: State<'_, SharedState>,
+    provider: String,
+    enabled: bool,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.provider_pools.set_enabled(&provider, enabled);
+        if let Err(error) = inner.provider_pools.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(if enabled {
+        "账号池已启用"
+    } else {
+        "账号池已停用"
+    }))
+}
+
+#[tauri::command]
+pub async fn set_provider_pool_strategy(
+    state: State<'_, SharedState>,
+    provider: String,
+    strategy: crate::provider_pool::PoolStrategy,
+) -> Result<ControlResult, String> {
+    if read_only(&state).await {
+        return Ok(read_only_result());
+    }
+    let app_home = { state.inner.lock().await.app_home.clone() };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.provider_pools.set_strategy(&provider, strategy);
+        if let Err(error) = inner.provider_pools.save(&app_home) {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("切换策略已更新"))
+}
+
+#[tauri::command]
 pub async fn refresh_deepseek_pool(state: State<'_, SharedState>) -> Result<ControlResult, String> {
     state.refresh_deepseek_pool().await;
     Ok(ControlResult::ok("DeepSeek 余额已刷新"))

@@ -6,6 +6,7 @@ mod deepseek_pool;
 mod ingest;
 mod integrations;
 mod model;
+mod provider_pool;
 mod scanner;
 mod state;
 mod sync;
@@ -61,6 +62,10 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 sync::run(sync_state).await;
             });
+            let provider_pool_state = context.clone();
+            tauri::async_runtime::spawn(async move {
+                provider_pool::run(provider_pool_state).await;
+            });
 
             setup_notifications(&context);
             windows::setup(app, widget_enabled)?;
@@ -95,6 +100,11 @@ pub fn run() {
             commands::delete_deepseek_account,
             commands::set_deepseek_pool_enabled,
             commands::set_deepseek_pool_strategy,
+            commands::save_provider_pool_account,
+            commands::delete_provider_pool_account,
+            commands::set_provider_pool_enabled,
+            commands::set_provider_pool_strategy,
+            commands::refresh_provider_pools,
             commands::github_login_start,
             commands::open_external,
             commands::github_login_poll,

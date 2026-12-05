@@ -147,15 +147,17 @@ function AccountCard({
           )}
         </div>
       </div>
-      <div className="pool-row-metric">
-        <span>5 小时余额</span>
-        <strong>{pct(quota.fiveHourRemainingPct)}</strong>
-        <small>{relativeReset(quota.fiveHourResetsAt)}</small>
-      </div>
-      <div className="pool-row-metric">
-        <span>周余额</span>
-        <strong>{pct(quota.weeklyRemainingPct)}</strong>
-        <small>{relativeReset(quota.weeklyResetsAt)}</small>
+      <div className="pool-row-metrics">
+        <div className="pool-row-metric">
+          <span>5 小时余额</span>
+          <strong>{pct(quota.fiveHourRemainingPct)}</strong>
+          <small>{relativeReset(quota.fiveHourResetsAt)}</small>
+        </div>
+        <div className="pool-row-metric">
+          <span>周余额</span>
+          <strong>{pct(quota.weeklyRemainingPct)}</strong>
+          <small>{relativeReset(quota.weeklyResetsAt)}</small>
+        </div>
       </div>
       <div className="pool-row-actions">
         <button type="button" className="pool-icon-button" onClick={onEdit} title="编辑账号" aria-label={`编辑 ${account.label}`}>

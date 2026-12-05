@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.8.5";
+pub const APP_VERSION: &str = "0.9.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -533,6 +533,7 @@ pub struct DashboardSnapshot {
     pub server: ServerInfo,
     pub zcode_pool: crate::zcode_pool::ZcodePoolSnapshot,
     pub deepseek_pool: crate::deepseek_pool::DeepseekPoolSnapshot,
+    pub provider_pools: crate::provider_pool::ProviderPoolsSnapshot,
     pub sync: crate::sync::SyncSnapshot,
     pub updated_at: String,
     pub demo: bool,

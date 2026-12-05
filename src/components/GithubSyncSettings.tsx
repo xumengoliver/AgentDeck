@@ -31,6 +31,7 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
   const [busy, setBusy] = useState(false);
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (sync.status !== "awaiting_authorization" || !sync.device) return;
@@ -45,9 +46,12 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
     setBusy(true);
     try {
       await task();
+      setError(null);
       onToast(message);
     } catch (cause) {
-      onToast(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(message);
+      onToast(message);
     } finally {
       setBusy(false);
     }
@@ -85,8 +89,8 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
         </span>
       </div>
 
-      {sync.error && (
-        <div className="sync-error"><ShieldAlert size={13} /><span>{sync.error}</span></div>
+      {(error || sync.error) && (
+        <div className="sync-error"><ShieldAlert size={13} /><span>{error ?? sync.error}</span></div>
       )}
 
       {sync.status === "signed_out" && (
@@ -111,11 +115,16 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
           <p className="sync-copy">在 GitHub 打开下面的地址，输入授权码：</p>
           <button
             type="button"
-            className="sync-verification"
-            onClick={() => void deck.openExternal(sync.device!.verificationUri).catch(() => undefined)}
+            className="button button-primary sync-main-button"
+            onClick={() =>
+              void deck
+                .openExternal(sync.device!.verificationUri)
+                .catch(() => window.open(sync.device!.verificationUri, "_blank", "noopener,noreferrer"))
+            }
           >
-            {sync.device.verificationUri} <ExternalLink size={11} />
+            <ExternalLink size={13} /> 打开 GitHub 授权页
           </button>
+          <code className="sync-verification">{sync.device.verificationUri}</code>
           <div className="sync-code-row">
             <strong className="sync-user-code">{sync.device.userCode}</strong>
             <button type="button" className="sync-icon-button" onClick={() => void copyCode(sync.device!.userCode)} title="复制授权码">

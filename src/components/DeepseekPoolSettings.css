@@ -36,7 +36,7 @@
 .ds-account-list { display: flex; flex-direction: column; gap: 7px; padding: 10px 13px; }
 .ds-account {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 12px;
   padding: 10px 11px;

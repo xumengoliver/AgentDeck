@@ -302,6 +302,54 @@ export interface UpdateInfo {
   notes: string;
 }
 
+export type ProviderPoolStrategy = "smart" | "sticky" | "balance";
+
+export interface ProviderAccountInput {
+  id?: string | null;
+  label: string;
+  apiKey?: string | null;
+  baseUrl?: string | null;
+  enabled?: boolean;
+}
+
+export interface ProviderAccountBalance {
+  currency: string;
+  total: number;
+  error?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface ProviderPoolAccount {
+  id: string;
+  label: string;
+  enabled: boolean;
+  hasKey: boolean;
+  baseUrl: string;
+  current: boolean;
+  status: string;
+  balance?: ProviderAccountBalance | null;
+  error?: string | null;
+  lastUsedAt?: string | null;
+}
+
+export interface ProviderPoolView {
+  provider: string;
+  title: string;
+  protocol: "openai" | "anthropic";
+  supportsBalance: boolean;
+  enabled: boolean;
+  strategy: ProviderPoolStrategy;
+  proxyUrl: string;
+  proxyKey: string;
+  currentAccountId?: string | null;
+  accounts: ProviderPoolAccount[];
+}
+
+export interface ProviderPoolsSnapshot {
+  providers: ProviderPoolView[];
+  updatedAt: string;
+}
+
 export interface SyncDevice {
   userCode: string;
   verificationUri: string;
@@ -329,6 +377,7 @@ export interface DashboardSnapshot {
   server: ServerInfo;
   zcodePool?: ZcodePoolSnapshot;
   deepseekPool?: DeepseekPoolSnapshot;
+  providerPools?: ProviderPoolsSnapshot;
   sync: SyncSnapshot;
   updatedAt: string;
   demo: boolean;
