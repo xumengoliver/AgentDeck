@@ -664,3 +664,13 @@
   color: var(--faint);
   font-size: 8.5px;
 }
+
+.pool-subscription-note {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px dashed var(--border-soft);
+  border-radius: 4px;
+  color: var(--faint);
+  font-size: 9px;
+  line-height: 1.5;
+}

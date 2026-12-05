@@ -242,7 +242,6 @@ export interface ZcodeAccountInput {
   label: string;
   host: ZcodePoolHost;
   apiKey?: string | null;
-  subscriptionExpiresAt?: string | null;
   enabled?: boolean;
 }
 

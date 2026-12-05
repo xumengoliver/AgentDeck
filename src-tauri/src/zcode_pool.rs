@@ -22,6 +22,7 @@ pub const POOL_CONFIG_FILE: &str = "zcode-pool.json";
 const QUOTA_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const QUOTA_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const QUOTA_PATH: &str = "/api/monitor/usage/quota/limit";
+const SUBSCRIPTION_PATH: &str = "/api/biz/subscription/list?pageSize=9999&pageNum=1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -384,6 +385,17 @@ impl ZcodePool {
         self.reset_cards.insert(id.to_string(), cards);
     }
 
+    pub fn apply_subscription_expiry(&mut self, id: &str, expiry: Option<String>) -> bool {
+        let Some(account) = self.config.accounts.iter_mut().find(|item| item.id == id) else {
+            return false;
+        };
+        if expiry.is_some() && account.subscription_expires_at != expiry {
+            account.subscription_expires_at = expiry;
+            return true;
+        }
+        false
+    }
+
     pub fn mark_failure(&mut self, id: &str, status: StatusCode, message: &str) {
         let now = Utc::now().timestamp_millis();
         let cooldown = match status.as_u16() {
@@ -677,6 +689,88 @@ async fn fetch_quota(client: &Client, account: &ZcodePoolAccount) -> ZcodeQuota 
     let mut parsed = parse_quota_data(data);
     parsed.updated_at = quota.updated_at;
     parsed
+}
+
+pub async fn refresh_subscription_expiries(
+    client: &Client,
+    accounts: &[ZcodePoolAccount],
+) -> Vec<(String, Option<String>)> {
+    let requests = accounts.iter().map(|account| async move {
+        (
+            account.id.clone(),
+            fetch_subscription_expiry(client, account).await,
+        )
+    });
+    join_all(requests).await
+}
+
+async fn fetch_subscription_expiry(client: &Client, account: &ZcodePoolAccount) -> Option<String> {
+    let response = client
+        .get(format!("{}{}", account.host.base_url(), SUBSCRIPTION_PATH))
+        .header("authorization", account.api_key.trim())
+        .timeout(QUOTA_REQUEST_TIMEOUT)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let value: Value = response.json().await.ok()?;
+    if value.get("success").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let subscriptions = value.get("data").and_then(Value::as_array)?;
+    let mut best: Option<String> = None;
+    for subscription in subscriptions {
+        let status = subscription
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !matches!(status, "VALID" | "ACTIVE" | "SUCCESS") {
+            continue;
+        }
+        let raw = subscription
+            .get("valid")
+            .and_then(Value::as_str)
+            .and_then(valid_range_end)
+            .or_else(|| subscription.get("nextRenewTime").and_then(Value::as_str));
+        let Some(expiry) = raw.and_then(parse_beijing_expiry) else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .map(|current| expiry > *current)
+            .unwrap_or(true)
+        {
+            best = Some(expiry);
+        }
+    }
+    best
+}
+
+/// Subscription `valid` is `start-end` in Beijing local time; split at the
+/// separator after the first 19-character datetime instead of on a hyphen.
+fn valid_range_end(value: &str) -> Option<&str> {
+    let value = value.trim();
+    if value.len() > 20 && value.as_bytes().get(19) == Some(&b'-') {
+        Some(value[20..].trim())
+    } else {
+        Some(value)
+    }
+}
+
+fn parse_beijing_expiry(value: &str) -> Option<String> {
+    use chrono::{FixedOffset, NaiveDateTime, TimeZone};
+    let value = value.trim();
+    let naive = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
+        .or_else(|_| {
+            NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                .map(|date| date.and_hms_opt(23, 59, 59).unwrap_or_default())
+        })
+        .ok()?;
+    let offset = FixedOffset::east_opt(8 * 3600)?;
+    let local = offset.from_local_datetime(&naive).single()?;
+    Some(local.with_timezone(&Utc).to_rfc3339())
 }
 
 pub async fn refresh_reset_cards(
@@ -998,6 +1092,18 @@ mod tests {
         assert!(quota.five_hour_resets_at.is_none());
         assert!(quota.weekly_resets_at.is_some());
         assert!(quota.error.is_none());
+    }
+
+    #[test]
+    fn parses_subscription_valid_range() {
+        assert_eq!(
+            valid_range_end("2026-12-19 10:00:00-2027-01-19 10:00:00"),
+            Some("2027-01-19 10:00:00")
+        );
+        assert_eq!(
+            parse_beijing_expiry("2027-01-19 10:00:00").as_deref(),
+            Some("2027-01-19T02:00:00+00:00")
+        );
     }
 
     #[test]

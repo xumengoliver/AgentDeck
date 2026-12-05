@@ -46,7 +46,6 @@ function emptyForm(): ZcodeAccountInput {
     label: "",
     host: "bigmodel",
     apiKey: "",
-    subscriptionExpiresAt: "",
     enabled: true
   };
 }
@@ -241,7 +240,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
         </span>
         <div>
           <h2>ZCode 账号池</h2>
-          <p>国内 BigModel Coding Plan · 自动额度路由</p>
+          <p>国内 BigModel Coding Plan · 自动额度与订阅到期</p>
         </div>
         <span className="pool-head-actions">
           <button
@@ -299,7 +298,6 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
                 label: account.label,
                 host: account.host,
                 apiKey: "",
-                subscriptionExpiresAt: account.subscriptionExpiresAt ?? "",
                 enabled: account.enabled
               })
             }
@@ -358,16 +356,9 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
                 {showKey ? "隐藏" : "显示"}
               </button>
             </label>
-            <label>
-              <span>订阅到期（手动）</span>
-              <input
-                type="date"
-                value={editing.subscriptionExpiresAt ?? ""}
-                onChange={(event) =>
-                  setEditing({ ...editing, subscriptionExpiresAt: event.target.value })
-                }
-              />
-            </label>
+            <p className="pool-subscription-note">
+              订阅到期时间由 BigModel 订阅接口自动读取，无需手动填写。
+            </p>
             <label className="pool-checkbox">
               <input
                 type="checkbox"

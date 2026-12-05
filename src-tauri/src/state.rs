@@ -87,6 +87,8 @@ impl AppCtx {
         }
         let results = crate::zcode_pool::refresh_quotas(&self.http, &accounts).await;
         let cards = crate::zcode_pool::refresh_reset_cards(&self.http, &accounts).await;
+        let expiries =
+            crate::zcode_pool::refresh_subscription_expiries(&self.http, &accounts).await;
         {
             let mut inner = self.inner.lock().await;
             for (id, quota) in results {
@@ -94,6 +96,15 @@ impl AppCtx {
             }
             for (id, cards) in cards {
                 inner.zcode_pool.apply_reset_cards(&id, cards);
+            }
+            let mut changed = false;
+            for (id, expiry) in expiries {
+                if inner.zcode_pool.apply_subscription_expiry(&id, expiry) {
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = inner.zcode_pool.save(&inner.app_home);
             }
         }
         self.emit_snapshot().await;
