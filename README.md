@@ -8,7 +8,7 @@
 **本地优先的多 Agent 指挥甲板。**<br>
 一个窗口看清 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode 与 Gemini CLI 的状态、任务、审批、额度、账号池，以及 5h/周额度重置倒计时。默认是一只贴边浮窗；展开就是 Flight Deck。也可以切换为仅菜单栏图标，点击展开限额面板。
 
-<img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、纸质飞行条、放行条与信号日志" width="100%">
+<img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
 <p align="center"><em>v0.5.3 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
@@ -61,7 +61,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ### 指挥中心：Flight Deck
 
 - 一块舰队 readiness board：活跃数、状态带、任务完成度、Token、待放行/异常集中在同一个仪表板，而不是四张同权 KPI 卡
-- Agent 以**纸质飞行条**呈现：呼号、Provider、项目、任务、进度、上下文、额度、成本、模型和更新时间一次扫完
+- Agent 以**深色飞行条**呈现：呼号、Provider、项目、任务、进度、上下文、额度、缓存命中率、成本、模型和更新时间一次扫完
 - 运行中的 Agent 飞行条显示**缓存命中率**、成本与 Token；控制台只留在菜单栏，不占 Dock / 任务栏
 - 审批以**深色放行条**出现：最高优先级命令、风险、项目路径和入口在同一张 slip 上
 - 会话页是**深色飞行日志**：统一深色数据行；保留全部列、子智能体层级和操作
@@ -88,7 +88,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ### 菜单栏限额监控（5h / 周额度）
 
 - **系统菜单栏只显示一个小图标**；点击图标展开限额面板，再次点击收起
-- 不需要常驻窗口、通知卡片或 Dock 图标：设置 → 通用 → **仅保留菜单栏图标**
+- Dock / 任务栏 / Cmd+Tab / 最近应用始终不显示 AgentDeck；设置 → 通用 → **仅保留菜单栏图标** 可进一步隐藏 Agent 浮窗
 - 面板内每个订阅一条紧凑记录：5h / 周倒计时、剩余百分比、本地重置时间、状态点
 - 自动聚合 Claude Code、Codex CLI 的共享订阅；ZCode 账号池按账号逐条展示
 - 倒计时每秒更新，额度数据每 60 秒同步
@@ -97,6 +97,15 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 启动、每 6 小时和设置页手动检查 GitHub 最新版本；可自动下载 DMG 并打开安装器
 
 <img src="docs/screenshots/quota-widget.png" width="300" alt="AgentDeck 菜单栏限额面板：5 小时与周额度倒计时、余额和本地重置时间">
+
+### 检查更新
+
+- 启动时自动检查 GitHub Releases，之后每 6 小时检查一次
+- 设置 → 关于 → 手动检查
+- 发现新版本后可自动下载 DMG 并打开安装器
+- 当前构建为 ad-hoc 签名，未做静默覆盖安装；下载后拖入 Applications
+
+<img src="docs/screenshots/settings-about.png" alt="AgentDeck 设置：检查更新与版本信息" width="100%">
 
 ### 指挥中心
 
@@ -245,7 +254,7 @@ ZCode 官方同一时间只保留一个登录身份。AgentDeck 提供另一种�
 ### 配置步骤
 
 1. 为每个 BigModel 账号创建一个 **Coding Plan API Key**（完整 `<id>.<secret>`）。
-2. 打开 AgentDeck → 设置 → **ZCode 账号池**，启用账号池并添加账号；订阅到期日可手动填写（额度接口不返回订阅到期时间）。
+2. 打开 AgentDeck → 设置 → **ZCode 账号池**，启用账号池并添加账号；订阅到期日由 BigModel 订阅接口自动读取，无需手动填写。
 3. 复制面板里的 **Base URL** 与 **代理 API Key**。
 4. 在 ZCode → 设置 → 模型设置 → 添加供应商 → **创建自定义供应商**：
    - API 格式：`Anthropic Messages`
@@ -266,9 +275,11 @@ GET https://open.bigmodel.cn/api/monitor/usage/quota/limit
 authorization: <完整 API Key>
 ```
 
-- `TOKENS_LIMIT + unit=3 + number=5` → 5 小时额度
-- `TOKENS_LIMIT + unit=6 + number=1` → 每周额度
+- `TOKENS_LIMIT` / `CREDIT_LIMIT` + `unit=3` + `number=5` → 5 小时额度
+- `TOKENS_LIMIT` / `CREDIT_LIMIT` + `unit=6` + `number=1` → 每周额度
 - `nextResetTime` → 下次重置时间
+- 订阅到期：`/api/biz/subscription/list` 的 `valid` 结束时间，自动写回账号配置
+- 重置卡：`/api/biz/customer-package-reset/list`；有可用周卡 / 5h 卡时可在设置中直接使用
 
 | 策略 | 行为 | 适用 |
 | --- | --- | --- |
@@ -398,7 +409,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 - 系统通知的按钮动作依赖操作系统；macOS 上两个以上动作可能在「选项」菜单中。提示音仍为规划中。
 - 活动记录当前保存在内存中（最多 240 条），重启后由各 Agent 本地历史重建；持久化仍在路线图中。
 - 悬浮小组件拖拽停靠主要作用于主屏；多屏下的坐标计算已支持，但跨屏拖拽体验仍待打磨。
-- ZCode 账号池通过官方接口主动查询 5 小时/周额度；额度接口不返回订阅到期日，订阅到期日由设置页手动填写。
+- ZCode 账号池通过官方接口主动查询 5 小时/周额度、重置卡和订阅到期日；订阅到期日自动读取，无需手动填写。
 - DSH 余额需要通过本机 DSH 登录凭据请求平台接口；凭据失效时只显示会话 token，不影响监控。
 - Claude Code / Codex CLI 的解析基于官方文档、上游源码与合成样本，开发机未安装这两个工具；真实机器上仍建议先观察一轮。
 - 不同版本的文件格式可能变化；适配器全部采用防御式解析，失败时降级为「未检测到/部分可用」，不会崩溃。
