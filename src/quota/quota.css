@@ -304,3 +304,99 @@ body.quota-preview .quota-tray-panel {
 .qcard-preview-empty {
   height: 72px;
 }
+
+/* DeepSeek pay-as-you-go balances inside the menu-bar popover. */
+.quota-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 19px;
+  margin: 2px 2px -2px;
+  color: #778494;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.04em;
+}
+
+.quota-section-label > span:last-child {
+  color: #5e6a77;
+}
+
+.qcard.qcard-deepseek {
+  height: 72px;
+}
+
+.qcard-deepseek.is-low,
+.qcard-deepseek.is-empty {
+  border-color: rgba(211, 161, 94, 0.2);
+}
+
+.qcard-deepseek.is-error {
+  border-color: rgba(217, 138, 128, 0.2);
+}
+
+.qcard-dot.is-low,
+.qcard-dot.is-empty {
+  background: #d3a15e;
+}
+
+.qcard-dot.is-pending {
+  background: #7b8794;
+}
+
+.qcard-ds-body {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px 8px;
+}
+
+.qcard-ds-balance {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.qcard-ds-balance strong {
+  color: #e2e8ee;
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.qcard-deepseek.is-low .qcard-ds-balance strong,
+.qcard-deepseek.is-empty .qcard-ds-balance strong {
+  color: #e0bd88;
+}
+
+.qcard-ds-balance strong.is-empty {
+  color: #6e7a86;
+}
+
+.qcard-ds-balance > span {
+  color: #778494;
+  font-size: 7.5px;
+}
+
+.qcard-ds-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: #6f7b88;
+  font-size: 7.2px;
+  text-align: right;
+}
+
+.qcard-ds-meta > span {
+  max-width: 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

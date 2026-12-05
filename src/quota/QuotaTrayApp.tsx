@@ -4,6 +4,7 @@ import type { DashboardSnapshot } from "../types";
 import { deck, isTauriRuntime } from "../lib/deckClient";
 import { collectQuotaSubscriptions } from "../lib/quotaSubscriptions";
 import { QuotaCardView } from "./QuotaCardView";
+import { DeepseekQuotaCard } from "./DeepseekQuotaCard";
 import "./quota.css";
 
 export function QuotaTrayApp() {
@@ -47,27 +48,47 @@ export function QuotaTrayApp() {
     () => (snapshot ? collectQuotaSubscriptions(snapshot) : []),
     [snapshot]
   );
+  const deepseekAccounts = useMemo(
+    () =>
+      (snapshot?.deepseekPool?.accounts ?? []).filter(
+        (account) => account.hasKey && (account.enabled || account.balances.length > 0)
+      ),
+    [snapshot]
+  );
+  const cardCount = subscriptions.length + deepseekAccounts.length;
 
   useEffect(() => {
     if (preview) return;
-    const count = subscriptions.length;
-    const height = Math.min(420, Math.max(140, 24 + count * 72 + Math.max(0, count - 1) * 6));
+    const sectionGap = deepseekAccounts.length > 0 ? 25 : 0;
+    const height = Math.min(
+      420,
+      Math.max(140, 24 + cardCount * 72 + Math.max(0, cardCount - 1) * 6 + sectionGap)
+    );
     void import("@tauri-apps/api/window").then(({ getCurrentWindow, LogicalSize }) =>
       getCurrentWindow().setSize(new LogicalSize(330, height)).catch(() => undefined)
     );
-  }, [subscriptions.length, preview]);
+  }, [cardCount, deepseekAccounts.length, preview]);
 
   return (
     <div className="quota-tray-panel">
       <div className="quota-tray-scroll">
+        {deepseekAccounts.length > 0 && (
+          <div className="quota-section-label">
+            <span>DeepSeek 余额</span>
+            <span>{deepseekAccounts.length}</span>
+          </div>
+        )}
+        {deepseekAccounts.map((account) => (
+          <DeepseekQuotaCard key={account.id} account={account} />
+        ))}
         {subscriptions.map((subscription) => (
           <QuotaCardView key={subscription.id} subscription={subscription} now={now} />
         ))}
-        {snapshot && subscriptions.length === 0 && (
+        {snapshot && cardCount === 0 && (
           <div className="quota-tray-empty">
             <Timer size={18} />
-            <strong>没有 5h / 周额度</strong>
-            <p>运行 Claude Code / Codex，或启用 ZCode 账号池。</p>
+            <strong>没有额度数据</strong>
+            <p>运行 Claude Code / Codex，或启用 ZCode / DeepSeek 账号池。</p>
           </div>
         )}
       </div>
