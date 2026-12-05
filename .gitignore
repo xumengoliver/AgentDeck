@@ -1,65 +1,108 @@
+# ---------------------------------------------------------------
 # Dependencies
+# ---------------------------------------------------------------
 node_modules/
 .pnpm-store/
+.pnpm/
+.yarn/
 
-# Frontend build & tooling
+# ---------------------------------------------------------------
+# Frontend build output and tool caches
+# ---------------------------------------------------------------
 dist/
 dist-ssr/
 .vite/
+.turbo/
+.cache/
 *.tsbuildinfo
 coverage/
 .nyc_output/
+.vitest/
+*.lcov
+junit.xml
+test-results/
+playwright-report/
 .eslintcache
 .stylelintcache
+vite.config.ts.timestamp-*
 
-# Logs
+# ---------------------------------------------------------------
+# Logs and temporary files
+# ---------------------------------------------------------------
 *.log
 pnpm-debug.log*
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*~
+/tmp/
 
-# Environment & local secrets
+# ---------------------------------------------------------------
+# Environment, local secrets and signing material
+# ---------------------------------------------------------------
 .env
 .env.*
 !.env.example
 *.local
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.jks
+*.keystore
 
+# ---------------------------------------------------------------
 # OS metadata
+# ---------------------------------------------------------------
 .DS_Store
 ._*
 .Spotlight-V100
 .Trashes
 .AppleDouble
 
+# ---------------------------------------------------------------
 # Editors
+# ---------------------------------------------------------------
 .idea/
 .vscode/
+.history/
+*.iml
 *.swp
 *.swo
-*~
 
-# Local release/build artifacts
-/release/
-/tmp/
-*.dmg
-*.app
-*.msi
-*.deb
-*.AppImage
-*.zip
-*.tar.gz
-
-# Tauri / Rust
+# ---------------------------------------------------------------
+# Tauri / Rust build output
+# ---------------------------------------------------------------
 src-tauri/target/
 src-tauri/gen/
+src-tauri/.cargo/
 src-tauri/icons/android/
 src-tauri/icons/ios/
-src-tauri/.cargo/
 **/*.rs.bk
 *.dSYM/
 *.profraw
+*.profdata
 
-# pnpm is the source of truth
+# ---------------------------------------------------------------
+# Local release artifacts (published releases live on GitHub)
+# ---------------------------------------------------------------
+release/
+*.dmg
+*.pkg
+*.msi
+*.deb
+*.rpm
+*.AppImage
+
+# ---------------------------------------------------------------
+# Package-manager locks: pnpm is the source of truth
+# ---------------------------------------------------------------
 package-lock.json
 yarn.lock
