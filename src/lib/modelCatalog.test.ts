@@ -17,7 +17,10 @@ describe("model catalog", () => {
     expect(resolveModel("gemini", "gemini-3-pro").maxOutput).toBe(64000);
     expect(resolveModel("kimi", "kimi-k3.1-pro").maxOutput).toBe(943718);
     expect(resolveModel("minimax", "minimax-m4").maxOutput).toBe(262144);
-    expect(resolveModel("zcode", "glm-5.4").contextWindow).toBe(200000);
+    const glm = resolveModel("zcode", "glm-5.4");
+    expect(glm.contextWindow).toBe(1000000);
+    expect(glm.recommendedInput).toBe(500000);
+    expect(glm.maxOutput).toBe(128000);
   });
 
   it("falls back to provider defaults, then global defaults", () => {

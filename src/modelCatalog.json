@@ -1,6 +1,6 @@
 {
-  "version": 4,
-  "updatedAt": "2026-12-05",
+  "version": 5,
+  "updatedAt": "2026-12-06",
   "defaultProfile": {
     "contextWindow": 1000000,
     "maxOutput": 128000,
@@ -128,9 +128,9 @@
         "glm-5.4",
         "GLM-5.4"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 1000000,
       "maxOutput": 128000,
-      "recommendedInput": 160000,
+      "recommendedInput": 500000,
       "reasoningEffort": "high",
       "reasoningLevels": [
         "low",
