@@ -7,6 +7,7 @@ import type {
   Integration,
   DeepseekAccountInput,
   DeepseekStrategy,
+  SyncSnapshot,
   UpdateInfo,
   ZcodeAccountInput,
   ZcodePoolStrategy
@@ -351,6 +352,41 @@ class DeckClient {
     if (this.demo) return { ok: false, message: "演示模式没有 DeepSeek 账号池" };
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("refresh_deepseek_pool");
+  }
+
+  async githubLoginStart(): Promise<SyncSnapshot> {
+    if (this.httpLive) throw new Error("浏览器实时预览不能登录 GitHub");
+    if (this.demo) throw new Error("演示模式不能登录 GitHub");
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<SyncSnapshot>("github_login_start");
+  }
+
+  async githubLoginPoll(): Promise<SyncSnapshot> {
+    if (this.httpLive) throw new Error("浏览器实时预览不能登录 GitHub");
+    if (this.demo) throw new Error("演示模式不能登录 GitHub");
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<SyncSnapshot>("github_login_poll");
+  }
+
+  async githubSetupPin(pin: string): Promise<SyncSnapshot> {
+    if (this.httpLive) throw new Error("浏览器实时预览不能启用同步");
+    if (this.demo) throw new Error("演示模式不能启用同步");
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<SyncSnapshot>("github_sync_setup_pin", { pin });
+  }
+
+  async githubSyncNow(): Promise<SyncSnapshot> {
+    if (this.httpLive) throw new Error("浏览器实时预览不能同步配置");
+    if (this.demo) throw new Error("演示模式不能同步配置");
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<SyncSnapshot>("github_sync_now");
+  }
+
+  async githubLogout(): Promise<SyncSnapshot> {
+    if (this.httpLive) throw new Error("浏览器实时预览不能退出 GitHub");
+    if (this.demo) throw new Error("演示模式不能退出 GitHub");
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<SyncSnapshot>("github_logout");
   }
 
   async setWidgetEnabled(enabled: boolean): Promise<ControlResult> {

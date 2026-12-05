@@ -8,6 +8,7 @@ mod integrations;
 mod model;
 mod scanner;
 mod state;
+mod sync;
 mod util;
 mod windows;
 mod zcode_pool;
@@ -56,6 +57,10 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 deepseek_pool::run(deepseek_state).await;
             });
+            let sync_state = context.clone();
+            tauri::async_runtime::spawn(async move {
+                sync::run(sync_state).await;
+            });
 
             setup_notifications(&context);
             windows::setup(app, widget_enabled)?;
@@ -90,6 +95,11 @@ pub fn run() {
             commands::delete_deepseek_account,
             commands::set_deepseek_pool_enabled,
             commands::set_deepseek_pool_strategy,
+            commands::github_login_start,
+            commands::github_login_poll,
+            commands::github_sync_setup_pin,
+            commands::github_sync_now,
+            commands::github_logout,
             commands::use_zcode_reset_card,
             commands::check_update,
             commands::download_update,

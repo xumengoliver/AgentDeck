@@ -84,6 +84,79 @@ pub async fn set_widget_enabled(
 }
 
 #[tauri::command]
+pub async fn github_login_start(
+    state: State<'_, SharedState>,
+) -> Result<crate::sync::SyncSnapshot, String> {
+    let result = {
+        let mut sync = state.sync.lock().await;
+        sync.start_login().await
+    };
+    state.emit_snapshot().await;
+    result
+}
+
+#[tauri::command]
+pub async fn github_login_poll(
+    state: State<'_, SharedState>,
+) -> Result<crate::sync::SyncSnapshot, String> {
+    let result = {
+        let mut sync = state.sync.lock().await;
+        sync.poll_login().await
+    };
+    state.emit_snapshot().await;
+    result
+}
+
+#[tauri::command]
+pub async fn github_sync_setup_pin(
+    state: State<'_, SharedState>,
+    pin: String,
+) -> Result<crate::sync::SyncSnapshot, String> {
+    if read_only(&state).await {
+        return Err("只读模式下不能启用配置同步".to_string());
+    }
+    let result = {
+        let mut sync = state.sync.lock().await;
+        sync.setup_pin(&pin).await
+    };
+    if result.is_ok() {
+        state.reload_from_disk().await;
+    }
+    state.emit_snapshot().await;
+    result
+}
+
+#[tauri::command]
+pub async fn github_sync_now(
+    state: State<'_, SharedState>,
+) -> Result<crate::sync::SyncSnapshot, String> {
+    if read_only(&state).await {
+        return Err("只读模式下不能拉取或上传配置".to_string());
+    }
+    let result = {
+        let mut sync = state.sync.lock().await;
+        sync.sync_now().await
+    };
+    if result.is_ok() {
+        state.reload_from_disk().await;
+    }
+    state.emit_snapshot().await;
+    result
+}
+
+#[tauri::command]
+pub async fn github_logout(
+    state: State<'_, SharedState>,
+) -> Result<crate::sync::SyncSnapshot, String> {
+    let result = {
+        let mut sync = state.sync.lock().await;
+        sync.logout()
+    };
+    state.emit_snapshot().await;
+    result
+}
+
+#[tauri::command]
 pub async fn save_settings(
     state: State<'_, SharedState>,
     settings: Settings,

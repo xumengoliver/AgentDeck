@@ -24,6 +24,7 @@ import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
 import { ZcodePoolSettings } from "../components/ZcodePoolSettings";
 import { DeepseekPoolSettings } from "../components/DeepseekPoolSettings";
+import { GithubSyncSettings } from "../components/GithubSyncSettings";
 
 function Toggle({
   checked,
@@ -318,6 +319,11 @@ export function Settings({
               </div>
             </SettingRow>
           </section>
+
+          <GithubSyncSettings
+            sync={snapshot.sync}
+            onToast={onToast}
+          />
 
           <ZcodePoolSettings
             pool={snapshot.zcodePool}

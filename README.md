@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.6.3 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.7.0 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -105,6 +105,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - ZCode 账号卡会显示周卡 / 5h 卡数量与到期时间；有可用卡时可在设置中确认后直接使用
 - 启动、每 6 小时和设置页手动检查 GitHub 最新版本；可自动下载 DMG 并打开安装器
 - **DeepSeek 账号池**：多 Key 余额汇总、低余额预警、OpenAI 兼容代理和按请求自动换 Key
+- **GitHub 同步**：Device Flow 登录，配置和账号池端到端加密后自动同步到 secret Gist
 
 <img src="docs/screenshots/quota-widget.png" width="300" alt="AgentDeck 菜单栏限额面板：5 小时与周额度倒计时、余额和本地重置时间">
 
@@ -293,6 +294,21 @@ DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 Dee
 > 同一 DeepSeek 账号下的多个 Key 共享余额，换 Key 没有意义；要准备不同账号的 Key。余额查询不需要启用代理。
 
 <img src="docs/screenshots/settings-deepseek.png" alt="AgentDeck DeepSeek 账号池：余额、预警阈值、切换策略和 OpenAI 兼容代理" width="100%">
+
+### GitHub 同步（可选）
+
+设置 → **GitHub 同步**：
+
+- 使用 **GitHub Device Flow** 登录，不需要在客户端保存 OAuth Client Secret
+- 只申请 `gist` 权限，把配置写入一个 **secret Gist**
+- `settings.json`、ZCode 账号池、DeepSeek 账号池（包括 API Key 和代理 Key）整体加密
+- 加密使用 Argon2id 派生密钥 + XChaCha20-Poly1305；远端只保存密文
+- 配置修改后自动上传，后台每 90 秒检查远端更新
+- 退出登录会从 macOS Keychain 删除 GitHub Token 和 PIN 派生密钥；重新登录需重新输入 PIN
+
+> **安全提示**：同步 PIN 只有 6 位数字（100 万种组合），无法抵御离线暴力破解。请只同步低价值账号的 Key；高价值 Key 不要放进同步池。PIN 丢失后远端配置无法恢复。
+
+<img src="docs/screenshots/settings-sync.png" alt="AgentDeck GitHub 同步设置：Device Flow、PIN 与加密 Gist" width="100%">
 
 ### 额度与切换策略
 

@@ -1,6 +1,6 @@
 [package]
 name = "agentdeck"
-version = "0.6.3"
+version = "0.7.0"
 description = "AgentDeck — cross-platform multi-agent observability and control deck"
 authors = ["AgentDeck"]
 edition = "2021"
@@ -32,4 +32,9 @@ anyhow = "1.0.105"
 futures-util = "0.3.34"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-autostart = "2.7.0"
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "native-tls", "stream"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "native-tls", "stream", "form"] }
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+sha2 = "0.10"

@@ -751,7 +751,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.6.3",
+    version: "0.7.0",
     uptimeSec: 5_423
   },
   zcodePool: {
@@ -877,6 +877,17 @@ export const demoSnapshot: DashboardSnapshot = {
         lastUsedAt: null
       }
     ]
+  },
+  sync: {
+    authenticated: false,
+    login: null,
+    gistId: null,
+    hasKey: false,
+    status: "signed_out",
+    error: null,
+    device: null,
+    lastSync: null,
+    autoSync: false
   },
   updatedAt: new Date().toISOString(),
   demo: true

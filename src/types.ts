@@ -302,6 +302,24 @@ export interface UpdateInfo {
   notes: string;
 }
 
+export interface SyncDevice {
+  userCode: string;
+  verificationUri: string;
+  expiresAt: string;
+}
+
+export interface SyncSnapshot {
+  authenticated: boolean;
+  login?: string | null;
+  gistId?: string | null;
+  hasKey: boolean;
+  status: "signed_out" | "awaiting_authorization" | "needs_pin" | "syncing" | "synced" | "error";
+  error?: string | null;
+  device?: SyncDevice | null;
+  lastSync?: string | null;
+  autoSync: boolean;
+}
+
 export interface DashboardSnapshot {
   agents: Agent[];
   events: DeckEvent[];
@@ -311,6 +329,7 @@ export interface DashboardSnapshot {
   server: ServerInfo;
   zcodePool?: ZcodePoolSnapshot;
   deepseekPool?: DeepseekPoolSnapshot;
+  sync: SyncSnapshot;
   updatedAt: string;
   demo: boolean;
 }

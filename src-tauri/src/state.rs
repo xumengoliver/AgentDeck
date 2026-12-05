@@ -23,6 +23,7 @@ pub struct AppCtx {
     pub inner: Mutex<AppState>,
     pub snapshot_reads: AtomicU64,
     pub http: reqwest::Client,
+    pub sync: Mutex<crate::sync::SyncManager>,
 }
 
 pub struct AppState {
@@ -52,13 +53,16 @@ impl AppCtx {
     pub fn new(app: AppHandle) -> Self {
         let home = util::home_dir();
         let app_home = util::app_home();
+        let app_home_for_sync = app_home.clone();
+        let http = reqwest::Client::new();
         let state = AppState::new(home, app_home);
         Self {
             app,
             started: Instant::now(),
             inner: Mutex::new(state),
             snapshot_reads: AtomicU64::new(0),
-            http: reqwest::Client::new(),
+            http: http.clone(),
+            sync: Mutex::new(crate::sync::SyncManager::load(app_home_for_sync, http)),
         }
     }
 
@@ -67,8 +71,19 @@ impl AppCtx {
     }
 
     pub async fn snapshot(&self) -> DashboardSnapshot {
+        let sync = self.sync.lock().await.snapshot();
         let inner = self.inner.lock().await;
-        inner.snapshot(self.started.elapsed().as_secs())
+        let mut snapshot = inner.snapshot(self.started.elapsed().as_secs());
+        snapshot.sync = sync;
+        snapshot
+    }
+
+    /// Reload settings and account pools after applying a remote sync.
+    pub async fn reload_from_disk(&self) {
+        let mut inner = self.inner.lock().await;
+        inner.settings = load_settings(&inner.app_home);
+        inner.zcode_pool = crate::zcode_pool::ZcodePool::load(&inner.app_home);
+        inner.deepseek_pool = crate::deepseek_pool::DeepseekPool::load(&inner.app_home);
     }
 
     pub async fn emit_snapshot(&self) {
@@ -334,6 +349,7 @@ impl AppState {
             },
             updated_at: util::iso_now(),
             demo: false,
+            sync: crate::sync::SyncSnapshot::default(),
         }
     }
 
