@@ -10,20 +10,10 @@ node_modules/
 # Frontend build output and tool caches
 # ---------------------------------------------------------------
 dist/
-dist-ssr/
 .vite/
-.turbo/
 .cache/
 *.tsbuildinfo
-coverage/
-.nyc_output/
 .vitest/
-*.lcov
-junit.xml
-test-results/
-playwright-report/
-.eslintcache
-.stylelintcache
 vite.config.ts.timestamp-*
 
 # ---------------------------------------------------------------
@@ -71,6 +61,7 @@ yarn-error.log*
 # Editors
 # ---------------------------------------------------------------
 .idea/
+.openidea/
 .vscode/
 .history/
 *.iml
