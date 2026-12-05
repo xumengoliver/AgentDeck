@@ -610,3 +610,52 @@
 .pool-account-error {
   color: #96382f;
 }
+
+/* Reset cards granted by the Coding Plan. */
+.pool-reset-cards {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 1px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--faint);
+}
+
+.pool-reset-label {
+  color: var(--faint);
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+}
+
+.pool-reset-cards .has-cards {
+  color: var(--accent);
+}
+
+.pool-reset-empty {
+  color: var(--faint);
+}
+
+.pool-reset-error {
+  color: var(--warn);
+}
+
+.pool-reset-cards button {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-soft);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.pool-reset-cards button:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.pool-reset-cards button:disabled {
+  opacity: 0.45;
+}

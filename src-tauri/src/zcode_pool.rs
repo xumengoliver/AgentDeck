@@ -170,6 +170,29 @@ impl ZcodeQuota {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodeResetCard {
+    pub record_id: i64,
+    #[serde(default)]
+    pub grant_type: String,
+    #[serde(default)]
+    pub expire_time: Option<String>,
+    #[serde(default)]
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZcodeResetCards {
+    #[serde(default)]
+    pub week: Vec<ZcodeResetCard>,
+    #[serde(default)]
+    pub five_hour: Vec<ZcodeResetCard>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZcodeAccountView {
@@ -183,6 +206,8 @@ pub struct ZcodeAccountView {
     pub last_used_at: Option<String>,
     pub cooldown_until: Option<String>,
     pub quota: ZcodeQuota,
+    #[serde(default)]
+    pub reset_cards: ZcodeResetCards,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -200,6 +225,7 @@ pub struct ZcodePoolSnapshot {
 pub struct ZcodePool {
     pub config: ZcodePoolConfig,
     quotas: HashMap<String, ZcodeQuota>,
+    reset_cards: HashMap<String, ZcodeResetCards>,
     cooldowns: HashMap<String, i64>,
     last_used: HashMap<String, i64>,
     current_id: Option<String>,
@@ -211,6 +237,7 @@ impl Default for ZcodePool {
         Self {
             config: ZcodePoolConfig::default(),
             quotas: HashMap::new(),
+            reset_cards: HashMap::new(),
             cooldowns: HashMap::new(),
             last_used: HashMap::new(),
             current_id: None,
@@ -353,6 +380,10 @@ impl ZcodePool {
         self.quotas.insert(id.to_string(), quota);
     }
 
+    pub fn apply_reset_cards(&mut self, id: &str, cards: ZcodeResetCards) {
+        self.reset_cards.insert(id.to_string(), cards);
+    }
+
     pub fn mark_failure(&mut self, id: &str, status: StatusCode, message: &str) {
         let now = Utc::now().timestamp_millis();
         let cooldown = match status.as_u16() {
@@ -491,6 +522,11 @@ impl ZcodePool {
                 .map(|ms| util::iso_from_millis(*ms)),
             cooldown_until: cooldown.map(util::iso_from_millis),
             quota,
+            reset_cards: self
+                .reset_cards
+                .get(&account.id)
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 }
@@ -641,6 +677,163 @@ async fn fetch_quota(client: &Client, account: &ZcodePoolAccount) -> ZcodeQuota 
     let mut parsed = parse_quota_data(data);
     parsed.updated_at = quota.updated_at;
     parsed
+}
+
+pub async fn refresh_reset_cards(
+    client: &Client,
+    accounts: &[ZcodePoolAccount],
+) -> Vec<(String, ZcodeResetCards)> {
+    let requests = accounts.iter().map(|account| async move {
+        (account.id.clone(), fetch_reset_cards(client, account).await)
+    });
+    join_all(requests).await
+}
+
+async fn fetch_reset_cards(client: &Client, account: &ZcodePoolAccount) -> ZcodeResetCards {
+    let url = format!(
+        "{}/api/biz/customer-package-reset/list?targetType=PERSONAL",
+        account.host.base_url()
+    );
+    let response = client
+        .get(url)
+        .header("authorization", account.api_key.trim())
+        .timeout(QUOTA_REQUEST_TIMEOUT)
+        .send()
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(error) => {
+            return ZcodeResetCards {
+                error: Some(format!("重置卡请求失败：{error}")),
+                ..ZcodeResetCards::default()
+            }
+        }
+    };
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return ZcodeResetCards {
+            error: Some(format!("重置卡接口返回 {}", status.as_u16())),
+            ..ZcodeResetCards::default()
+        };
+    }
+    let value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            return ZcodeResetCards {
+                error: Some(format!("重置卡响应不是 JSON：{error}")),
+                ..ZcodeResetCards::default()
+            }
+        }
+    };
+    if value.get("success").and_then(Value::as_bool) == Some(false) {
+        return ZcodeResetCards {
+            error: Some(
+                value
+                    .get("msg")
+                    .and_then(Value::as_str)
+                    .unwrap_or("重置卡接口返回失败")
+                    .to_string(),
+            ),
+            ..ZcodeResetCards::default()
+        };
+    }
+    parse_reset_cards(value.get("data").unwrap_or(&Value::Null))
+}
+
+fn parse_reset_cards(data: &Value) -> ZcodeResetCards {
+    let parse = |key: &str| -> Vec<ZcodeResetCard> {
+        data.get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item.get("available").and_then(Value::as_bool) == Some(true))
+                    .filter_map(|item| {
+                        Some(ZcodeResetCard {
+                            record_id: item.get("recordId")?.as_i64()?,
+                            grant_type: item
+                                .get("grantType")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            expire_time: item
+                                .get("expireTime")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                            available: true,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let mut cards = ZcodeResetCards {
+        week: parse("weekResets"),
+        five_hour: parse("fiveHourResets"),
+        error: None,
+    };
+    cards.week.sort_by(|a, b| a.expire_time.cmp(&b.expire_time));
+    cards
+        .five_hour
+        .sort_by(|a, b| a.expire_time.cmp(&b.expire_time));
+    cards
+}
+
+/// Consume one available reset card. The call is destructive, so callers must
+/// present an explicit confirmation in the UI first.
+pub async fn use_reset_card(
+    client: &Client,
+    account: &ZcodePoolAccount,
+    reset_type: &str,
+    card: &ZcodeResetCard,
+) -> Result<ZcodeResetCards, String> {
+    let kind = if reset_type == "week" {
+        "WEEK"
+    } else if reset_type == "five_hour" {
+        "FIVE_HOUR"
+    } else {
+        return Err("未知的重置卡类型".to_string());
+    };
+    let body = serde_json::json!({
+        "targetType": "PERSONAL",
+        "resetType": kind,
+        "recordId": card.record_id,
+        "grantType": card.grant_type,
+        "requestId": Uuid::now_v7().to_string(),
+    });
+    let response = client
+        .post(format!(
+            "{}/api/biz/customer-package-reset/use",
+            account.host.base_url()
+        ))
+        .header("authorization", account.api_key.trim())
+        .json(&body)
+        .timeout(QUOTA_REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| format!("使用重置卡失败：{error}"))?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!(
+            "重置卡接口返回 {}：{}",
+            status.as_u16(),
+            util::truncate_chars(&text, 180)
+        ));
+    }
+    let value: Value =
+        serde_json::from_str(&text).map_err(|error| format!("重置卡响应不是 JSON：{error}"))?;
+    if value.get("success").and_then(Value::as_bool) == Some(false)
+        || value.get("code").and_then(Value::as_i64) != Some(200)
+    {
+        return Err(value
+            .get("msg")
+            .and_then(Value::as_str)
+            .unwrap_or("使用重置卡失败")
+            .to_string());
+    }
+    Ok(fetch_reset_cards(client, account).await)
 }
 
 fn parse_quota_data(data: &Value) -> ZcodeQuota {
@@ -805,6 +998,24 @@ mod tests {
         assert!(quota.five_hour_resets_at.is_none());
         assert!(quota.weekly_resets_at.is_some());
         assert!(quota.error.is_none());
+    }
+
+    #[test]
+    fn parses_available_reset_cards_only() {
+        let data = json!({
+            "weekResets": [
+                {"recordId": 302, "grantType": "PACKAGE_GIFT", "expireTime": "2026-12-20 23:59:59", "available": true},
+                {"recordId": 300, "grantType": "PACKAGE_GIFT", "expireTime": "2026-09-01 23:59:59", "available": false}
+            ],
+            "fiveHourResets": [
+                {"recordId": 401, "grantType": "ACTIVITY", "expireTime": "2026-12-10 12:00:00", "available": true}
+            ]
+        });
+        let cards = parse_reset_cards(&data);
+        assert_eq!(cards.week.len(), 1);
+        assert_eq!(cards.week[0].record_id, 302);
+        assert_eq!(cards.five_hour.len(), 1);
+        assert_eq!(cards.five_hour[0].record_id, 401);
     }
 
     #[test]

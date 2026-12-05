@@ -220,6 +220,145 @@ pub async fn notify_quota_warning(
     }))
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_name: String,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub notes: String,
+}
+
+fn version_key(value: &str) -> Vec<u64> {
+    value
+        .trim()
+        .trim_start_matches('v')
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+#[tauri::command]
+pub async fn check_update(state: State<'_, SharedState>) -> Result<UpdateInfo, String> {
+    let response = state
+        .http
+        .get("https://api.github.com/repos/xumengoliver/AgentDeck/releases/latest")
+        .header(reqwest::header::USER_AGENT, "AgentDeck-update-check")
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|error| format!("检查更新失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub 返回 {}", response.status().as_u16()));
+    }
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("更新响应解析失败：{error}"))?;
+    let latest = value
+        .get("tag_name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .trim_start_matches('v')
+        .to_string();
+    let current = crate::model::APP_VERSION.to_string();
+    let available = !latest.is_empty() && version_key(&latest) > version_key(&current);
+    let download_url = value
+        .get("assets")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|assets| {
+            assets.iter().find_map(|asset| {
+                let name = asset.get("name")?.as_str()?;
+                if name.ends_with(".dmg") && name.contains("arm64") {
+                    asset
+                        .get("browser_download_url")?
+                        .as_str()
+                        .map(str::to_string)
+                } else {
+                    None
+                }
+            })
+        });
+    Ok(UpdateInfo {
+        current_version: current,
+        latest_version: latest,
+        update_available: available,
+        release_name: value
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("AgentDeck")
+            .to_string(),
+        release_url: value
+            .get("html_url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("https://github.com/xumengoliver/AgentDeck/releases")
+            .to_string(),
+        download_url,
+        notes: value
+            .get("body")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(4000)
+            .collect(),
+    })
+}
+
+#[tauri::command]
+pub async fn download_update(
+    state: State<'_, SharedState>,
+    download_url: String,
+    latest_version: String,
+) -> Result<ControlResult, String> {
+    let allowed =
+        download_url.starts_with("https://github.com/xumengoliver/AgentDeck/releases/download/");
+    if !allowed {
+        return Ok(ControlResult::err("非法的更新下载地址"));
+    }
+    let response = state
+        .http
+        .get(&download_url)
+        .header(reqwest::header::USER_AGENT, "AgentDeck-update")
+        .timeout(std::time::Duration::from_secs(180))
+        .send()
+        .await
+        .map_err(|error| format!("下载更新失败：{error}"))?;
+    if !response.status().is_success() {
+        return Ok(ControlResult::err(format!(
+            "下载更新失败：HTTP {}",
+            response.status().as_u16()
+        )));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("读取更新包失败：{error}"))?;
+    let dir = dirs::download_dir().ok_or_else(|| "找不到下载目录".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| format!("无法创建下载目录：{error}"))?;
+    let file = dir.join(format!("AgentDeck-{latest_version}-macOS-arm64.dmg"));
+    std::fs::write(&file, &bytes).map_err(|error| format!("写入更新包失败：{error}"))?;
+    let path = file.to_string_lossy().to_string();
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(&file).spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Err(error) = open::that(&file) {
+            return Ok(ControlResult::err(format!(
+                "更新包已下载，但无法打开：{error}"
+            )));
+        }
+    }
+    Ok(ControlResult::ok(format!(
+        "更新包已下载并通过安装器打开：{path}"
+    )))
+}
+
 #[tauri::command]
 pub async fn quit_app(state: State<'_, SharedState>) -> Result<(), String> {
     state.app.exit(0);
@@ -310,4 +449,55 @@ pub async fn set_zcode_pool_strategy(
 pub async fn refresh_zcode_pool(state: State<'_, SharedState>) -> Result<ControlResult, String> {
     state.refresh_zcode_pool().await;
     Ok(ControlResult::ok("账号额度已刷新"))
+}
+#[tauri::command]
+pub async fn use_zcode_reset_card(
+    state: State<'_, SharedState>,
+    account_id: String,
+    reset_type: String,
+) -> Result<ControlResult, String> {
+    let (account, card) = {
+        let inner = state.inner.lock().await;
+        let account = inner
+            .zcode_pool
+            .config
+            .accounts
+            .iter()
+            .find(|item| item.id == account_id)
+            .cloned()
+            .ok_or_else(|| "账号不存在".to_string())?;
+        let cards = inner
+            .zcode_pool
+            .snapshot("", chrono::Utc::now().timestamp_millis())
+            .accounts
+            .into_iter()
+            .find(|item| item.id == account_id)
+            .map(|item| item.reset_cards)
+            .unwrap_or_default();
+        let card = if reset_type == "week" {
+            cards.week.first().cloned()
+        } else if reset_type == "five_hour" {
+            cards.five_hour.first().cloned()
+        } else {
+            return Err("未知的重置卡类型".to_string());
+        };
+        (account, card.ok_or_else(|| "没有可用的重置卡".to_string())?)
+    };
+    let cards =
+        crate::zcode_pool::use_reset_card(&state.http, &account, &reset_type, &card).await?;
+    let quotas =
+        crate::zcode_pool::refresh_quotas(&state.http, std::slice::from_ref(&account)).await;
+    {
+        let mut inner = state.inner.lock().await;
+        inner.zcode_pool.apply_reset_cards(&account.id, cards);
+        for (id, quota) in quotas {
+            inner.zcode_pool.apply_quota(&id, quota);
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(if reset_type == "week" {
+        "已使用周额度重置卡"
+    } else {
+        "已使用 5 小时额度重置卡"
+    }))
 }

@@ -23,6 +23,7 @@ import {
 import { useEffect, useState } from "react";
 import type { Agent, Approval, DeckEvent } from "../types";
 import { providerOf, STATUS } from "../lib/providers";
+import { cacheHitRate } from "../lib/format";
 import {
   clockTime,
   cn,
@@ -319,7 +320,10 @@ export function AgentDetail({
                 </div>
                 <div>
                   <span>缓存</span>
-                  <strong>{fullNumber(agent.tokens.cached)}</strong>
+                  <strong>
+                    {fullNumber(agent.tokens.cached)}
+                    {cacheHitRate(agent.tokens) == null ? "" : ` · 命中 ${cacheHitRate(agent.tokens)}%`}
+                  </strong>
                 </div>
                 <div>
                   <span>成本</span>

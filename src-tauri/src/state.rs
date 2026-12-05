@@ -86,10 +86,14 @@ impl AppCtx {
             return;
         }
         let results = crate::zcode_pool::refresh_quotas(&self.http, &accounts).await;
+        let cards = crate::zcode_pool::refresh_reset_cards(&self.http, &accounts).await;
         {
             let mut inner = self.inner.lock().await;
             for (id, quota) in results {
                 inner.zcode_pool.apply_quota(&id, quota);
+            }
+            for (id, cards) in cards {
+                inner.zcode_pool.apply_reset_cards(&id, cards);
             }
         }
         self.emit_snapshot().await;

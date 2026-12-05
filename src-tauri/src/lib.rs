@@ -79,6 +79,9 @@ pub fn run() {
             commands::set_zcode_pool_enabled,
             commands::set_zcode_pool_strategy,
             commands::refresh_zcode_pool,
+            commands::use_zcode_reset_card,
+            commands::check_update,
+            commands::download_update,
             commands::quit_app,
         ])
         .run(tauri::generate_context!())

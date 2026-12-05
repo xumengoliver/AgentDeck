@@ -200,6 +200,19 @@ export interface ZcodeQuotaView {
   error?: string;
 }
 
+export interface ZcodeResetCard {
+  recordId: number;
+  grantType: string;
+  expireTime?: string | null;
+  available: boolean;
+}
+
+export interface ZcodeResetCards {
+  week: ZcodeResetCard[];
+  fiveHour: ZcodeResetCard[];
+  error?: string | null;
+}
+
 export interface ZcodeAccountView {
   id: string;
   label: string;
@@ -211,6 +224,7 @@ export interface ZcodeAccountView {
   lastUsedAt?: string | null;
   cooldownUntil?: string | null;
   quota: ZcodeQuotaView;
+  resetCards: ZcodeResetCards;
 }
 
 export interface ZcodePoolSnapshot {
@@ -230,6 +244,16 @@ export interface ZcodeAccountInput {
   apiKey?: string | null;
   subscriptionExpiresAt?: string | null;
   enabled?: boolean;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseName: string;
+  releaseUrl: string;
+  downloadUrl?: string | null;
+  notes: string;
 }
 
 export interface DashboardSnapshot {

@@ -98,3 +98,10 @@ export function riskLabel(risk: "low" | "medium" | "high"): string {
 export function plural(count: number, singular: string, pluralForm?: string): string {
   return `${count} ${count === 1 ? singular : pluralForm ?? singular}`;
 }
+
+/** Cache reads as a share of all prompt-side tokens. */
+export function cacheHitRate(tokens: { input: number; cached: number }): number | null {
+  const denominator = tokens.input + tokens.cached;
+  if (denominator <= 0) return null;
+  return Math.round((tokens.cached / denominator) * 1000) / 10;
+}

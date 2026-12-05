@@ -5,6 +5,7 @@ import type {
   DashboardSnapshot,
   DeckSettings,
   Integration,
+  UpdateInfo,
   ZcodeAccountInput,
   ZcodePoolStrategy
 } from "../types";
@@ -308,6 +309,12 @@ class DeckClient {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("refresh_zcode_pool");
   }
+  async useZcodeResetCard(accountId: string, resetType: "week" | "five_hour"): Promise<ControlResult> {
+    if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
+    if (this.demo) return { ok: false, message: "演示模式不能使用重置卡" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("use_zcode_reset_card", { accountId, resetType });
+  }
 
   async saveSettings(settings: DeckSettings): Promise<ControlResult> {
     if (this.httpLive) return { ok: false, message: "浏览器实时预览为只读模式" };
@@ -393,6 +400,18 @@ class DeckClient {
     if (!isTauriRuntime()) return { ok: false, message: "浮窗模式需要桌面版" };
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("open_widget");
+  }
+
+  async checkUpdate(): Promise<UpdateInfo | null> {
+    if (this.httpLive || !isTauriRuntime()) return null;
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<UpdateInfo>("check_update");
+  }
+
+  async downloadUpdate(downloadUrl: string, latestVersion: string): Promise<ControlResult> {
+    if (this.httpLive || !isTauriRuntime()) return { ok: false, message: "仅桌面版支持自动下载" };
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("download_update", { downloadUrl, latestVersion });
   }
 
   async quitApp(): Promise<ControlResult> {

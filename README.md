@@ -10,7 +10,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、纸质飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.4.4 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.5.0 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -62,6 +62,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 - 一块舰队 readiness board：活跃数、状态带、任务完成度、Token、待放行/异常集中在同一个仪表板，而不是四张同权 KPI 卡
 - Agent 以**纸质飞行条**呈现：呼号、Provider、项目、任务、进度、上下文、额度、成本、模型和更新时间一次扫完
+- 运行中的 Agent 飞行条显示**缓存命中率**、成本与 Token；控制台只留在菜单栏，不占 Dock / 任务栏
 - 审批以**深色放行条**出现：最高优先级命令、风险、项目路径和入口在同一张 slip 上
 - 会话页是**深色飞行日志**：统一深色数据行；保留全部列、子智能体层级和操作
 - 右侧栏是日志式分区：放行队列、信号日志、额度表、接入源，用细线和留白组织，而不是继续叠卡片
@@ -92,6 +93,8 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 自动聚合 Claude Code、Codex CLI 的共享订阅；ZCode 账号池按账号逐条展示
 - 倒计时每秒更新，额度数据每 60 秒同步
 - 菜单栏右键菜单提供：显示限额监控 / 打开控制台 / 退出 AgentDeck
+- ZCode 账号卡会显示周卡 / 5h 卡数量与到期时间；有可用卡时可在设置中确认后直接使用
+- 启动、每 6 小时和设置页手动检查 GitHub 最新版本；可自动下载 DMG 并打开安装器
 
 <img src="docs/screenshots/quota-widget.png" width="300" alt="AgentDeck 菜单栏限额面板：5 小时与周额度倒计时、余额和本地重置时间">
 

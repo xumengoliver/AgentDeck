@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Database,
+  Download,
   FolderOpen,
   Info,
   Keyboard,
@@ -17,7 +18,7 @@ import {
   Volume2
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { DashboardSnapshot, DeckSettings } from "../types";
+import type { DashboardSnapshot, DeckSettings, UpdateInfo } from "../types";
 import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
@@ -94,6 +95,46 @@ export function Settings({
   const [form, setForm] = useState<DeckSettings>({ ...snapshot.settings, demoMode: snapshot.demo });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+
+  const checkForUpdate = async (announce: boolean) => {
+    setCheckingUpdate(true);
+    try {
+      const info = await deck.checkUpdate();
+      setUpdate(info);
+      if (announce) {
+        if (!info) onToast("浏览器预览不检查更新");
+        else if (info.updateAvailable) onToast(`发现新版本 ${info.latestVersion}`);
+        else onToast("当前已是最新版本");
+      }
+    } catch (cause) {
+      if (announce) onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const downloadUpdate = async () => {
+    if (!update?.downloadUrl) return;
+    setDownloadingUpdate(true);
+    try {
+      const result = await deck.downloadUpdate(update.downloadUrl, update.latestVersion);
+      onToast(result.message);
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDownloadingUpdate(false);
+    }
+  };
+
+  useEffect(() => {
+    if (snapshot.demo) return;
+    void checkForUpdate(false);
+    // Settings checks once per open; the console also does a startup/scheduled check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot.demo]);
 
   useEffect(() => {
     setForm({ ...snapshot.settings, demoMode: snapshot.demo });
@@ -179,7 +220,7 @@ export function Settings({
             </SettingRow>
             <SettingRow
               title="仅保留菜单栏图标"
-              description="隐藏 Dock 图标和 Agent 悬浮窗，只从系统菜单栏图标打开限额监控。"
+              description="隐藏 Agent 悬浮窗；应用始终不出现在 Dock / 任务栏，只从菜单栏图标打开限额监控。"
             >
               <Toggle
                 checked={form.trayOnly}
@@ -405,9 +446,41 @@ export function Settings({
               <span><ShieldCheck size={11} /> 无遥测</span>
               <span><Monitor size={11} /> Win / macOS / Linux</span>
             </div>
-            <button type="button" className="button button-quiet full" onClick={() => onToast("当前已是最新版本")}>
-              <RefreshCw size={13} /> 检查更新
-            </button>
+            <div className="update-card">
+              <div className="update-copy">
+                <span>版本</span>
+                <strong>v{update?.currentVersion ?? snapshot.server.version}</strong>
+                {update && (
+                  <small>
+                    {update.updateAvailable
+                      ? `发现新版本 v${update.latestVersion}`
+                      : "当前已是最新版本"}
+                  </small>
+                )}
+              </div>
+              <div className="update-actions">
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  onClick={() => void checkForUpdate(true)}
+                  disabled={checkingUpdate || downloadingUpdate}
+                >
+                  <RefreshCw size={13} className={checkingUpdate ? "spin" : undefined} />
+                  {checkingUpdate ? "检查中" : "检查更新"}
+                </button>
+                {update?.updateAvailable && update.downloadUrl && (
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    onClick={() => void downloadUpdate()}
+                    disabled={downloadingUpdate}
+                  >
+                    <Download size={13} />
+                    {downloadingUpdate ? "下载中" : "下载并打开"}
+                  </button>
+                )}
+              </div>
+            </div>
           </section>
         </aside>
       </div>

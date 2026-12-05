@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Agent, Approval, DashboardSnapshot, DeckSettings, Integration, ProviderId } from "./types";
 import { deck } from "./lib/deckClient";
 import { primaryWorkspaceAgent } from "./lib/agents";
@@ -58,6 +58,28 @@ export default function App() {
       unsubscribe?.();
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const notified = { version: "" };
+    const check = async () => {
+      try {
+        const info = await deck.checkUpdate();
+        if (cancelled || !info?.updateAvailable) return;
+        if (notified.version === info.latestVersion) return;
+        notified.version = info.latestVersion;
+        toast(`发现 AgentDeck 新版本 ${info.latestVersion}，可在设置中检查更新`, "warn");
+      } catch {
+        /* update checks are best-effort */
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 6 * 60 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [toast]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

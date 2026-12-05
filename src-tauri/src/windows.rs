@@ -42,10 +42,10 @@ pub fn setup(app: &mut tauri::App, tray_only: bool) -> tauri::Result<()> {
         });
     }
 
+    // AgentDeck lives in the menu bar. Keep it out of the Dock, Cmd+Tab and
+    // recent-app lists even when the floating widget or console is open.
     #[cfg(target_os = "macos")]
-    if tray_only {
-        let _ = app.set_activation_policy(ActivationPolicy::Accessory);
-    }
+    let _ = app.set_activation_policy(ActivationPolicy::Accessory);
 
     build_tray(app)?;
 
@@ -302,14 +302,7 @@ pub fn open_widget(app: &AppHandle) {
 pub fn apply_tray_only(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
     TRAY_ONLY.store(enabled, Ordering::Relaxed);
     #[cfg(target_os = "macos")]
-    {
-        let policy = if enabled {
-            ActivationPolicy::Accessory
-        } else {
-            ActivationPolicy::Regular
-        };
-        let _ = app.set_activation_policy(policy);
-    }
+    let _ = app.set_activation_policy(ActivationPolicy::Accessory);
     if enabled {
         if let Some(widget) = app.get_webview_window(WIDGET_LABEL) {
             let _ = widget.hide();

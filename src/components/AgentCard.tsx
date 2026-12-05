@@ -15,7 +15,7 @@ import {
 import { useState } from "react";
 import type { Agent, QuotaWindow } from "../types";
 import { providerOf, STATUS } from "../lib/providers";
-import { cn, compactNumber, money, relativeTime } from "../lib/format";
+import { cacheHitRate, cn, compactNumber, money, relativeTime } from "../lib/format";
 import { quotaValueText } from "../lib/quotas";
 import { ProviderMark } from "./ProviderMark";
 
@@ -63,6 +63,7 @@ export function AgentCard({
   const statusMeta = STATUS[agent.status];
   const quota = primaryQuota(agent.quota);
   const quotaValue = quotaValueText(quota);
+  const cacheRate = cacheHitRate(agent.tokens);
   const completed = agent.todos.filter((todo) => todo.status === "completed").length;
   const inProgress = agent.todos.find((todo) => todo.status === "in_progress");
   const hasTodos = agent.todos.length > 0;
@@ -194,6 +195,7 @@ export function AgentCard({
           <span><b>任务</b>{hasTodos ? `${completed}/${agent.todos.length}` : "—"}</span>
           <span><b>上下文</b>{agent.context.window > 0 ? `${agent.context.usedPct}%` : "—"}</span>
           <span><b>{quota?.label.replace("窗口", "") ?? "额度"}</b>{quotaValue}</span>
+          <span><b>缓存</b>{cacheRate == null ? "—" : `${cacheRate}%`}</span>
           <span><b>成本</b>{money(agent.costUsd)} · {compactNumber(agent.tokens.total)} tok</span>
           <span className="strip-model"><b>模型</b>{agent.model}</span>
           <span><b>更新</b>{relativeTime(agent.updatedAt)}</span>

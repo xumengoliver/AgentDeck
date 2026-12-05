@@ -748,7 +748,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.4.4",
+    version: "0.5.0",
     uptimeSec: 5_423
   },
   zcodePool: {
@@ -778,6 +778,11 @@ export const demoSnapshot: DashboardSnapshot = {
           weeklyResetsAt: later(4_240),
           planLevel: "max",
           updatedAt: ago(0.2)
+        },
+        resetCards: {
+          week: [{ recordId: 302, grantType: "PACKAGE_GIFT", expireTime: "2026-12-20 23:59:59", available: true }],
+          fiveHour: [],
+          error: null
         }
       },
       {
@@ -799,7 +804,8 @@ export const demoSnapshot: DashboardSnapshot = {
           weeklyResetsAt: later(6_120),
           planLevel: "max",
           updatedAt: ago(0.2)
-        }
+        },
+        resetCards: { week: [], fiveHour: [], error: null }
       },
       {
         id: "zcode-account-3",
@@ -820,6 +826,11 @@ export const demoSnapshot: DashboardSnapshot = {
           weeklyResetsAt: later(3_660),
           planLevel: "max",
           updatedAt: ago(0.2)
+        },
+        resetCards: {
+          week: [],
+          fiveHour: [{ recordId: 401, grantType: "ACTIVITY", expireTime: "2026-12-10 12:00:00", available: true }],
+          error: null
         }
       }
     ]

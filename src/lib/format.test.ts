@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactNumber, money, pct, resetCountdown } from "./format";
+import { cacheHitRate, compactNumber, money, pct, resetCountdown } from "./format";
 
 describe("format helpers", () => {
   it("compacts token counts", () => {
@@ -15,6 +15,11 @@ describe("format helpers", () => {
     expect(pct(-10)).toBe(0);
     expect(pct(103)).toBe(100);
     expect(pct(42.6)).toBe(43);
+  });
+
+  it("computes prompt cache hit rate", () => {
+    expect(cacheHitRate({ input: 300, cached: 700 })).toBe(70);
+    expect(cacheHitRate({ input: 0, cached: 0 })).toBeNull();
   });
 
   it("renders quota reset countdowns", () => {

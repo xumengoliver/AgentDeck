@@ -83,16 +83,22 @@ function expiryParts(value?: string | null): { date: string; note: string } {
 function AccountCard({
   account,
   current,
+  busy,
   onEdit,
-  onDelete
+  onDelete,
+  onUseReset
 }: {
   account: ZcodeAccountView;
   current: boolean;
+  busy: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  onUseReset: (type: "week" | "five_hour") => void;
 }) {
   const quota = account.quota;
   const expiry = expiryParts(account.subscriptionExpiresAt);
+  const weekCards = account.resetCards?.week?.length ?? 0;
+  const fiveHourCards = account.resetCards?.fiveHour?.length ?? 0;
   return (
     <article className={cn("pool-account-row", current && "is-current", `status-${account.status}`)}>
       <div className="pool-account-identity">
@@ -111,6 +117,27 @@ function AccountCard({
           <b>{quota.planLevel?.toUpperCase() ?? "—"}</b>
           <span>{expiry.date} · {expiry.note}</span>
         </span>
+        <div className="pool-reset-cards">
+          <span className="pool-reset-label">重置卡</span>
+          <span className={cn(weekCards > 0 && "has-cards")}>周 ×{weekCards}</span>
+          <span className={cn(fiveHourCards > 0 && "has-cards")}>5h ×{fiveHourCards}</span>
+          {weekCards > 0 && (
+            <button type="button" disabled={busy} onClick={() => onUseReset("week")}>
+              用周卡
+            </button>
+          )}
+          {fiveHourCards > 0 && (
+            <button type="button" disabled={busy} onClick={() => onUseReset("five_hour")}>
+              用 5h 卡
+            </button>
+          )}
+          {account.resetCards?.error && (
+            <span className="pool-reset-error" title={account.resetCards.error}>读取失败</span>
+          )}
+          {!account.resetCards?.error && weekCards + fiveHourCards === 0 && (
+            <span className="pool-reset-empty">暂无可用</span>
+          )}
+        </div>
       </div>
       <div className="pool-row-metric">
         <span>5 小时余额</span>
@@ -186,6 +213,12 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
     await act(() => deck.deleteZcodeAccount(account.id));
   };
 
+  const useResetCard = async (account: ZcodeAccountView, type: "week" | "five_hour") => {
+    const label = type === "week" ? "周额度重置卡" : "5 小时额度重置卡";
+    if (!window.confirm(`使用 1 张${label}？重置后立即生效，且不可撤销。`)) return;
+    await act(() => deck.useZcodeResetCard(account.id, type));
+  };
+
   const copy = async (value: string, label: string) => {
     await copyToClipboard(value);
     onToast(`已复制${label}`);
@@ -250,6 +283,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
             key={account.id}
             account={account}
             current={account.id === pool.currentAccountId}
+            busy={busy}
             onEdit={() =>
               setEditing({
                 id: account.id,
@@ -261,6 +295,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
               })
             }
             onDelete={() => void removeAccount(account)}
+            onUseReset={(type) => void useResetCard(account, type)}
           />
         ))}
         {pool.accounts.length === 0 && (
