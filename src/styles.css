@@ -1416,6 +1416,9 @@ kbd {
 }
 
 .provider-logo {
+  position: absolute;
+  inset: 0;
+  margin: auto;
   display: block;
   flex: 0 0 auto;
   object-fit: contain;

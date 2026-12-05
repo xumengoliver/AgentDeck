@@ -109,9 +109,13 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
       {sync.status === "awaiting_authorization" && sync.device && (
         <div className="sync-body sync-device">
           <p className="sync-copy">在 GitHub 打开下面的地址，输入授权码：</p>
-          <a className="sync-verification" href={sync.device.verificationUri} target="_blank" rel="noreferrer">
+          <button
+            type="button"
+            className="sync-verification"
+            onClick={() => void deck.openExternal(sync.device!.verificationUri).catch(() => undefined)}
+          >
             {sync.device.verificationUri} <ExternalLink size={11} />
-          </a>
+          </button>
           <div className="sync-code-row">
             <strong className="sync-user-code">{sync.device.userCode}</strong>
             <button type="button" className="sync-icon-button" onClick={() => void copyCode(sync.device!.userCode)} title="复制授权码">

@@ -83,6 +83,32 @@ pub async fn set_widget_enabled(
     }))
 }
 
+fn open_github_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://github.com/login/device")
+        && !url.starts_with("https://gist.github.com/")
+    {
+        return Err("只允许打开 GitHub 登录或 Gist 页面".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("无法打开浏览器：{error}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = url;
+        Err("当前平台不支持自动打开浏览器".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn open_external(url: String) -> Result<(), String> {
+    open_github_url(&url)
+}
+
 #[tauri::command]
 pub async fn github_login_start(
     state: State<'_, SharedState>,
@@ -91,6 +117,11 @@ pub async fn github_login_start(
         let mut sync = state.sync.lock().await;
         sync.start_login().await
     };
+    if let Ok(snapshot) = &result {
+        if let Some(device) = &snapshot.device {
+            let _ = open_github_url(&device.verification_uri);
+        }
+    }
     state.emit_snapshot().await;
     result
 }
@@ -465,7 +496,9 @@ pub async fn download_update(
     let path = file.to_string_lossy().to_string();
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg(&file).spawn();
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg(&file)
+            .spawn();
     }
     #[cfg(not(target_os = "macos"))]
     {

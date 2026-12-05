@@ -361,6 +361,19 @@ class DeckClient {
     return invoke<SyncSnapshot>("github_login_start");
   }
 
+  async openExternal(url: string): Promise<void> {
+    if (this.httpLive) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (this.demo) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_external", { url });
+  }
+
   async githubLoginPoll(): Promise<SyncSnapshot> {
     if (this.httpLive) throw new Error("浏览器实时预览不能登录 GitHub");
     if (this.demo) throw new Error("演示模式不能登录 GitHub");

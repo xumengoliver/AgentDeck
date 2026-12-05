@@ -120,9 +120,9 @@
   grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 0.75fr)) auto;
   align-items: center;
   gap: 14px;
-  padding: 12px 13px;
+  padding: 10px 11px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 6px;
   background: rgba(8, 13, 18, 0.55);
 }
 
@@ -528,87 +528,6 @@
   .pool-row-actions {
     justify-content: flex-end;
   }
-}
-
-/* Account rows are operational slips, not settings cards. */
-.pool-account-row {
-  border-radius: 4px;
-  border-color: var(--paper-line);
-  background: var(--paper);
-  color: var(--paper-ink);
-}
-
-.pool-account-row.is-current {
-  border-color: rgba(47, 122, 82, 0.45);
-  background: var(--paper-raised);
-}
-
-.pool-account-row.status-exhausted,
-.pool-account-row.status-expired {
-  border-color: rgba(180, 111, 40, 0.42);
-}
-
-.pool-account-row.status-error {
-  border-color: rgba(181, 72, 61, 0.42);
-}
-
-.pool-account-titleline strong,
-.pool-account-subline b,
-.pool-row-metric > strong {
-  color: var(--paper-ink);
-}
-
-.pool-account-keyline,
-.pool-account-subline,
-.pool-row-metric > span,
-.pool-row-metric > small {
-  color: var(--paper-muted);
-}
-
-.pool-account-badge {
-  background: rgba(27, 31, 26, 0.07);
-  color: #3f536e;
-}
-
-.pool-current-chip {
-  background: rgba(47, 122, 82, 0.12);
-  color: #2f7a52;
-}
-
-.pool-status-pill {
-  background: rgba(47, 122, 82, 0.1);
-  color: #2f7a52;
-}
-
-.pool-status-pill.status-error,
-.pool-status-pill.status-exhausted,
-.pool-status-pill.status-expired {
-  background: rgba(180, 111, 40, 0.12);
-  color: #9b5d1e;
-}
-
-.pool-status-pill.status-cooldown,
-.pool-status-pill.status-disabled,
-.pool-status-pill.status-unconfigured {
-  background: rgba(27, 31, 26, 0.06);
-  color: var(--paper-muted);
-}
-
-.pool-icon-button {
-  color: var(--paper-muted);
-}
-
-.pool-icon-button:hover {
-  background: rgba(27, 31, 26, 0.06);
-  color: var(--paper-ink);
-}
-
-.pool-icon-button.danger:hover {
-  color: #a83d34;
-}
-
-.pool-account-error {
-  color: #96382f;
 }
 
 /* Reset cards granted by the Coding Plan. */

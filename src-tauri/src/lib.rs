@@ -96,6 +96,7 @@ pub fn run() {
             commands::set_deepseek_pool_enabled,
             commands::set_deepseek_pool_strategy,
             commands::github_login_start,
+            commands::open_external,
             commands::github_login_poll,
             commands::github_sync_setup_pin,
             commands::github_sync_now,

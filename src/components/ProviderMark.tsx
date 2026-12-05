@@ -12,6 +12,7 @@ interface ProviderMarkProps {
 export function ProviderMark({ provider, size = 34, muted = false }: ProviderMarkProps) {
   const meta = providerOf(provider);
   const appIcon = APP_ICON_PROVIDERS.has(provider);
+  const logoSize = appIcon ? Math.max(8, size - 2) : Math.round(size * 0.62);
   const style = {
     "--mark-color": meta.color,
     "--mark-glow": meta.glow,
@@ -24,7 +25,7 @@ export function ProviderMark({ provider, size = 34, muted = false }: ProviderMar
       style={style}
       title={meta.name}
     >
-      <ProviderLogo provider={provider} size={appIcon ? size : Math.round(size * 0.62)} />
+      <ProviderLogo provider={provider} size={logoSize} />
     </span>
   );
 }
