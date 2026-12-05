@@ -17,11 +17,12 @@ import { AgentCard } from "../components/AgentCard";
 import { ApprovalQueue } from "../components/ApprovalQueue";
 import { ActivityFeed } from "../components/ActivityFeed";
 import { compactNumber, cn, money, relativeTime } from "../lib/format";
-import { countSubagents, groupAgents } from "../lib/agents";
+import { groupAgents, isAgentUnfinished } from "../lib/agents";
 
-type QuickFilter = "all" | "working" | "approval" | "error";
+type QuickFilter = "running" | "all" | "working" | "approval" | "error";
 
 const FILTERS: Array<{ id: QuickFilter; label: string }> = [
+  { id: "running", label: "运行中" },
   { id: "all", label: "全部" },
   { id: "working", label: "执行中" },
   { id: "approval", label: "待审批" },
@@ -50,7 +51,7 @@ export function Overview({
   onOpenApproval,
   onOpenDemoSetting
 }: OverviewProps) {
-  const [filter, setFilter] = useState<QuickFilter>("all");
+  const [filter, setFilter] = useState<QuickFilter>("running");
   const active = snapshot.agents.filter((agent) => agent.status === "working" || agent.status === "approval");
   const workingCount = snapshot.agents.filter((agent) => agent.status === "working").length;
   const pending = snapshot.approvals.filter((approval) => approval.status === "pending");
@@ -68,6 +69,7 @@ export function Overview({
     const matches = (agent: Agent) => {
       if (activeProvider && agent.provider !== activeProvider) return false;
       if (filter === "all") return true;
+      if (filter === "running") return isAgentUnfinished(agent);
       return agent.status === filter;
     };
     const groups = groupAgents(snapshot.agents).filter(
@@ -89,7 +91,18 @@ export function Overview({
     (sum, group) => sum + 1 + group.children.length,
     0
   );
-  const subagentCount = countSubagents(snapshot.agents);
+  // Finished subagents stay listed under a running parent, so the running view
+  // counts only the sessions that are still open.
+  const openSessionCount = visibleGroups.reduce(
+    (sum, group) =>
+      sum + Number(isAgentUnfinished(group.agent)) + group.children.filter(isAgentUnfinished).length,
+    0
+  );
+  const sessionSummary =
+    filter === "running" ? `${openSessionCount} 个未结束的会话` : `${visibleSessionCount} 个会话`;
+  const subagentCount = visibleGroups.reduce((sum, group) => sum + group.children.length, 0);
+  // An empty running list without a provider filter means every session ended.
+  const allFinished = filter === "running" && !activeProvider && snapshot.agents.length > 0;
   const hasIntegration = snapshot.integrations.some((item) => item.status === "connected");
 
   const quotaAgents = snapshot.agents
@@ -313,7 +326,7 @@ export function Overview({
                 )}
               </h2>
               <p className="section-heading-sub">
-                {visibleSessionCount} 个会话 · 按优先级排序 · 待审批与异常置顶
+                {sessionSummary} · 按优先级排序 · 待审批与异常置顶
               </p>
             </div>
             <div className="fleet-toolbar">
@@ -328,7 +341,9 @@ export function Overview({
                   const count =
                     item.id === "all"
                       ? snapshot.agents.length
-                      : snapshot.agents.filter((agent) => agent.status === item.id).length;
+                      : item.id === "running"
+                        ? snapshot.agents.filter(isAgentUnfinished).length
+                        : snapshot.agents.filter((agent) => agent.status === item.id).length;
                   return (
                     <button
                       key={item.id}
@@ -362,11 +377,23 @@ export function Overview({
           {visibleGroups.length === 0 && (
             <div className="empty-panel large">
               <span className="empty-check">◎</span>
-              <p>没有匹配的 Agent</p>
-              <span>调整筛选条件，或接入一个新的 Agent。</span>
-              <button type="button" className="button button-ghost" onClick={onClearProvider}>
-                清除筛选
-              </button>
+              {allFinished ? (
+                <>
+                  <p>没有正在运行的 Agent</p>
+                  <span>{snapshot.agents.length} 个会话已结束或空闲。</span>
+                  <button type="button" className="button button-ghost" onClick={() => setFilter("all")}>
+                    查看全部
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p>没有匹配的 Agent</p>
+                  <span>调整筛选条件，或接入一个新的 Agent。</span>
+                  <button type="button" className="button button-ghost" onClick={onClearProvider}>
+                    清除筛选
+                  </button>
+                </>
+              )}
             </div>
           )}
             </>

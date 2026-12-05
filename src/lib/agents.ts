@@ -49,10 +49,21 @@ export function flattenGroups(groups: AgentGroup[]): Agent[] {
   return groups.flatMap((group) => [group.agent, ...group.children]);
 }
 
-/** Completed/ended sessions are intentionally hidden from the floating widget. */
+/**
+ * Sessions with nothing left to run: the task ended, or the session is open
+ * and waiting for its next instruction. Paused sessions are not ended, because
+ * the user still has to resume them.
+ */
+const ENDED_STATUSES: ReadonlySet<AgentStatus> = new Set<AgentStatus>(["idle", "offline"]);
+
+/** True while the session is still running or needs the user. */
+export function isAgentUnfinished(agent: Agent): boolean {
+  return !ENDED_STATUSES.has(agent.status);
+}
+
+/** Ended sessions are hidden from the floating widget, and so are paused ones. */
 const COMPLETED_STATUSES: ReadonlySet<AgentStatus> = new Set<AgentStatus>([
-  "idle",
-  "offline",
+  ...ENDED_STATUSES,
   "paused"
 ]);
 

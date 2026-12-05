@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AgentStatus } from "../types";
 import { demoSnapshot } from "../demo/demoSnapshot";
 import {
   activeAgentsForWidget,
@@ -6,6 +7,7 @@ import {
   countSubagents,
   findParent,
   groupAgents,
+  isAgentUnfinished,
   primaryWorkspaceAgent
 } from "./agents";
 
@@ -34,6 +36,22 @@ describe("agent grouping", () => {
     const active = activeAgentsForWidget(demoSnapshot.agents);
     expect(active.every((agent) => agent.status !== "idle" && agent.status !== "offline")).toBe(true);
     expect(active.length).toBeLessThan(demoSnapshot.agents.length);
+  });
+
+  it("treats only idle and offline sessions as finished", () => {
+    const statuses: AgentStatus[] = [
+      "working",
+      "waiting",
+      "approval",
+      "idle",
+      "error",
+      "paused",
+      "offline"
+    ];
+    const unfinished = statuses.filter((status) =>
+      isAgentUnfinished({ ...demoSnapshot.agents[0], status })
+    );
+    expect(unfinished).toEqual(["working", "waiting", "approval", "error", "paused"]);
   });
 
   it("keeps an idle parent as the group root while a child is still running", () => {
