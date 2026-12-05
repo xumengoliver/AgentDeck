@@ -10,7 +10,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.5.3 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.5.4 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -88,7 +88,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ### 菜单栏限额监控（5h / 周额度）
 
 - **系统菜单栏只显示一个小图标**；点击图标展开限额面板，再次点击收起
-- Dock / 任务栏 / Cmd+Tab / 最近应用始终不显示 AgentDeck；设置 → 通用 → **仅保留菜单栏图标** 可进一步隐藏 Agent 浮窗
+- Dock / 任务栏 / Cmd+Tab / 最近应用始终不显示 AgentDeck；设置 → 通用 → **显示悬浮小组件** 可独立开关 Agent 浮窗
 - 面板内每个订阅一条紧凑记录：5h / 周倒计时、剩余百分比、本地重置时间、状态点
 - 自动聚合 Claude Code、Codex CLI 的共享订阅；ZCode 账号池按账号逐条展示
 - 倒计时每秒更新，额度数据每 60 秒同步

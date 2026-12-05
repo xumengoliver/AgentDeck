@@ -1,8 +1,8 @@
 //! Window lifecycle for the floating widget, full dashboard, and tray quota popover.
 //!
 //! AgentDeck normally starts as a small always-on-top widget docked to the right
-//! edge. In tray-only mode the widget is hidden, the Dock icon is removed on
-//! macOS, and all quota information lives behind a small menu bar icon.
+//! edge. The widget can be hidden independently while the menu bar icon and
+//! quota monitor remain available.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -21,10 +21,10 @@ pub const WIDGET_LABEL: &str = "widget";
 pub const DASHBOARD_LABEL: &str = "main";
 pub const QUOTA_LABEL: &str = "quota";
 
-static TRAY_ONLY: AtomicBool = AtomicBool::new(false);
+static WIDGET_ENABLED: AtomicBool = AtomicBool::new(true);
 static LAST_QUOTA_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
 
-pub fn setup(app: &mut tauri::App, tray_only: bool) -> tauri::Result<()> {
+pub fn setup(app: &mut tauri::App, widget_enabled: bool) -> tauri::Result<()> {
     let app_handle = app.handle().clone();
 
     if let Some(main) = app.get_webview_window(DASHBOARD_LABEL) {
@@ -34,7 +34,7 @@ pub fn setup(app: &mut tauri::App, tray_only: bool) -> tauri::Result<()> {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = dashboard.hide();
-                if !TRAY_ONLY.load(Ordering::Relaxed) {
+                if WIDGET_ENABLED.load(Ordering::Relaxed) {
                     show_widget(&handle);
                     let _ = handle.emit_to(WIDGET_LABEL, "deck://collapse", true);
                 }
@@ -50,9 +50,9 @@ pub fn setup(app: &mut tauri::App, tray_only: bool) -> tauri::Result<()> {
     build_tray(app)?;
 
     if app.get_webview_window(WIDGET_LABEL).is_none() {
-        match build_widget(app, !tray_only) {
+        match build_widget(app, widget_enabled) {
             Ok(widget) => {
-                if !tray_only {
+                if widget_enabled {
                     let _ = dock_right(&widget);
                 }
                 let handle = app_handle.clone();
@@ -63,7 +63,7 @@ pub fn setup(app: &mut tauri::App, tray_only: bool) -> tauri::Result<()> {
                 widget.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
-                        if !TRAY_ONLY.load(Ordering::Relaxed) {
+                        if WIDGET_ENABLED.load(Ordering::Relaxed) {
                             show_widget(&handle);
                         }
                     }
@@ -79,7 +79,7 @@ pub fn setup(app: &mut tauri::App, tray_only: bool) -> tauri::Result<()> {
         }
     }
 
-    apply_tray_only(&app_handle, tray_only)?;
+    apply_widget_visible(&app_handle, widget_enabled)?;
     Ok(())
 }
 
@@ -268,7 +268,7 @@ fn dock_right(widget: &WebviewWindow) -> tauri::Result<()> {
 }
 
 pub fn show_widget(app: &AppHandle) {
-    if TRAY_ONLY.load(Ordering::Relaxed) {
+    if !WIDGET_ENABLED.load(Ordering::Relaxed) {
         return;
     }
     if let Some(widget) = app.get_webview_window(WIDGET_LABEL) {
@@ -288,7 +288,7 @@ pub fn open_dashboard(app: &AppHandle) {
 }
 
 pub fn open_widget(app: &AppHandle) {
-    if TRAY_ONLY.load(Ordering::Relaxed) {
+    if !WIDGET_ENABLED.load(Ordering::Relaxed) {
         return;
     }
     if let Some(main) = app.get_webview_window(DASHBOARD_LABEL) {
@@ -298,18 +298,16 @@ pub fn open_widget(app: &AppHandle) {
     let _ = app.emit_to(WIDGET_LABEL, "deck://collapse", true);
 }
 
-/// Switch between the normal AgentDeck interface and a menu-bar-only quota app.
-pub fn apply_tray_only(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
-    TRAY_ONLY.store(enabled, Ordering::Relaxed);
+/// Show or hide the floating Agent widget independently of the menu bar
+/// monitor. AgentDeck itself always remains an accessory app (no Dock icon).
+pub fn apply_widget_visible(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
+    WIDGET_ENABLED.store(enabled, Ordering::Relaxed);
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(ActivationPolicy::Accessory);
     if enabled {
-        if let Some(widget) = app.get_webview_window(WIDGET_LABEL) {
-            let _ = widget.hide();
-        }
-        close_quota_popover(app);
-    } else {
         show_widget(app);
+    } else if let Some(widget) = app.get_webview_window(WIDGET_LABEL) {
+        let _ = widget.hide();
     }
     Ok(())
 }
@@ -324,7 +322,7 @@ async fn hover_monitor(app: AppHandle) {
     let mut hover_expanded = false;
     loop {
         tokio::time::sleep(Duration::from_millis(120)).await;
-        if TRAY_ONLY.load(Ordering::Relaxed) {
+        if !WIDGET_ENABLED.load(Ordering::Relaxed) {
             continue;
         }
         let Some(widget) = app.get_webview_window(WIDGET_LABEL) else {

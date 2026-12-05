@@ -29,7 +29,7 @@ AgentDeck 管理主窗口、Agent 浮窗、菜单栏图标，以及按需出现�
 - ZCode 的 subagent_child 没有 `session_runtime_presence` 记录。适配器对「`last_outcome` 为空且最近 30 分钟仍更新」的子会话推断为运行中；因此父会话结束后仍在跑的子 Agent 会继续进入浮窗。
 - ZCode 的 `session.title` 对子会话只保存首条指令的前 60 字，通常会在任务名中间截断。适配器额外读取首条非 synthetic 文本 part，优先提取「」中的任务名（如 `包 B｜前端：…`）作为显示标题；读取失败时退回数据库标题。
 - DSH 日志中的 transport/tool 失败会在后续成功 assistant 消息或成功 `turn/end` 时清除；已完成且带最终回答的任务即使残留旧的 projection 错误，也按 `idle` 处理而不是红色 `error`。
-- 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。`quota` popover 加入 capability；托盘图标始终创建，点击切换 popover。设置中的 `trayOnly` 会隐藏 Agent 浮窗并把 macOS activation policy 切到 Accessory（无 Dock 图标）。
+- 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。`quota` popover 加入 capability；托盘图标始终创建，点击切换 popover。设置中的 `widgetEnabled` 独立控制 Agent 浮窗显隐；macOS 始终使用 Accessory（无 Dock 图标）。
 - macOS 不会向未激活的 always-on-top 窗口稳定派发 `pointerenter`，因此 Rust 侧每 120ms 轮询全局光标位置：光标进入贴边区域时推送 `deck://expand`，离开展开区域 900ms 后推送 `deck://collapse`。这确保「不点击、不聚焦也能悬浮展开」，并获得真实的悬浮体验。
 - 轮询器只收起由「悬浮」触发的展开；审批通知触发的 8 秒自动展开由前端计时器负责，避免鼠标不在窗口上时被 900ms 的离场逻辑提前打断。
 - 有新的待审批时自动短暂展开（8s，鼠标进入即取消自动收起），并发送原生通知。

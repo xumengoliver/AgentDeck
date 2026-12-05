@@ -219,12 +219,12 @@ export function Settings({
               />
             </SettingRow>
             <SettingRow
-              title="仅保留菜单栏图标"
-              description="隐藏 Agent 悬浮窗；应用始终不出现在 Dock / 任务栏，只从菜单栏图标打开限额监控。"
+              title="显示悬浮小组件"
+              description="在桌面右侧显示 Agent 浮窗；关闭后只保留菜单栏入口。Dock / 任务栏始终隐藏。"
             >
               <Toggle
-                checked={form.trayOnly}
-                onChange={(checked) => patch("trayOnly", checked)}
+                checked={form.widgetEnabled}
+                onChange={(checked) => patch("widgetEnabled", checked)}
               />
             </SettingRow>
             <SettingRow

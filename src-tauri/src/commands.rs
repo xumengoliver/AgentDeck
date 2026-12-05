@@ -60,9 +60,9 @@ pub async fn save_settings(
         let inner = state.inner.lock().await;
         inner.settings.launch_at_login
     };
-    let previous_tray_only = {
+    let previous_widget_enabled = {
         let inner = state.inner.lock().await;
-        inner.settings.tray_only
+        inner.settings.widget_enabled
     };
     let mut autostart_warning: Option<String> = None;
     if settings.launch_at_login != previous_launch {
@@ -83,12 +83,12 @@ pub async fn save_settings(
             return Ok(ControlResult::err(error));
         }
     }
-    if previous_tray_only != settings.tray_only {
+    if previous_widget_enabled != settings.widget_enabled {
         let app = state.app.clone();
-        let enabled = settings.tray_only;
+        let enabled = settings.widget_enabled;
         let app_for_call = app.clone();
         let _ = app.run_on_main_thread(move || {
-            let _ = crate::windows::apply_tray_only(&app_for_call, enabled);
+            let _ = crate::windows::apply_widget_visible(&app_for_call, enabled);
         });
     }
     state.emit_snapshot().await;

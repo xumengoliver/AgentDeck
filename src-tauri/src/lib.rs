@@ -33,7 +33,7 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
-            let tray_only = state::load_settings(&util::app_home()).tray_only;
+            let widget_enabled = state::load_settings(&util::app_home()).widget_enabled;
             let context: SharedState = Arc::new(AppCtx::new(app.handle().clone()));
             app.manage(context.clone());
 
@@ -53,7 +53,7 @@ pub fn run() {
             });
 
             setup_notifications(&context);
-            windows::setup(app, tray_only)?;
+            windows::setup(app, widget_enabled)?;
             let _ = app.handle().emit("deck://ready", true);
             Ok(())
         })

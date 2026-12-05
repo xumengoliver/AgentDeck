@@ -797,6 +797,12 @@ pub fn load_settings(app_home: &PathBuf) -> Settings {
     if settings.retention_days == 0 {
         settings.retention_days = 30;
     }
+    if settings.tray_only {
+        // v0.5.3 and older used "trayOnly" to hide the floating widget.
+        settings.widget_enabled = false;
+        settings.tray_only = false;
+        let _ = util::write_json(&path, &settings);
+    }
     settings
 }
 
