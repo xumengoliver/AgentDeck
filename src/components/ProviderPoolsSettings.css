@@ -1,59 +1,59 @@
 .prov-pools-card { overflow: hidden; }
-.prov-empty { margin: 0 16px 14px; color: var(--faint); font-size: 10px; }
+.prov-empty { margin: 0 16px 14px; color: var(--faint); font-size: 11px; }
 .prov-tabs { display: flex; gap: 5px; padding: 9px 13px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.prov-tab { display: inline-flex; align-items: center; gap: 6px; height: 27px; padding: 0 9px; border: 1px solid var(--border); border-radius: 3px; background: transparent; color: var(--faint); font-size: 9.5px; }
-.prov-tab em { color: #6f7b88; font-size: 8px; font-style: normal; }
+.prov-tab { display: inline-flex; align-items: center; gap: 6px; height: 27px; padding: 0 9px; border: 1px solid var(--border); border-radius: 3px; background: transparent; color: var(--faint); font-size: 11px; }
+.prov-tab em { color: #6f7b88; font-size: 11px; font-style: normal; }
 .prov-tab i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .prov-tab.is-active { border-color: var(--accent-line); color: var(--accent); background: rgba(200, 245, 106, 0.045); }
 .prov-panel { padding: 11px 0 13px; }
 .prov-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .prov-toolbar > strong { font-size: 12px; font-weight: 500; }
-.prov-protocol { color: var(--faint); font-family: var(--font-mono); font-size: 8.5px; }
+.prov-protocol { color: var(--faint); font-family: var(--font-mono); font-size: 11px; }
 .prov-toolbar .pool-enable-pill { margin-left: auto; }
 .prov-strategy { display: flex; align-items: center; gap: 8px; margin-top: 9px; flex-wrap: wrap; }
-.prov-strategy > span { color: var(--faint); font-size: 9px; }
-.prov-strategy select { height: 26px; max-width: 200px; border: 1px solid var(--border); border-radius: 3px; background: #080d12; color: var(--text-soft); font: inherit; font-size: 9px; }
-.prov-strategy small { color: var(--faint); font-size: 8.5px; }
+.prov-strategy > span { color: var(--faint); font-size: 11px; }
+.prov-strategy select { height: 26px; max-width: 200px; border: 1px solid var(--border); border-radius: 3px; background: #080d12; color: var(--text-soft); font: inherit; font-size: 11px; }
+.prov-strategy small { color: var(--faint); font-size: 11px; }
 .prov-accounts { display: flex; flex-direction: column; gap: 6px; margin-top: 9px; }
 .prov-account { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; background: rgba(8, 13, 18, 0.55); }
 .prov-account.is-current { border-color: rgba(200, 245, 106, 0.28); }
 .prov-account-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .prov-account-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .prov-account-title strong { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prov-current { padding: 1px 4px; border-radius: 3px; background: rgba(200, 245, 106, 0.1); color: var(--accent); font-size: 8px; }
-.prov-status { padding: 1px 5px; border: 1px solid currentColor; border-radius: 3px; color: var(--faint); font-size: 8px; }
+.prov-current { padding: 1px 4px; border-radius: 3px; background: rgba(200, 245, 106, 0.1); color: var(--accent); font-size: 11px; }
+.prov-status { padding: 1px 5px; border: 1px solid currentColor; border-radius: 3px; color: var(--faint); font-size: 11px; }
 .prov-status.status-ready { color: #84c49f; }
 .prov-status.status-error { color: #d98a80; }
 .prov-status.status-cooldown { color: #d3a15e; }
-.prov-account-meta { color: var(--faint); font-size: 8.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prov-account-error { color: var(--warn); font-family: var(--font-mono); font-size: 8px; }
+.prov-account-meta { color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prov-account-error { color: var(--warn); font-family: var(--font-mono); font-size: 11px; }
 .prov-account-metric { display: flex; flex-direction: column; gap: 1px; min-width: 80px; }
-.prov-account-metric span { color: var(--faint); font-size: 8px; }
+.prov-account-metric span { color: var(--faint); font-size: 11px; }
 .prov-account-metric strong { color: var(--text); font-family: var(--font-mono); font-size: 13px; font-weight: 500; }
-.prov-account-metric small { color: var(--faint); font-size: 8px; }
+.prov-account-metric small { color: var(--faint); font-size: 11px; }
 .prov-account-actions { display: flex; gap: 2px; }
 .prov-icon { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 3px; background: transparent; color: var(--faint); }
 .prov-icon:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 .prov-icon.danger:hover { color: var(--danger); }
-.prov-no-account { display: flex; align-items: center; gap: 7px; padding: 13px 10px; border: 1px dashed var(--border); border-radius: 4px; color: var(--faint); font-size: 9.5px; }
-.prov-add { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 5px 8px; border: 1px dashed var(--border); border-radius: 3px; background: transparent; color: var(--text-soft); font-size: 9px; }
+.prov-no-account { display: flex; align-items: center; gap: 7px; padding: 13px 10px; border: 1px dashed var(--border); border-radius: 4px; color: var(--faint); font-size: 11px; }
+.prov-add { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 5px 8px; border: 1px dashed var(--border); border-radius: 3px; background: transparent; color: var(--text-soft); font-size: 11px; }
 .prov-add:hover { border-color: var(--accent-line); color: var(--accent); }
 .prov-editor { margin-top: 8px; padding: 9px; border: 1px solid var(--border); border-radius: 4px; background: rgba(8, 13, 18, 0.6); }
-.prov-editor-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; font-size: 10px; }
+.prov-editor-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; font-size: 11px; }
 .prov-editor-grid { display: grid; grid-template-columns: 1fr 1.2fr 1.2fr; gap: 7px; }
 .prov-editor-grid label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.prov-editor-grid label > span { color: var(--faint); font-size: 8.5px; }
-.prov-editor-grid input { width: 100%; height: 27px; padding: 0 7px; border: 1px solid var(--border); border-radius: 3px; background: #080d12; color: var(--text); font: inherit; font-size: 9px; }
+.prov-editor-grid label > span { color: var(--faint); font-size: 11px; }
+.prov-editor-grid input { width: 100%; height: 27px; padding: 0 7px; border: 1px solid var(--border); border-radius: 3px; background: #080d12; color: var(--text); font: inherit; font-size: 11px; }
 .prov-key { display: flex; gap: 3px; }
-.prov-key button { border: 1px solid var(--border); border-radius: 3px; background: transparent; color: var(--faint); font-size: 8px; }
+.prov-key button { border: 1px solid var(--border); border-radius: 3px; background: transparent; color: var(--faint); font-size: 11px; }
 .prov-editor-actions { display: flex; justify-content: flex-end; gap: 5px; margin-top: 7px; }
 .prov-proxy { margin-top: 10px; padding: 8px 9px; border: 1px solid var(--border-soft); border-radius: 4px; background: rgba(255, 255, 255, 0.02); }
-.prov-proxy-title { display: flex; align-items: center; gap: 4px; color: var(--text-soft); font-size: 9px; margin-bottom: 5px; }
+.prov-proxy-title { display: flex; align-items: center; gap: 4px; color: var(--text-soft); font-size: 11px; margin-bottom: 5px; }
 .prov-proxy-row { display: grid; grid-template-columns: 55px minmax(0, 1fr) 20px; gap: 5px; align-items: center; margin-top: 3px; }
-.prov-proxy-row span { color: var(--faint); font-size: 8.5px; }
-.prov-proxy-row code { color: var(--text-soft); font-family: var(--font-mono); font-size: 8.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prov-proxy-row span { color: var(--faint); font-size: 11px; }
+.prov-proxy-row code { color: var(--text-soft); font-family: var(--font-mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prov-proxy-row button { display: grid; place-items: center; border: 0; background: transparent; color: var(--faint); }
-.prov-proxy p { margin: 6px 0 0; color: var(--faint); font-size: 8.5px; line-height: 1.5; }
+.prov-proxy p { margin: 6px 0 0; color: var(--faint); font-size: 11px; line-height: 1.5; }
 @media (max-width: 900px) {
   .prov-editor-grid { grid-template-columns: 1fr; }
   .prov-account { grid-template-columns: minmax(0, 1fr) auto; }

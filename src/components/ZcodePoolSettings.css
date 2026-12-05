@@ -32,7 +32,7 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.02);
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -72,13 +72,13 @@
 
 .pool-strategy-row > label {
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .pool-strategy-row > p {
   margin: 0;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
 }
 
@@ -97,7 +97,7 @@
   background: var(--panel, rgba(8, 12, 18, 0.85));
   color: var(--text);
   padding: 0 30px 0 9px;
-  font-size: 10.5px;
+  font-size: 11px;
   outline: none;
 }
 
@@ -172,7 +172,7 @@
   background: rgba(91, 141, 255, 0.12);
   color: #9ab5ff;
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .pool-current-chip {
@@ -181,7 +181,7 @@
   border-radius: 4px;
   background: rgba(200, 245, 106, 0.12);
   color: var(--accent);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .pool-status-pill {
@@ -190,7 +190,7 @@
   border-radius: 4px;
   background: rgba(200, 245, 106, 0.1);
   color: var(--accent);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .pool-status-pill.status-error,
@@ -212,7 +212,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 11px;
 }
 .pool-account-subline {
   display: flex;
@@ -220,13 +220,13 @@
   gap: 6px;
   min-width: 0;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .pool-account-subline b {
   color: var(--text-soft);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -252,7 +252,7 @@
 
 .pool-row-metric > span {
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .pool-row-metric > strong {
@@ -268,7 +268,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
@@ -304,7 +304,7 @@
   grid-column: 1 / -1;
   margin: 0;
   color: var(--warn);
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -331,7 +331,7 @@
 
 .pool-empty-box p {
   margin: 0;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.6;
 }
 
@@ -378,7 +378,7 @@
 
 .pool-editor-grid > label > span {
   color: var(--faint);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .pool-editor-grid input,
@@ -409,7 +409,7 @@
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.05);
   color: var(--faint);
-  font-size: 8.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -418,7 +418,7 @@
   flex-direction: row !important;
   align-items: center;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .pool-checkbox input {
@@ -445,7 +445,7 @@
   align-items: center;
   gap: 6px;
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .pool-proxy-head strong {
@@ -454,7 +454,7 @@
 
 .pool-proxy-head span {
   color: var(--faint);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -470,7 +470,7 @@
   width: 58px;
   flex: 0 0 auto;
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .pool-copy-row code {
@@ -481,20 +481,20 @@
   white-space: nowrap;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .pool-proxy-help {
   margin: 10px 0 0;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.65;
 }
 
 .pool-proxy-help code {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 @media (max-width: 1100px) {
@@ -544,14 +544,14 @@
   gap: 6px;
   margin-top: 1px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
   color: var(--faint);
 }
 
 .pool-reset-label {
   color: var(--faint);
   font-family: var(--font-sans);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .pool-reset-cards .has-cards {
@@ -572,7 +572,7 @@
   border-radius: 3px;
   background: rgba(255, 255, 255, 0.04);
   color: var(--text-soft);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
@@ -587,7 +587,7 @@
 
 .pool-reset-expire {
   color: var(--faint);
-  font-size: 8.5px;
+  font-size: 11px;
 }
 
 .pool-subscription-note {
@@ -596,6 +596,6 @@
   border: 1px dashed var(--border-soft);
   border-radius: 4px;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.5;
 }

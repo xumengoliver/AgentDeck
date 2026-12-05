@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { cn } from "../lib/format";
+import { confirm } from "./confirm";
 import "./ProviderPoolsSettings.css";
 
 interface Props {
@@ -130,8 +131,13 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
   };
 
   const remove = async (account: ProviderPoolAccount) => {
-    if (!current || !window.confirm(`删除「${account.label}」？`)) return;
-    await act(() => deck.deleteProviderPoolAccount(current.provider, account.id));
+    if (!current) return;
+    const ok = await confirm({
+      title: `删除「${account.label}」？`,
+      message: `只从本机的 ${SHORT[current.provider] ?? current.title} 账号池移除这条记录。`,
+      confirmLabel: "删除"
+    });
+    if (ok) await act(() => deck.deleteProviderPoolAccount(current.provider, account.id));
   };
 
   const copy = async (value: string, label: string) => {
@@ -230,13 +236,14 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
                 <label><span>Base URL</span><input value={editing.baseUrl ?? ""} onChange={(event) => setEditing({ ...editing, baseUrl: event.target.value })} placeholder={current.proxyUrl.replace(/\/provider-pool\/.*$/, "")} /></label>
               </div>
               <div className="prov-editor-actions">
+                {!editing.label.trim() && <span className="field-hint">填写名称后才能保存</span>}
                 <button type="button" className="button button-quiet" onClick={() => setEditing(null)}>取消</button>
-                <button type="button" className="button button-primary" disabled={busy || !editing.label.trim()} onClick={() => void save()}>保存</button>
+                <button type="button" className="button button-primary" disabled={busy || !editing.label.trim()} title={!editing.label.trim() ? "请先填写名称" : undefined} onClick={() => void save()}>保存</button>
               </div>
             </div>
           ) : (
             <button type="button" className="button button-quiet pool-add-button" onClick={() => setEditing(emptyForm(current))} disabled={busy}>
-              <Plus size={14} /> 添加账号
+              <Plus size={14} /> 添加 {SHORT[current.provider] ?? current.title} 账号
             </button>
           )}
 

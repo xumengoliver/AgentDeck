@@ -122,7 +122,7 @@ body.widget-preview .widget-shell {
   gap: 1px;
   color: var(--warn);
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
   animation: widget-pulse 1.8s ease-in-out infinite;
 }
 
@@ -130,7 +130,7 @@ body.widget-preview .widget-shell {
   flex: 1;
   writing-mode: vertical-rl;
   text-orientation: mixed;
-  font-size: 7px;
+  font-size: 9px;
   letter-spacing: 0.22em;
   color: var(--faint);
   padding-top: 4px;
@@ -246,7 +246,7 @@ body.widget-preview .widget-shell {
 .widget-brand-sub {
   display: block;
   margin-top: 1px;
-  font-size: 8.5px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -286,7 +286,7 @@ body.widget-preview .widget-shell {
   background: rgba(110, 231, 249, 0.055);
   border-bottom: 1px solid rgba(110, 231, 249, 0.12);
   color: #a9edf7;
-  font-size: 8.5px;
+  font-size: 9px;
   cursor: pointer;
 }
 
@@ -325,7 +325,7 @@ body.widget-preview .widget-shell {
   background: rgba(240, 180, 41, 0.14);
   color: var(--warn);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .widget-approval {
@@ -340,13 +340,13 @@ body.widget-preview .widget-shell {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 8px;
+  font-size: 9px;
   color: var(--muted);
 }
 
 .widget-approval-agent {
   min-width: 0;
-  font-size: 8.5px;
+  font-size: 9px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -354,7 +354,7 @@ body.widget-preview .widget-shell {
 
 .widget-approval-time {
   margin-left: auto;
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
 }
@@ -422,7 +422,7 @@ body.widget-preview .widget-shell {
 .widget-alert-more {
   display: block;
   margin-top: 6px;
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
   text-align: right;
 }
@@ -449,7 +449,7 @@ body.widget-preview .widget-shell {
 }
 
 .widget-section-hint {
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
 }
 
@@ -502,7 +502,7 @@ body.widget-preview .widget-shell {
 
 .widget-group-meta {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -519,7 +519,7 @@ body.widget-preview .widget-shell {
   color: var(--warn);
   background: rgba(240, 180, 41, 0.1);
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-group-head > svg:last-child {
@@ -614,7 +614,7 @@ body.widget-preview .widget-shell {
 }
 
 .widget-child-activity {
-  font-size: 8.2px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -623,7 +623,7 @@ body.widget-preview .widget-shell {
 
 .widget-child-progress {
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--muted);
   flex: 0 0 auto;
 }
@@ -648,7 +648,7 @@ body.widget-preview .widget-shell {
 
 .widget-empty p {
   margin: 0;
-  font-size: 8px;
+  font-size: 9px;
   color: var(--faint);
 }
 
@@ -667,7 +667,7 @@ body.widget-preview .widget-shell {
   align-self: flex-start;
   padding: 2px 0;
   color: var(--faint);
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .widget-back:hover {
@@ -689,7 +689,7 @@ body.widget-preview .widget-shell {
 }
 
 .widget-focus-title > span {
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--muted);
 }
 
@@ -704,7 +704,7 @@ body.widget-preview .widget-shell {
 
 .widget-focus-title em {
   font-style: normal;
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -720,7 +720,7 @@ body.widget-preview .widget-shell {
   border-radius: 4px;
   border: 1px solid var(--border-soft);
   color: var(--muted);
-  font-size: 7.5px;
+  font-size: 9px;
   white-space: nowrap;
 }
 
@@ -757,7 +757,7 @@ body.widget-preview .widget-shell {
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid var(--border-soft);
-  font-size: 8.5px;
+  font-size: 9px;
   color: var(--text-soft);
 }
 
@@ -768,7 +768,7 @@ body.widget-preview .widget-shell {
 
 .widget-focus-activity span:last-child {
   flex: 0 0 auto;
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
 }
 
@@ -784,14 +784,14 @@ body.widget-preview .widget-shell {
   align-items: center;
   gap: 5px;
   color: #f6cc63;
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .widget-focus-risk {
   margin-left: auto;
   color: var(--warn);
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-focus-approval code {
@@ -801,7 +801,7 @@ body.widget-preview .widget-shell {
   border-radius: 4px;
   background: #05080c;
   color: var(--text-soft);
-  font-size: 8px;
+  font-size: 9px;
   line-height: 1.5;
   word-break: break-all;
 }
@@ -819,20 +819,20 @@ body.widget-preview .widget-shell {
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 5px;
-  font-size: 8px;
+  font-size: 9px;
   color: var(--muted);
 }
 
 .widget-focus-section-head span:last-child {
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
 }
 
 .widget-focus-next {
   display: block;
   margin-top: 5px;
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -857,7 +857,7 @@ body.widget-preview .widget-shell {
 }
 
 .widget-focus-metrics span {
-  font-size: 7px;
+  font-size: 9px;
   color: var(--faint);
 }
 
@@ -877,13 +877,13 @@ body.widget-preview .widget-shell {
   border: 1px solid rgba(251, 113, 133, 0.18);
   background: rgba(251, 113, 133, 0.05);
   color: #fda4af;
-  font-size: 8px;
+  font-size: 9px;
   line-height: 1.45;
 }
 
 .widget-focus-result {
   margin: 0;
-  font-size: 8px;
+  font-size: 9px;
   line-height: 1.55;
   color: var(--muted);
   max-height: 68px;
@@ -929,7 +929,7 @@ body.widget-preview .widget-shell {
 
 .widget-foot-mode {
   margin-left: auto;
-  font-size: 7px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
 }
@@ -1079,7 +1079,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   align-items: center;
   gap: 7px;
   padding: 0 10px;
-  font-size: 8px;
+  font-size: 9px;
   border-radius: 0 0 9px 9px;
   border: 1px solid rgba(200, 245, 106, 0.18);
   border-top: 0;
@@ -1094,7 +1094,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .widget-top-rail-label {
-  font-size: 7px;
+  font-size: 9px;
   letter-spacing: 0.04em;
   color: var(--faint);
   white-space: nowrap;
@@ -1137,7 +1137,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 .widget-group-progress > span {
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
 }
@@ -1149,7 +1149,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   margin-top: 5px;
   color: #a9d977;
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 9px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1167,7 +1167,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .widget-child-state {
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -1225,7 +1225,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   gap: 2px;
   color: #f0b429;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 9px;
   line-height: 1;
 }
 
@@ -1258,7 +1258,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   border-radius: 4px;
   background: rgba(240, 180, 41, 0.14);
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
   letter-spacing: 0.08em;
 }
 
@@ -1284,7 +1284,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   align-items: baseline;
   gap: 5px;
   min-width: 0;
-  font-size: 8px;
+  font-size: 9px;
   color: var(--muted);
 }
 
@@ -1304,7 +1304,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 
 .widget-quota-alert-more {
   color: var(--faint);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-group.has-attention {
@@ -1365,7 +1365,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   position: relative;
   z-index: 1;
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
   line-height: 1;
   color: var(--text);
 }
@@ -1381,7 +1381,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .widget-agent-card .progress-ring-label {
-  font-size: 6.5px;
+  font-size: 9px;
 }
 
 .widget-cards {
@@ -1442,7 +1442,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .widget-agent-name {
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 600;
   line-height: 1.25;
   color: var(--text);
@@ -1452,7 +1452,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .widget-agent-meta {
-  font-size: 6.5px;
+  font-size: 9px;
   color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1469,7 +1469,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   align-items: center;
   gap: 4px;
   min-height: 11px;
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-agent-state {
@@ -1483,7 +1483,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   gap: 2px;
   color: #f0b429;
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-agent-chevron {
@@ -1496,7 +1496,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   padding-top: 3px;
   color: #a9d977;
   font-family: var(--font-mono);
-  font-size: 6.5px;
+  font-size: 9px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1539,7 +1539,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   gap: 4px 8px;
   padding: 0 1px 6px;
   color: var(--faint);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-focus-quota {
@@ -1582,14 +1582,14 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 }
 
 .widget-focus-child-name {
-  font-size: 8px;
+  font-size: 9px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .widget-focus-child-state {
-  font-size: 6.5px;
+  font-size: 9px;
   color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1599,7 +1599,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 .widget-focus-empty {
   padding: 8px 4px;
   color: var(--faint);
-  font-size: 8px;
+  font-size: 9px;
 }
 
 /* Shrink the approval panel for the tiny widget. */
@@ -1618,7 +1618,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 
 .widget-approval-top {
   gap: 4px;
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-approval-command {
@@ -1629,7 +1629,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-approval-actions {
@@ -1639,7 +1639,7 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 .widget-btn {
   height: 21px;
   padding: 0 8px;
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .widget-foot {
@@ -1650,12 +1650,12 @@ body.widget-preview-collapsed .widget-shell.dock-top {
 .widget-foot-button {
   height: 23px;
   padding: 0 7px;
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .widget-foot-mode {
   max-width: 66px;
-  font-size: 6.5px;
+  font-size: 9px;
 }
 
 .widget-head {
@@ -1671,12 +1671,12 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 6.5px;
+  font-size: 9px;
 }
 
 .widget-section-head {
   padding: 0 8px 6px;
-  font-size: 8px;
+  font-size: 9px;
 }
 
 body.widget-preview .widget-shell {
@@ -1708,7 +1708,7 @@ body.widget-preview .widget-shell {
   white-space: nowrap;
   color: #f0b429;
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-quota-alert-count {
@@ -1718,7 +1718,7 @@ body.widget-preview .widget-shell {
   background: rgba(240, 180, 41, 0.15);
   color: #f0b429;
   font-family: var(--font-mono);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-quota-alert-close {
@@ -1734,14 +1734,14 @@ body.widget-preview .widget-shell {
 }
 
 .widget-alert-head {
-  font-size: 8.5px;
+  font-size: 9px;
   gap: 4px;
 }
 
 .widget-alert-count {
   min-width: 13px;
   height: 13px;
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-approval {
@@ -1752,20 +1752,20 @@ body.widget-preview .widget-shell {
 
 .widget-approval-top {
   gap: 4px;
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-risk-chip,
 .risk-chip {
   padding: 1px 4px;
-  font-size: 6.5px;
+  font-size: 9px;
 }
 
 .widget-approval-command {
   margin: 3px 0;
   padding: 3px 4px;
   max-height: 17px;
-  font-size: 7px;
+  font-size: 9px;
   border-radius: 4px;
 }
 
@@ -1777,7 +1777,7 @@ body.widget-preview .widget-shell {
 .widget-btn {
   height: 19px;
   padding: 0 7px;
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-head {
@@ -1791,7 +1791,7 @@ body.widget-preview .widget-shell {
 
 .widget-brand-sub {
   max-width: 125px;
-  font-size: 6px;
+  font-size: 9px;
 }
 
 .widget-brand-mark {
@@ -1807,7 +1807,7 @@ body.widget-preview .widget-shell {
 
 .widget-section-head {
   padding: 0 8px 5px;
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-foot {
@@ -1818,12 +1818,12 @@ body.widget-preview .widget-shell {
 .widget-foot-button {
   height: 22px;
   padding: 0 6px;
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-foot-mode {
   max-width: 62px;
-  font-size: 6px;
+  font-size: 9px;
 }
 
 .widget-agent-card {
@@ -1874,7 +1874,7 @@ body.widget-preview .widget-shell {
 }
 
 .widget-agent-row .widget-agent-name {
-  font-size: 8.5px;
+  font-size: 9px;
 }
 
 .widget-agent-row-meta {
@@ -1883,7 +1883,7 @@ body.widget-preview .widget-shell {
   white-space: nowrap;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 6.5px;
+  font-size: 9px;
 }
 
 .widget-agent-row .widget-agent-pending {
@@ -2001,7 +2001,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   white-space: nowrap;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-pool-chevron {
@@ -2042,7 +2042,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   background: rgba(91, 141, 255, 0.12);
   color: #9ab5ff;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .widget-pool-accounts {
@@ -2087,14 +2087,14 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   border-radius: 3px;
   background: rgba(200, 245, 106, 0.13);
   color: var(--accent);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-pool-status {
   margin-left: auto;
   flex: 0 0 auto;
   color: var(--success);
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-pool-status.status-exhausted,
@@ -2117,7 +2117,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   align-items: baseline;
   gap: 7px;
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 9px;
   color: var(--faint);
 }
 
@@ -2131,7 +2131,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   margin-left: auto;
   font-style: normal;
   color: var(--faint);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-pool-account-foot {
@@ -2139,7 +2139,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   justify-content: space-between;
   gap: 4px;
   color: var(--faint);
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 .widget-pool-account-foot span {
@@ -2153,25 +2153,25 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--warn);
-  font-size: 7.5px;
+  font-size: 9px;
 }
 
 /* v2 legibility pass — the 260×360 HUD can carry slightly larger type. */
 .widget-brand-name { font-size: 11px; }
-.widget-brand-sub { font-size: 7.5px; }
+.widget-brand-sub { font-size: 9px; }
 .widget-section-head { font-size: 9px; }
 .widget-agent-row .widget-agent-name { font-size: 10px; }
-.widget-agent-row-meta { font-size: 8px; }
-.widget-agent-card-foot { font-size: 8px; }
-.widget-agent-meta { font-size: 8px; }
-.widget-agent-state { font-size: 8px; }
+.widget-agent-row-meta { font-size: 9px; }
+.widget-agent-card-foot { font-size: 9px; }
+.widget-agent-meta { font-size: 9px; }
+.widget-agent-state { font-size: 9px; }
 .widget-foot-button { font-size: 9px; }
-.widget-foot-mode { font-size: 7px; }
+.widget-foot-mode { font-size: 9px; }
 .widget-icon-button { width: 24px; height: 24px; }
-.widget-approval-top { font-size: 8.5px; }
-.widget-approval-command { font-size: 8.5px; }
+.widget-approval-top { font-size: 9px; }
+.widget-approval-command { font-size: 9px; }
 .widget-btn { font-size: 9px; height: 23px; }
-.widget-quota-alert-text { font-size: 8.5px; }
+.widget-quota-alert-text { font-size: 9px; }
 
 /* Account pool uses the same dark instrument material as the widget. */
 .widget-pool-strip {
@@ -2274,7 +2274,7 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
 .widget-foot-mode {
   max-width: 84px;
   overflow: hidden;
-  font-size: 7.5px;
+  font-size: 9px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2300,14 +2300,14 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
 
 .widget-focus-summary span {
   color: var(--faint);
-  font-size: 7px;
+  font-size: 9px;
 }
 
 .widget-focus-summary strong {
   overflow: hidden;
   color: var(--text-soft);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2324,15 +2324,93 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
   display: block;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 6.5px;
+  font-size: 9px;
 }
 
 .widget-focus-next p {
   margin: 2px 0 0;
   overflow: hidden;
   color: var(--text-soft);
-  font-size: 8px;
+  font-size: 9px;
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Pointer-sized decision buttons; a high-risk approval waits for a second click. */
+.widget-btn {
+  min-height: 24px;
+  font-size: 9.5px;
+}
+
+/* The command being approved must be readable before the user decides on it,
+   so it wraps to a second line instead of being cut off. */
+.widget-approval-command {
+  max-height: 32px;
+  font-size: 9.5px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.widget-btn-approve.is-confirming {
+  border-color: rgba(240, 180, 41, 0.6);
+  background: rgba(240, 180, 41, 0.14);
+  color: #f6cc63;
+}
+
+/* The footer is its own opaque bar; the list fades where it continues below. */
+.widget-foot {
+  background: #070b11;
+}
+
+.widget-body-scroll.has-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+}
+
+/* Decision buttons split the card between them, so each is a comfortable target. */
+.widget-approval-actions .widget-btn {
+  flex: 1 1 0;
+  height: 28px;
+  font-size: 10.5px;
+}
+
+/* Three lines of the command; anything past that fades and shows in full on hover. */
+.widget-approval-command {
+  /* Three full lines plus the 6px of vertical padding. */
+  max-height: calc(3.9em + 6px);
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.widget-approval-command.is-clipped {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+}
+
+.widget-rail-label {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+/* What the user must read to decide on, or to tell agents apart, is set at
+   11px like the console; supporting lines stay at the 9px panel floor. */
+.widget-approval-actions .widget-btn {
+  font-size: 11px;
+}
+
+.widget-approval-command {
+  font-size: 11px;
+}
+
+.widget-agent-row .widget-agent-name,
+.widget-focus-name,
+.widget-pool-strip-title {
+  font-size: 11px;
+}
+
+.widget-section-head,
+.widget-foot-button {
+  font-size: 10px;
 }

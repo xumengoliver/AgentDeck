@@ -1,7 +1,7 @@
 {
   "name": "agentdeck",
   "private": true,
-  "version": "0.9.6",
+  "version": "0.10.0",
   "type": "module",
   "description": "AgentDeck — cross-platform multi-agent observability and control deck",
   "scripts": {
@@ -26,10 +26,12 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.11",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "happy-dom": "^21.0.4",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vitest": "^3.2.4"

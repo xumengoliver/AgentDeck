@@ -11,6 +11,7 @@ interface TopBarProps {
   onRefresh: () => void;
   onOpenSearch: () => void;
   onOpenNotifications: () => void;
+  onOpenSettings: () => void;
   pendingCount: number;
   workspaceAgent: Agent | null;
 }
@@ -21,6 +22,7 @@ export function TopBar({
   onRefresh,
   onOpenSearch,
   onOpenNotifications,
+  onOpenSettings,
   pendingCount,
   workspaceAgent
 }: TopBarProps) {
@@ -68,11 +70,24 @@ export function TopBar({
         </kbd>
       </button>
 
-      <div className={cn("live-pill", snapshot.demo && "is-demo")}>
-        <span className={cn("live-pill-dot", !snapshot.demo && "is-live")} />
-        <span>{snapshot.demo ? "演示数据" : "实时同步"}</span>
-        <Wifi size={12} />
-      </div>
+      {snapshot.demo ? (
+        <button
+          type="button"
+          className="live-pill is-demo is-button"
+          title="当前显示的是演示数据，点击前往设置切换"
+          onClick={onOpenSettings}
+        >
+          <span className="live-pill-dot" />
+          <span>演示数据</span>
+          <Wifi size={12} />
+        </button>
+      ) : (
+        <div className="live-pill">
+          <span className="live-pill-dot is-live" />
+          <span>实时同步</span>
+          <Wifi size={12} />
+        </div>
+      )}
 
       {snapshot.settings.readOnly && (
         <span className="readonly-pill" title="只读模式：控制与写入操作已禁用">

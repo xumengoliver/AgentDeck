@@ -10,8 +10,10 @@ import {
   FileJson2,
   Globe2,
   HardDrive,
+  KeyRound,
   Plug,
   Radio,
+  RefreshCw,
   Server,
   ShieldCheck,
   Sparkles,
@@ -25,6 +27,7 @@ import type { DashboardSnapshot, Integration } from "../types";
 import { cn, relativeTime } from "../lib/format";
 import { copyToClipboard } from "../lib/deckClient";
 import { ProviderMark } from "../components/ProviderMark";
+import { confirm } from "../components/confirm";
 
 const STATUS_COPY = {
   connected: { label: "已连接", tone: "live" },
@@ -57,6 +60,8 @@ interface IntegrationsProps {
   onUninstall: (integration: Integration) => void;
   onCopy: (message: string) => void;
   onOpenPath: (path: string) => void;
+  /** Jumps to a section of the settings page, e.g. an account pool. */
+  onOpenSettingsSection: (sectionId: string) => void;
 }
 
 export function Integrations({
@@ -64,11 +69,13 @@ export function Integrations({
   onInstall,
   onUninstall,
   onCopy,
-  onOpenPath
+  onOpenPath,
+  onOpenSettingsSection
 }: IntegrationsProps) {
   const [tab, setTab] = useState<"events" | "hooks">("events");
   const [copied, setCopied] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const readOnly = snapshot.settings.readOnly;
   const endpoint = `http://${snapshot.server.host}:${snapshot.server.port}`;
   const connected = snapshot.integrations.filter(
     (integration) => integration.status === "connected" || integration.status === "needs_setup"
@@ -91,6 +98,16 @@ export function Integrations({
     }
   };
 
+  const uninstall = async (integration: Integration) => {
+    const ok = await confirm({
+      title: `移除 ${integration.name} 的接入？`,
+      message:
+        "会把它本机的 hook 配置恢复为接入前的状态，原配置备份保留在 ~/.agentdeck/backups。之后可以随时重新接入。",
+      confirmLabel: "移除接入"
+    });
+    if (ok) onUninstall(integration);
+  };
+
   return (
     <div className="page integrations-page">
       <div className="page-heading">
@@ -111,6 +128,14 @@ export function Integrations({
           <span className="count-pill">
             <Radio size={13} /> 覆盖 {totalSessions} 个会话
           </span>
+          <button
+            type="button"
+            className="button button-ghost"
+            onClick={() => onOpenSettingsSection("settings-zcode")}
+            title="在设置里添加或切换 ZCode、DeepSeek 等 API 账号"
+          >
+            <KeyRound size={14} /> 添加 API 账号
+          </button>
         </div>
       </div>
 
@@ -158,7 +183,9 @@ export function Integrations({
       <div className="integrations-section-head">
         <div>
           <h2>Agent 适配器</h2>
-          <p>点击「接入」会自动安装 hook 配置；安装前会先备份原配置文件。</p>
+          <p>
+            带「接入」按钮的适配器会自动安装 hook 配置，安装前先备份原文件；其余适配器只读取本机的会话数据，不需要安装或移除。
+          </p>
         </div>
         <button
           type="button"
@@ -175,6 +202,8 @@ export function Integrations({
         {snapshot.integrations.map((integration) => {
           const status = STATUS_COPY[integration.status];
           const isBusy = busy === integration.id;
+          // Detected but not configured, and AgentDeck cannot write the config for it.
+          const manualSetup = integration.status === "needs_setup" && !integration.installable;
           return (
             <article key={integration.id} className={cn("integration-card", `status-${integration.status}`)}>
               <div className="integration-card-head">
@@ -218,32 +247,85 @@ export function Integrations({
                   </button>
                 ) : integration.status === "needs_setup" || integration.status === "not_installed" ? (
                   integration.installable ? (
-                    <button type="button" className="button button-primary" onClick={() => install(integration)} disabled={isBusy}>
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      onClick={() => install(integration)}
+                      disabled={isBusy || readOnly}
+                      title={readOnly ? "只读模式下不能修改接入" : undefined}
+                    >
                       {isBusy ? <span className="button-spinner" /> : <Download size={14} />}
                       {isBusy ? "接入中…" : integration.status === "needs_setup" ? "完成接入" : "安装接入"}
                     </button>
+                  ) : manualSetup ? (
+                    <a
+                      className="button button-quiet"
+                      href={integration.docsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="这个适配器不会自动写入配置，需要按文档手动完成接入"
+                    >
+                      <ExternalLink size={13} /> 需手动接入 · 查看做法
+                    </a>
                   ) : (
-                    <button type="button" className="button button-disabled" disabled>
-                      <Download size={14} /> {integration.status === "needs_setup" ? "需手动接入" : "未检测到"}
+                    <button
+                      type="button"
+                      className="button button-disabled"
+                      disabled
+                      title="没有在本机检测到这个工具；安装后重启 AgentDeck 即可"
+                    >
+                      <Download size={14} /> 未检测到
                     </button>
                   )
                 ) : integration.installable ? (
-                  <button type="button" className="button button-ghost" onClick={() => onUninstall(integration)}>
-                    <Unplug size={14} /> 移除接入
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      onClick={() => install(integration)}
+                      disabled={isBusy || readOnly}
+                      title={
+                        readOnly
+                          ? "只读模式下不能修改接入"
+                          : "重新写入 hook 配置，用于修复或升级接入"
+                      }
+                    >
+                      <RefreshCw size={13} /> 重新接入
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-ghost"
+                      onClick={() => void uninstall(integration)}
+                      disabled={isBusy || readOnly}
+                      title={readOnly ? "只读模式下不能修改接入" : undefined}
+                    >
+                      <Unplug size={14} /> 移除接入
+                    </button>
+                  </>
                 ) : (
-                  <span className="auto-listening">
+                  <span
+                    className="auto-listening"
+                    title="这个适配器只读取本机的会话数据，不安装 hook，所以没有接入或移除"
+                  >
                     <Radio size={12} /> 自动监听中
                   </span>
                 )}
-                <a
-                  className="button button-quiet"
-                  href={integration.docsUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <ExternalLink size={13} /> 文档
-                </a>
+                {/* The manual-setup link already goes to the docs. */}
+                {!manualSetup && (
+                  <a className="button button-quiet" href={integration.docsUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink size={13} /> 文档
+                  </a>
+                )}
+                {integration.id === "zcode" && (
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    onClick={() => onOpenSettingsSection("settings-zcode")}
+                    title="在设置里添加或切换 ZCode 的 API 账号"
+                  >
+                    <KeyRound size={13} /> 账号池
+                  </button>
+                )}
                 {integration.id === "generic" && (
                   <button type="button" className="button button-quiet" onClick={() => copy(endpoint, "网关地址")}>
                     <Webhook size={13} /> 复制端点

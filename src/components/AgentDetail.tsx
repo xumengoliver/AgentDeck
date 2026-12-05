@@ -20,7 +20,7 @@ import {
   Users,
   X
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import type { Agent, Approval, DeckEvent } from "../types";
 import { providerOf, STATUS } from "../lib/providers";
 import { cacheHitRate } from "../lib/format";
@@ -41,6 +41,8 @@ import { copyToClipboard } from "../lib/deckClient";
 import { ProviderMark } from "./ProviderMark";
 import { StatusBadge } from "./StatusBadge";
 import { ContextMeter, ProgressBar, QuotaBar } from "./Progress";
+import { ConfirmButton, useArmedAction, useBusyAction } from "./confirm";
+import { useDialogFocus } from "./dialogFocus";
 
 interface AgentDetailProps {
   agent: Agent;
@@ -50,8 +52,11 @@ interface AgentDetailProps {
   onClose: () => void;
   onOpenAgent: (agent: Agent) => void;
   onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
-  onResolve: (approval: Approval, decision: "approved" | "denied") => void;
+  /** Resolves to false when the gateway did not accept the decision. */
+  onResolve: (approval: Approval, decision: "approved" | "denied") => Promise<boolean> | boolean;
   onCopy: (message: string) => void;
+  /** Disables the controls that change an agent's state. */
+  readOnly?: boolean;
 }
 
 export function AgentDetail({
@@ -63,7 +68,8 @@ export function AgentDetail({
   onOpenAgent,
   onControl,
   onResolve,
-  onCopy
+  onCopy,
+  readOnly = false
 }: AgentDetailProps) {
   const meta = providerOf(agent.provider);
   const completed = agent.todos.filter((todo) => todo.status === "completed").length;
@@ -85,21 +91,36 @@ export function AgentDetail({
     .filter((event) => event.agentId === agent.id)
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
     .slice(0, 8);
-  const [confirmStop, setConfirmStop] = useState(false);
+  const drawerRef = useDialogFocus<HTMLElement>(onClose, { focusContainer: true });
+  // High-risk commands arm on the first click and only run on the second.
+  const armed = useArmedAction();
+  // One decision at a time, held briefly afterwards so a stray click cannot
+  // land on the next request that moves under the pointer.
+  const lock = useBusyAction();
 
+  const decide = useCallback(
+    (approval: Approval, decision: "approved" | "denied") => {
+      if (readOnly || lock.isBusy()) return;
+      armed.run(approval.id, decision === "approved" && approval.risk === "high", () => {
+        void lock.run(`${approval.id}:${decision}`, () => onResolve(approval, decision));
+      });
+    },
+    [readOnly, lock, armed, onResolve]
+  );
+
+  // Escape inside the drawer is handled by the focus trap; this only covers
+  // focus that escaped the drawer without landing in another dialog.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      const target = event.target as HTMLElement | null;
+      if (drawerRef.current?.contains(target)) return;
+      if (target?.closest?.('[role="dialog"], [role="alertdialog"]')) return;
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-
-  useEffect(() => {
-    if (!confirmStop) return;
-    const timer = window.setTimeout(() => setConfirmStop(false), 3_500);
-    return () => window.clearTimeout(timer);
-  }, [confirmStop]);
 
   const copy = async (value: string, label: string) => {
     await copyToClipboard(value);
@@ -109,7 +130,12 @@ export function AgentDetail({
   return (
     <div className="drawer-layer" role="dialog" aria-modal="true" aria-label={`${agent.name} 详情`}>
       <button type="button" className="drawer-scrim" aria-label="关闭" onClick={onClose} />
-      <aside className="agent-drawer" style={{ "--provider-color": meta.color } as React.CSSProperties}>
+      <aside
+        ref={drawerRef}
+        tabIndex={-1}
+        className="agent-drawer"
+        style={{ "--provider-color": meta.color } as React.CSSProperties}
+      >
         <header className="drawer-head">
           <div className="drawer-head-main">
             <ProviderMark provider={agent.provider} size={42} />
@@ -192,7 +218,14 @@ export function AgentDetail({
                 </span>
                 <span className="section-count">{pendingApprovals.length}</span>
               </div>
-              {pendingApprovals.map((approval) => (
+              {pendingApprovals.map((approval) => {
+                const approveArmed = armed.armedKey === approval.id;
+                const job = lock.job;
+                // Which of this request's decisions is in flight, if any.
+                const resolving = job?.key.startsWith(`${approval.id}:`)
+                  ? job.key.slice(approval.id.length + 1)
+                  : null;
+                return (
                 <div key={approval.id} className={cn("inline-approval", `risk-${approval.risk}`)}>
                   <div className="inline-approval-head">
                     <span className="risk-badge">{riskLabel(approval.risk)}</span>
@@ -205,20 +238,38 @@ export function AgentDetail({
                     <button
                       type="button"
                       className="button button-ghost button-small"
-                      onClick={() => onResolve(approval, "denied")}
+                      disabled={lock.busy || readOnly}
+                      title={readOnly ? "只读模式下不能处理审批" : undefined}
+                      onClick={() => decide(approval, "denied")}
                     >
-                      <X size={13} /> 拒绝
+                      {resolving === "denied" ? <Loader2 size={13} className="spin" /> : <X size={13} />} 拒绝
                     </button>
                     <button
                       type="button"
-                      className="button button-approve button-small"
-                      onClick={() => onResolve(approval, "approved")}
+                      className={cn("button button-approve button-small", approveArmed && "is-confirming")}
+                      disabled={lock.busy || readOnly}
+                      title={
+                        readOnly
+                          ? "只读模式下不能处理审批"
+                          : approveArmed
+                            ? "高风险操作：再次点击确认批准"
+                            : undefined
+                      }
+                      onClick={() => decide(approval, "approved")}
                     >
-                      <Check size={13} /> 批准执行
+                      {resolving === "approved" ? (
+                        <Loader2 size={13} className="spin" />
+                      ) : approveArmed ? (
+                        <AlertTriangle size={13} />
+                      ) : (
+                        <Check size={13} />
+                      )}
+                      {approveArmed ? "再次点击确认" : "批准执行"}
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </section>
           )}
 
@@ -447,7 +498,13 @@ export function AgentDetail({
             </button>
             {agent.status === "working" ? (
               agent.capabilities.message ? (
-                <button type="button" className="button button-ghost" onClick={() => onControl(agent, "pause")}>
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  disabled={readOnly}
+                  title={readOnly ? "只读模式下不能暂停" : undefined}
+                  onClick={() => onControl(agent, "pause")}
+                >
                   <Pause size={14} /> 暂停
                 </button>
               ) : (
@@ -457,28 +514,29 @@ export function AgentDetail({
               <button
                 type="button"
                 className="button button-ghost"
+                disabled={!agent.capabilities.message || readOnly}
+                title={
+                  !agent.capabilities.message
+                    ? "当前适配器不支持从面板恢复"
+                    : readOnly
+                      ? "只读模式下不能恢复"
+                      : undefined
+                }
                 onClick={() => onControl(agent, "resume")}
-                disabled={!agent.capabilities.message}
-                title={!agent.capabilities.message ? "当前适配器不支持从面板恢复" : undefined}
               >
                 <Play size={14} /> 恢复
               </button>
             )}
-            <button
-              type="button"
-              className={cn("button button-danger-ghost", confirmStop && "is-confirming")}
-              onClick={() => {
-                if (confirmStop) {
-                  setConfirmStop(false);
-                  onControl(agent, "stop");
-                } else {
-                  setConfirmStop(true);
-                }
-              }}
-              disabled={!agent.capabilities.stop}
+            <ConfirmButton
+              className="button button-danger-ghost"
+              disabled={!agent.capabilities.stop || readOnly}
+              title={!agent.capabilities.stop ? "当前适配器不支持停止" : readOnly ? "只读模式下不能停止" : undefined}
+              confirmTitle="再次点击确认停止"
+              confirmLabel={<><Square size={13} /> 再次点击确认</>}
+              onConfirm={() => onControl(agent, "stop")}
             >
-              <Square size={13} /> {confirmStop ? "再次点击确认" : "停止"}
-            </button>
+              <Square size={13} /> 停止
+            </ConfirmButton>
           </div>
           <span className="drawer-foot-hint">
             <ShieldAlert size={12} /> 所有操作仅在本机执行

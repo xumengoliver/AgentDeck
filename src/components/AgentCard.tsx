@@ -12,27 +12,16 @@ import {
   Users,
   Zap
 } from "lucide-react";
-import { useState } from "react";
 import type { Agent, QuotaWindow } from "../types";
 import { providerOf, STATUS } from "../lib/providers";
 import { cacheHitRate, cn, compactNumber, money, relativeTime } from "../lib/format";
 import { quotaValueText } from "../lib/quotas";
 import { ProviderMark } from "./ProviderMark";
+import { ConfirmButton } from "./confirm";
 
 function primaryQuota(quota: QuotaWindow[]): QuotaWindow | null {
   return quota.find((item) => item.kind === "session") ?? quota[0] ?? null;
 }
-
-const CALLSIGN: Record<string, string> = {
-  claude: "CL",
-  codex: "CX",
-  dsh: "DS",
-  opencode: "OC",
-  gemini: "GM",
-  zcode: "ZC",
-  cursor: "CU",
-  generic: "AG"
-};
 
 const STATUS_COLOR: Record<string, string> = {
   working: "#2f7a52",
@@ -50,7 +39,8 @@ export function AgentCard({
   onOpen,
   onOpenSubagent,
   onControl,
-  index
+  index,
+  readOnly = false
 }: {
   agent: Agent;
   subagents?: Agent[];
@@ -58,6 +48,8 @@ export function AgentCard({
   onOpenSubagent?: (agent: Agent) => void;
   onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
   index: number;
+  /** Disables the controls that change an agent's state. */
+  readOnly?: boolean;
 }) {
   const meta = providerOf(agent.provider);
   const statusMeta = STATUS[agent.status];
@@ -67,9 +59,7 @@ export function AgentCard({
   const completed = agent.todos.filter((todo) => todo.status === "completed").length;
   const inProgress = agent.todos.find((todo) => todo.status === "in_progress");
   const hasTodos = agent.todos.length > 0;
-  const [confirming, setConfirming] = useState(false);
   const live = agent.status === "working";
-  const callsign = `${CALLSIGN[agent.provider] ?? "AG"}-${String(index + 1).padStart(2, "0")}`;
   const nextStep = inProgress
     ? inProgress.text
     : !hasTodos
@@ -77,17 +67,6 @@ export function AgentCard({
       : agent.lastResult
         ? "当前任务已完成"
         : "等待任务下发";
-
-  const stop = (event: React.MouseEvent) => {
-    event.stopPropagation();
-    if (!confirming) {
-      setConfirming(true);
-      window.setTimeout(() => setConfirming(false), 3_500);
-      return;
-    }
-    setConfirming(false);
-    onControl(agent, "stop");
-  };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -114,7 +93,6 @@ export function AgentCard({
       <span className="strip-tab" aria-hidden="true" />
       <div className="strip-main">
         <header className="strip-head">
-          <span className="strip-callsign">{callsign}</span>
           <ProviderMark provider={agent.provider} size={24} />
           <span className="strip-provider">{meta.name}</span>
           <span className="strip-project">{agent.project}</span>
@@ -125,19 +103,28 @@ export function AgentCard({
           </span>
           <div className="strip-tools" onClick={(event) => event.stopPropagation()}>
             {agent.capabilities.message && agent.status === "paused" && (
-              <button type="button" className="strip-action" title="恢复" onClick={() => onControl(agent, "resume")}>
+              <button
+                type="button"
+                className="strip-action"
+                title={readOnly ? "只读模式下不能恢复" : "恢复"}
+                disabled={readOnly}
+                onClick={() => onControl(agent, "resume")}
+              >
                 <Play size={13} />
               </button>
             )}
             {agent.status === "working" && agent.capabilities.stop && (
-              <button
-                type="button"
-                className={cn("strip-action", confirming && "is-confirming")}
-                title={confirming ? "再次点击确认停止" : "停止"}
-                onClick={stop}
+              <ConfirmButton
+                className="strip-action"
+                title={readOnly ? "只读模式下不能停止" : "停止"}
+                confirmTitle="再次点击确认停止"
+                confirmLabel="确认停止"
+                confirmOverlay
+                disabled={readOnly}
+                onConfirm={() => onControl(agent, "stop")}
               >
-                {confirming ? <span className="strip-confirm">确认?</span> : <Square size={12} />}
-              </button>
+                <Square size={12} />
+              </ConfirmButton>
             )}
             {agent.status === "paused" && <Pause size={13} className="strip-paused" />}
             <button
@@ -244,7 +231,7 @@ export function AgentCard({
       {agent.status === "approval" && (
         <div className="strip-clearance">
           <ShieldAlert size={13} />
-          <span>有操作等待放行</span>
+          <span>有操作等待审批</span>
           <button
             type="button"
             onClick={(event) => {
@@ -252,7 +239,7 @@ export function AgentCard({
               onOpen(agent);
             }}
           >
-            去处理 <ChevronRight size={12} />
+            去审批 <ChevronRight size={12} />
           </button>
         </div>
       )}

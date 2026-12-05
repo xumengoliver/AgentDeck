@@ -15,6 +15,8 @@ import type { Agent, DashboardSnapshot, DeckEvent, EventKind } from "../types";
 import { providerOf } from "../lib/providers";
 import { cn, clockTime, dateTime } from "../lib/format";
 import { ProviderMark } from "../components/ProviderMark";
+import { confirm } from "../components/confirm";
+import { CLEAR_EVENTS_CONFIRM } from "../lib/confirmCopy";
 
 const KIND_META: Record<EventKind, { label: string; icon: typeof Terminal }> = {
   status: { label: "状态", icon: CircleDot },
@@ -56,7 +58,7 @@ interface ActivityProps {
 export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
   const [kind, setKind] = useState<"all" | EventKind>("all");
   const [query, setQuery] = useState("");
-  const [confirmClear, setConfirmClear] = useState(false);
+  const readOnly = snapshot.settings.readOnly;
 
   const events = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -90,6 +92,10 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
   const approvals = snapshot.events.filter((event) => event.kind === "approval").length;
   const toolEvents = counts.tool ?? 0;
 
+  const clearEvents = async () => {
+    if (await confirm(CLEAR_EVENTS_CONFIRM)) onClear();
+  };
+
   return (
     <div className="page activity-page">
       <div className="page-heading">
@@ -107,18 +113,12 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
           <span className="count-pill">{snapshot.events.length} 条事件</span>
           <button
             type="button"
-            className={cn("button button-ghost", confirmClear && "is-confirming")}
-            onClick={() => {
-              if (confirmClear) {
-                onClear();
-                setConfirmClear(false);
-              } else {
-                setConfirmClear(true);
-                window.setTimeout(() => setConfirmClear(false), 3_000);
-              }
-            }}
+            className="button button-ghost"
+            disabled={readOnly}
+            title={readOnly ? "只读模式下不能清空记录" : undefined}
+            onClick={() => void clearEvents()}
           >
-            <Eraser size={14} /> {confirmClear ? "确认清空?" : "清空活动"}
+            <Eraser size={14} /> 清空活动
           </button>
         </div>
       </div>

@@ -9,28 +9,37 @@ import {
   FolderOpen,
   History,
   Keyboard,
+  Loader2,
   ShieldAlert,
   ShieldCheck,
   Timer,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Approval, DashboardSnapshot } from "../types";
 import { providerOf } from "../lib/providers";
 import { cn, relativeTime, resetCountdown, riskLabel } from "../lib/format";
 import { ProviderMark } from "../components/ProviderMark";
+import { useArmedAction, useBusyAction } from "../components/confirm";
+
+type Decision = "approved" | "denied";
 
 interface ApprovalsProps {
   snapshot: DashboardSnapshot;
-  onResolve: (approval: Approval, decision: "approved" | "denied") => void;
+  /** Resolves to false when the gateway did not accept the decision. */
+  onResolve: (approval: Approval, decision: Decision) => Promise<boolean> | boolean;
   onOpenAgent: (agentId: string) => void;
   focusId?: string | null;
+  /** Called once `focusId` has been applied, so the caller can clear it. */
+  onFocusConsumed?: () => void;
+  /** True while a drawer or palette is open, so A/D cannot act behind it. */
+  shortcutsBlocked?: boolean;
 }
 
 const RISK_COPY = {
   low: {
     title: "低风险操作",
-    body: "该操作在项目目录内执行，影响范围有限。确认路径正确即可放行。"
+    body: "该操作在项目目录内执行，影响范围有限。确认路径正确即可批准。"
   },
   medium: {
     title: "中风险操作",
@@ -42,11 +51,25 @@ const RISK_COPY = {
   }
 };
 
-export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: ApprovalsProps) {
+export function Approvals({
+  snapshot,
+  onResolve,
+  onOpenAgent,
+  focusId,
+  onFocusConsumed,
+  shortcutsBlocked = false
+}: ApprovalsProps) {
+  const readOnly = snapshot.settings.readOnly;
   const pending = snapshot.approvals.filter((approval) => approval.status === "pending");
   const history = snapshot.approvals.filter((approval) => approval.status !== "pending");
   const [selectedId, setSelectedId] = useState<string | null>(pending[0]?.id ?? null);
   const [tab, setTab] = useState<"pending" | "history">("pending");
+  const listRef = useRef<HTMLDivElement>(null);
+  // High-risk commands arm on the first click and only run on the second.
+  const armed = useArmedAction();
+  // One decision at a time, held briefly afterwards so a stray extra click
+  // cannot land on the request that just moved under the pointer.
+  const lock = useBusyAction();
 
   const list = tab === "pending" ? pending : history;
   const selected = useMemo(
@@ -54,15 +77,19 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
     [list, selectedId]
   );
 
+  // A request opened from elsewhere (bell, overview) is focused once. Afterwards
+  // the selection is the user's: snapshots keep arriving, and none of them may
+  // pull the view back to that request.
   useEffect(() => {
-    if (focusId) {
-      const match = snapshot.approvals.find((approval) => approval.id === focusId);
-      if (match) {
-        setTab(match.status === "pending" ? "pending" : "history");
-        setSelectedId(match.id);
-      }
+    if (!focusId) return;
+    const match = snapshot.approvals.find((approval) => approval.id === focusId);
+    if (match) {
+      setTab(match.status === "pending" ? "pending" : "history");
+      setSelectedId(match.id);
     }
-  }, [focusId, snapshot.approvals]);
+    onFocusConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId]);
 
   useEffect(() => {
     if (list.length === 0) {
@@ -74,34 +101,76 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
     }
   }, [list, selectedId]);
 
-  const approve = (approval: Approval) => {
-    const next = pending.find((item) => item.id !== approval.id);
-    onResolve(approval, "approved");
-    if (next) setSelectedId(next.id);
-  };
-  const deny = (approval: Approval) => {
-    const next = pending.find((item) => item.id !== approval.id);
-    onResolve(approval, "denied");
-    if (next) setSelectedId(next.id);
-  };
+  // An armed high-risk confirm never carries over to another request. Only the
+  // selection and the stable reset function belong in the dependencies: the
+  // hook's value also changes when it arms, which would disarm it at once.
+  const resetArmed = armed.reset;
+  useEffect(() => {
+    resetArmed();
+  }, [selectedId, resetArmed]);
+
+  // Keep a request selected from the keyboard inside the visible part of the list.
+  useEffect(() => {
+    const container = listRef.current;
+    if (!container) return;
+    const item = Array.from(container.querySelectorAll<HTMLElement>("[data-approval-id]")).find(
+      (node) => node.dataset.approvalId === selectedId
+    );
+    if (!item) return;
+    const box = container.getBoundingClientRect();
+    const rect = item.getBoundingClientRect();
+    if (rect.top < box.top) container.scrollTop += rect.top - box.top;
+    else if (rect.bottom > box.bottom) container.scrollTop += rect.bottom - box.bottom;
+  }, [selectedId]);
+
+  const decide = useCallback(
+    (approval: Approval, decision: Decision) => {
+      if (readOnly || lock.isBusy()) return;
+      armed.run(approval.id, decision === "approved" && approval.risk === "high", () => {
+        const next = pending.find((item) => item.id !== approval.id);
+        if (next) setSelectedId(next.id);
+        void lock.run(decision, async () => {
+          const accepted = (await onResolve(approval, decision)) !== false;
+          // A request the gateway did not resolve is still queued: go back to it.
+          if (!accepted) setSelectedId(approval.id);
+        });
+      });
+    },
+    [readOnly, lock, armed, pending, onResolve]
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (shortcutsBlocked) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+      ) {
+        return;
+      }
+
+      // Browsing is harmless, so it stays available while a decision settles.
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (list.length === 0) return;
+        event.preventDefault();
+        const index = list.findIndex((item) => item.id === selected?.id);
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setSelectedId(list[(index + step + list.length) % list.length].id);
+        return;
+      }
+
+      if (event.repeat || readOnly || lock.isBusy()) return;
       if (!selected || selected.status !== "pending" || tab !== "pending") return;
-      const target = event.target as HTMLElement;
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
-      if (event.key.toLowerCase() === "a") {
-        event.preventDefault();
-        approve(selected);
-      }
-      if (event.key.toLowerCase() === "d") {
-        event.preventDefault();
-        deny(selected);
-      }
+      const key = event.key.toLowerCase();
+      if (key !== "a" && key !== "d") return;
+      event.preventDefault();
+      decide(selected, key === "a" ? "approved" : "denied");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [selected, tab, list, shortcutsBlocked, readOnly, lock, decide]);
 
   const highRisk = pending.filter((approval) => approval.risk === "high").length;
   const oldest = pending.length
@@ -112,6 +181,11 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
   const agent = selected ? snapshot.agents.find((item) => item.id === selected.agentId) : null;
   const selectedMeta = selected ? providerOf(selected.provider) : null;
   const riskCopy = selected ? RISK_COPY[selected.risk] : null;
+  const job = lock.job;
+  const approveArmed = armed.armedKey === selected?.id;
+  // After a decision the buttons spell out what happened until the lock releases.
+  const decided = (decision: Decision) =>
+    job?.key === decision && (!job.settling || job.value !== false);
 
   return (
     <div className="page approvals-page">
@@ -119,7 +193,7 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
-            人工闸门
+            敏感操作确认
           </div>
           <h1 className="page-title">
             审批<span className="title-slash">/</span>
@@ -170,9 +244,17 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
           </span>
           <div>
             <span>快捷操作</span>
-            <strong className="shortcut-value">
-              <kbd>A</kbd> 批准 <kbd>D</kbd> 拒绝
-            </strong>
+            {readOnly ? (
+              <strong className="shortcut-value">只读模式下不可用</strong>
+            ) : (
+              <strong
+                className="shortcut-value"
+                title="用方向键切换请求；高风险请求按两次 A 才会批准"
+              >
+                <kbd>A</kbd> 批准 <kbd>D</kbd> 拒绝 <kbd>↑</kbd>
+                <kbd>↓</kbd> 切换
+              </strong>
+            )}
           </div>
         </div>
       </div>
@@ -195,7 +277,7 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
               已处理 <span>{history.length}</span>
             </button>
           </div>
-          <div className="approval-list">
+          <div className="approval-list" ref={listRef}>
             {list.map((approval) => {
               const itemAgent = snapshot.agents.find((candidate) => candidate.id === approval.agentId);
               const meta = providerOf(approval.provider);
@@ -203,6 +285,7 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
                 <button
                   key={approval.id}
                   type="button"
+                  data-approval-id={approval.id}
                   className={cn("approval-list-item", selected?.id === approval.id && "is-active", `risk-${approval.risk}`)}
                   onClick={() => setSelectedId(approval.id)}
                 >
@@ -324,14 +407,74 @@ export function Approvals({ snapshot, onResolve, onOpenAgent, focusId }: Approva
                 <div className="approval-actions">
                   <div className="approval-action-hint">
                     <ShieldAlert size={13} />
-                    <span>决定将直接回传给 Agent；拒绝会让会话暂停或改用其它方案。</span>
+                    <span>
+                      {readOnly
+                        ? "只读模式已开启：这里只能查看，不能批准或拒绝。可在“设置 → 通用”里关闭。"
+                        : selected.risk === "high"
+                          ? "高风险操作需要点击两次确认。决定将直接回传给 Agent。"
+                          : "决定将直接回传给 Agent；拒绝会让会话暂停或改用其它方案。"}
+                    </span>
                   </div>
                   <div className="approval-action-buttons">
-                    <button type="button" className="button button-ghost danger-text" onClick={() => deny(selected)}>
-                      <X size={15} /> 拒绝 <kbd>D</kbd>
+                    <button
+                      type="button"
+                      className="button button-ghost danger-text"
+                      disabled={job !== null || readOnly}
+                      title={readOnly ? "只读模式下不能处理审批" : undefined}
+                      onClick={() => decide(selected, "denied")}
+                    >
+                      {decided("denied") ? (
+                        job?.settling ? (
+                          <>
+                            <X size={15} /> 已拒绝
+                          </>
+                        ) : (
+                          <>
+                            <Loader2 size={15} className="spin" /> 提交中…
+                          </>
+                        )
+                      ) : (
+                        <>
+                          <X size={15} /> 拒绝{!readOnly && <kbd>D</kbd>}
+                        </>
+                      )}
                     </button>
-                    <button type="button" className="button button-approve" onClick={() => approve(selected)}>
-                      <Check size={15} /> 批准并继续 <kbd>A</kbd>
+                    <button
+                      type="button"
+                      className={cn(
+                        "button button-approve",
+                        approveArmed && "is-confirming",
+                        decided("approved") && "is-done"
+                      )}
+                      disabled={job !== null || readOnly}
+                      title={
+                        readOnly
+                          ? "只读模式下不能处理审批"
+                          : approveArmed
+                            ? "高风险操作：再次点击确认批准"
+                            : undefined
+                      }
+                      onClick={() => decide(selected, "approved")}
+                    >
+                      {decided("approved") ? (
+                        job?.settling ? (
+                          <>
+                            <CheckCircle2 size={15} /> 已批准
+                          </>
+                        ) : (
+                          <>
+                            <Loader2 size={15} className="spin" /> 提交中…
+                          </>
+                        )
+                      ) : approveArmed ? (
+                        <>
+                          <AlertTriangle size={15} /> 再次点击确认批准
+                        </>
+                      ) : (
+                        <>
+                          <Check size={15} /> 批准并继续{!readOnly && <kbd>A</kbd>}
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>

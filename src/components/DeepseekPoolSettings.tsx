@@ -20,6 +20,7 @@ import type {
 } from "../types";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { cn } from "../lib/format";
+import { confirm } from "./confirm";
 import "./DeepseekPoolSettings.css";
 
 interface Props {
@@ -166,8 +167,12 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
   };
 
   const remove = async (account: DeepseekAccountView) => {
-    if (!window.confirm(`删除 DeepSeek 账号「${account.label}」？`)) return;
-    await act(() => deck.deleteDeepseekAccount(account.id));
+    const ok = await confirm({
+      title: `删除 DeepSeek 账号「${account.label}」？`,
+      message: "只从本机的账号池移除这条记录；之后要再用需要重新填写 Key。",
+      confirmLabel: "删除"
+    });
+    if (ok) await act(() => deck.deleteDeepseekAccount(account.id));
   };
 
   const copy = async (value: string, label: string) => {
@@ -332,8 +337,9 @@ export function DeepseekPoolSettings({ pool, onRefresh, onToast }: Props) {
             </label>
           </div>
           <div className="ds-editor-actions">
+            {!editing.label.trim() && <span className="field-hint">填写账号名称后才能保存</span>}
             <button type="button" className="button button-quiet" onClick={() => setEditing(null)}>取消</button>
-            <button type="button" className="button button-primary" onClick={() => void save()} disabled={busy || !editing.label.trim()}>
+            <button type="button" className="button button-primary" onClick={() => void save()} disabled={busy || !editing.label.trim()} title={!editing.label.trim() ? "请先填写账号名称" : undefined}>
               保存账号
             </button>
           </div>

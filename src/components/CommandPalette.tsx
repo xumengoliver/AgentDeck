@@ -17,6 +17,7 @@ import { providerOf } from "../lib/providers";
 import { cn, relativeTime } from "../lib/format";
 import { ProviderMark } from "./ProviderMark";
 import { StatusBadge } from "./StatusBadge";
+import { useDialogFocus } from "./dialogFocus";
 
 interface CommandPaletteProps {
   open: boolean;
@@ -32,12 +33,13 @@ type Option =
   | { type: "nav"; id: string; view: ViewId; label: string; icon: typeof LayoutDashboard }
   | { type: "action"; id: string; label: string; icon: typeof LayoutDashboard; action: () => void };
 
+// Labels match the sidebar so a name seen in one place is found in the other.
 const NAV_OPTIONS: Array<{ view: ViewId; label: string; icon: typeof LayoutDashboard }> = [
   { view: "overview", label: "指挥中心", icon: LayoutDashboard },
-  { view: "sessions", label: "全部会话", icon: MessagesSquare },
-  { view: "approvals", label: "审批队列", icon: ShieldCheck },
-  { view: "activity", label: "活动事件流", icon: Radio },
-  { view: "integrations", label: "接入管理", icon: Plug },
+  { view: "sessions", label: "会话", icon: MessagesSquare },
+  { view: "approvals", label: "审批", icon: ShieldCheck },
+  { view: "activity", label: "活动", icon: Radio },
+  { view: "integrations", label: "接入", icon: Plug },
   { view: "settings", label: "设置", icon: Settings2 }
 ];
 
@@ -52,13 +54,12 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const paletteRef = useDialogFocus<HTMLDivElement>(onClose, { initialFocus: inputRef, open });
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setSelected(0);
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 30);
-    return () => window.clearTimeout(timer);
   }, [open]);
 
   const options = useMemo<Option[]>(() => {
@@ -208,7 +209,7 @@ export function CommandPalette({
   return (
     <div className="palette-layer" role="dialog" aria-modal="true" aria-label="全局搜索">
       <button type="button" className="palette-scrim" onClick={onClose} aria-label="关闭搜索" />
-      <div className="palette">
+      <div ref={paletteRef} tabIndex={-1} className="palette">
         <div className="palette-input-row">
           <Search size={17} />
           <input

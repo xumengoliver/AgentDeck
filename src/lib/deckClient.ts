@@ -53,9 +53,16 @@ class DeckClient {
   private timer: number | null = null;
   private tick = 0;
   private initialized = false;
+  private unlistenLive: (() => void) | null = null;
+  private liveStart: Promise<void> | null = null;
 
   get isDemo(): boolean {
     return this.demo;
+  }
+
+  /** Only the desktop app can leave demo mode; a browser has no real data source. */
+  get canToggleDemo(): boolean {
+    return isTauriRuntime();
   }
 
   async getSnapshot(): Promise<DashboardSnapshot> {
@@ -96,17 +103,42 @@ class DeckClient {
         window.clearInterval(timer);
       };
     }
-    if (!this.demo) {
+    if (!this.demo) await this.startLiveEvents();
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** Desktop pushes full snapshots; one shared subscription fans out to every listener. */
+  private async startLiveEvents(): Promise<void> {
+    if (this.unlistenLive || this.demo || this.httpLive) return;
+    if (this.liveStart) return this.liveStart;
+    this.liveStart = (async () => {
       const { listen } = await import("@tauri-apps/api/event");
-      const unlisten = await listen<DashboardSnapshot>("deck://snapshot", (event) => {
-        listener({ ...event.payload, demo: false, settings: { ...event.payload.settings, demoMode: false } });
+      this.unlistenLive = await listen<DashboardSnapshot>("deck://snapshot", (event) => {
+        const snapshot = {
+          ...event.payload,
+          demo: false,
+          settings: { ...event.payload.settings, demoMode: false }
+        };
+        this.listeners.forEach((listener) => listener(snapshot));
       });
-      return () => {
-        this.listeners.delete(listener);
-        unlisten();
-      };
+    })();
+    try {
+      await this.liveStart;
+    } finally {
+      this.liveStart = null;
     }
-    return () => this.listeners.delete(listener);
+  }
+
+  private stopLiveEvents(): void {
+    this.unlistenLive?.();
+    this.unlistenLive = null;
+  }
+
+  private stopDemoLoop(): void {
+    if (this.timer != null) window.clearInterval(this.timer);
+    this.timer = null;
   }
 
   private emit(): void {
@@ -149,19 +181,27 @@ class DeckClient {
     }, 9_000);
   }
 
-  setDemoMode(enabled: boolean): void {
-    this.demo = enabled || !isTauriRuntime();
+  /** Switches the data source and pushes the first snapshot of the new mode. */
+  async setDemoMode(enabled: boolean): Promise<ControlResult> {
+    const next = enabled || !isTauriRuntime();
+    this.demo = next;
     this.httpLive = false;
     try {
-      window.localStorage.setItem(DEMO_KEY, enabled ? "1" : "0");
+      window.localStorage.setItem(DEMO_KEY, next ? "1" : "0");
     } catch {
       /* storage may be unavailable */
     }
-    if (this.demo) {
+    if (next) {
+      this.stopLiveEvents();
       this.state = clone(demoSnapshot);
       this.startDemoLoop();
-      this.emit();
+    } else {
+      this.stopDemoLoop();
+      await this.startLiveEvents();
     }
+    const snapshot = await this.getSnapshot();
+    this.listeners.forEach((listener) => listener(snapshot));
+    return { ok: true, message: next ? "已切换到演示模式" : "已切换到实时数据" };
   }
 
   async refresh(): Promise<DashboardSnapshot> {
@@ -273,7 +313,7 @@ class DeckClient {
       this.emit();
       return {
         ok: true,
-        message: decision.decision === "approved" ? "已放行，Agent 将继续执行" : "已拒绝该操作"
+        message: decision.decision === "approved" ? "已批准，Agent 将继续执行" : "已拒绝该操作"
       };
     }
     const { invoke } = await import("@tauri-apps/api/core");

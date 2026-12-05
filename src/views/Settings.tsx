@@ -17,31 +17,51 @@ import {
   Sparkles,
   Volume2
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DashboardSnapshot, DeckSettings, UpdateInfo } from "../types";
 import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
+import { CLEAR_EVENTS_CONFIRM } from "../lib/confirmCopy";
+import { confirm } from "../components/confirm";
 import { ZcodePoolSettings } from "../components/ZcodePoolSettings";
 import { DeepseekPoolSettings } from "../components/DeepseekPoolSettings";
 import { ProviderPoolsSettings } from "../components/ProviderPoolsSettings";
 import { GithubSyncSettings } from "../components/GithubSyncSettings";
 import { ModelConfigEntry } from "../components/ModelConfigEntry";
 
+/** In-page index of the settings page; each id sits on the matching card. */
+const SECTIONS = [
+  { id: "settings-general", label: "通用" },
+  { id: "settings-approval", label: "监控与审批" },
+  { id: "settings-sync", label: "GitHub 同步" },
+  { id: "settings-zcode", label: "ZCode 账号池" },
+  { id: "settings-deepseek", label: "DeepSeek 账号池" },
+  { id: "settings-provider-pools", label: "其他 API 账号池" },
+  { id: "settings-notifications", label: "通知" },
+  { id: "settings-models", label: "模型配置" }
+];
+
 function Toggle({
   checked,
   onChange,
-  disabled = false
+  disabled = false,
+  "aria-label": label,
+  "aria-labelledby": labelledBy
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
 }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
+      aria-labelledby={labelledBy}
       className={cn("toggle", checked && "is-on")}
       disabled={disabled}
       onClick={() => onChange(!checked)}
@@ -52,26 +72,37 @@ function Toggle({
 }
 
 function SettingRow({
+  id,
   icon,
   title,
   description,
   children
 }: {
+  id?: string;
   icon?: React.ReactNode;
   title: string;
   description: string;
   children: React.ReactNode;
 }) {
+  const titleId = useId();
   return (
-    <div className="setting-row">
+    <div className="setting-row" id={id} role="group" aria-labelledby={titleId}>
       <div className="setting-copy">
         {icon && <span className="setting-icon">{icon}</span>}
         <div>
-          <span className="setting-title">{title}</span>
+          <span className="setting-title" id={titleId}>
+            {title}
+          </span>
           <p className="setting-description">{description}</p>
         </div>
       </div>
-      <div className="setting-control">{children}</div>
+      {/* A lone control takes the row title as its name; a group of controls is
+          announced through the row itself. */}
+      <div className="setting-control">
+        {isValidElement<{ "aria-labelledby"?: string }>(children)
+          ? cloneElement(children, { "aria-labelledby": titleId })
+          : children}
+      </div>
     </div>
   );
 }
@@ -83,6 +114,9 @@ interface SettingsProps {
   onClearEvents: () => void;
   onToast: (message: string) => void;
   onRefresh: () => Promise<void>;
+  /** Section to scroll to when the page opens, e.g. from a link elsewhere. */
+  anchor?: string | null;
+  onAnchorConsumed?: () => void;
 }
 
 export function Settings({
@@ -91,9 +125,12 @@ export function Settings({
   onOpenPath,
   onClearEvents,
   onToast,
-  onRefresh
+  onRefresh,
+  anchor,
+  onAnchorConsumed
 }: SettingsProps) {
   const workspaceAgent = primaryWorkspaceAgent(snapshot.agents);
+  const readOnly = snapshot.settings.readOnly;
   const [form, setForm] = useState<DeckSettings>({ ...snapshot.settings, demoMode: snapshot.demo });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -101,6 +138,66 @@ export function Settings({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [widgetBusy, setWidgetBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [activeSection, setActiveSection] = useState(SECTIONS[0].id);
+  const headingRef = useRef<HTMLDivElement>(null);
+
+  // Anchors and the sticky index clear the heading by its real height, which
+  // grows when the title and its actions stack on a narrow window.
+  useLayoutEffect(() => {
+    const heading = headingRef.current;
+    const page = heading?.closest<HTMLElement>(".settings-page");
+    if (!heading || !page) return;
+    const sync = () =>
+      page.style.setProperty("--settings-heading", `${Math.round(heading.getBoundingClientRect().height)}px`);
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, []);
+
+  // Highlight the section currently under the sticky page heading.
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const targets = SECTIONS.map((section) => document.getElementById(section.id)).filter(
+      (node): node is HTMLElement => node !== null
+    );
+    const intersecting = new Set<string>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) intersecting.add(entry.target.id);
+          else intersecting.delete(entry.target.id);
+        }
+        const current = SECTIONS.find((section) => intersecting.has(section.id));
+        if (current) setActiveSection(current.id);
+      },
+      { root: document.querySelector(".main-scroll"), rootMargin: "-170px 0px -65% 0px" }
+    );
+    targets.forEach((target) => observer.observe(target));
+    return () => observer.disconnect();
+  }, []);
+
+  const jumpTo = (id: string, smooth = true) => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const target = document.getElementById(id);
+    target?.scrollIntoView({ behavior: smooth && !reduceMotion ? "smooth" : "auto", block: "start" });
+    // A short flash marks the landing spot when the jump was triggered from elsewhere.
+    if (!target || reduceMotion) return;
+    target.classList.remove("is-anchor-flash");
+    void target.offsetWidth;
+    target.classList.add("is-anchor-flash");
+    window.setTimeout(() => target.classList.remove("is-anchor-flash"), 1600);
+  };
+
+  // A link from another page lands directly on its section.
+  useEffect(() => {
+    if (!anchor) return;
+    jumpTo(anchor, false);
+    onAnchorConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor]);
 
   const checkForUpdate = async (announce: boolean) => {
     setCheckingUpdate(true);
@@ -185,9 +282,35 @@ export function Settings({
     onToast("已复制数据目录路径");
   };
 
+  const toggleDemo = async (enabled: boolean) => {
+    setDemoBusy(true);
+    try {
+      const result = await deck.setDemoMode(enabled);
+      onToast(result.message);
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  // Desktop-only panels: report the outcome either way and never throw unhandled.
+  const openDesktopPanel = async (action: () => Promise<{ ok: boolean; message: string }>) => {
+    try {
+      const result = await action();
+      onToast(result.message);
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const clearEvents = async () => {
+    if (await confirm(CLEAR_EVENTS_CONFIRM)) onClearEvents();
+  };
+
   return (
     <div className="page settings-page">
-      <div className="page-heading">
+      <div className="page-heading" ref={headingRef}>
         <div>
           <div className="eyebrow">
             <span className="eyebrow-pulse" />
@@ -209,7 +332,7 @@ export function Settings({
 
       <div className="settings-layout">
         <div className="settings-main">
-          <section className="settings-card">
+          <section className="settings-card" id="settings-general">
             <div className="settings-card-head">
               <span className="settings-card-icon">
                 <Monitor size={16} />
@@ -221,7 +344,7 @@ export function Settings({
             </div>
             <SettingRow
               title="只读模式"
-              description="只查看本机 Agent 数据；禁止停止/恢复、审批、修改账号池、安装接入与清空记录。"
+              description="只查看本机 Agent 数据；禁止停止/恢复、审批、修改账号池与 GitHub 同步、安装接入与清空记录。"
             >
               <Toggle
                 checked={form.readOnly}
@@ -253,9 +376,24 @@ export function Settings({
             >
               <span className="setting-soon">内存模式</span>
             </SettingRow>
+            <SettingRow
+              id="setting-demo-mode"
+              title="演示模式"
+              description={
+                deck.canToggleDemo
+                  ? "用内置的示例数据预览界面，不读取也不影响本机的真实会话。"
+                  : "浏览器预览固定使用演示数据；在桌面版里可以在这里切换回真实数据。"
+              }
+            >
+              <Toggle
+                checked={snapshot.demo}
+                disabled={!deck.canToggleDemo || demoBusy}
+                onChange={(checked) => void toggleDemo(checked)}
+              />
+            </SettingRow>
           </section>
 
-          <section className="settings-card">
+          <section className="settings-card" id="settings-approval">
             <div className="settings-card-head">
               <span className="settings-card-icon">
                 <ShieldCheck size={16} />
@@ -275,7 +413,7 @@ export function Settings({
                 },
                 {
                   id: "auto" as const,
-                  title: "自动放行",
+                  title: "自动批准",
                   description: "仅记录不拦截，适合低风险或受信任的项目。",
                   badge: ""
                 },
@@ -313,6 +451,7 @@ export function Settings({
                 <span>127.0.0.1:</span>
                 <input
                   type="number"
+                  aria-label="本地网关端口"
                   value={form.port}
                   min={1024}
                   max={65535}
@@ -322,30 +461,36 @@ export function Settings({
             </SettingRow>
           </section>
 
-          <GithubSyncSettings
-            sync={snapshot.sync}
-            onToast={onToast}
-          />
+          {/* Read-only mode disables every sync and account-pool control at once. */}
+          <fieldset className="settings-lock-fieldset" id="settings-sync" disabled={readOnly}>
+            <GithubSyncSettings sync={snapshot.sync} onToast={onToast} />
+          </fieldset>
 
-          <ZcodePoolSettings
-            pool={snapshot.zcodePool}
-            onRefresh={onRefresh}
-            onToast={onToast}
-          />
+          <fieldset className="settings-lock-fieldset" id="settings-zcode" disabled={readOnly}>
+            <ZcodePoolSettings
+              pool={snapshot.zcodePool}
+              onRefresh={onRefresh}
+              onToast={onToast}
+            />
+          </fieldset>
 
-          <DeepseekPoolSettings
-            pool={snapshot.deepseekPool}
-            onRefresh={onRefresh}
-            onToast={onToast}
-          />
+          <fieldset className="settings-lock-fieldset" id="settings-deepseek" disabled={readOnly}>
+            <DeepseekPoolSettings
+              pool={snapshot.deepseekPool}
+              onRefresh={onRefresh}
+              onToast={onToast}
+            />
+          </fieldset>
 
-          <ProviderPoolsSettings
-            pool={snapshot.providerPools}
-            onRefresh={onRefresh}
-            onToast={onToast}
-          />
+          <fieldset className="settings-lock-fieldset" id="settings-provider-pools" disabled={readOnly}>
+            <ProviderPoolsSettings
+              pool={snapshot.providerPools}
+              onRefresh={onRefresh}
+              onToast={onToast}
+            />
+          </fieldset>
 
-          <section className="settings-card">
+          <section className="settings-card" id="settings-notifications">
             <div className="settings-card-head">
               <span className="settings-card-icon">
                 <Bell size={16} />
@@ -393,14 +538,30 @@ export function Settings({
               description="事件到达时的轻提示音，与系统通知一同规划。"
             >
               <span className="setting-soon">规划中</span>
-              <Toggle checked={false} onChange={() => undefined} disabled />
+              <Toggle aria-label="提示音" checked={false} onChange={() => undefined} disabled />
             </SettingRow>
           </section>
 
-          <ModelConfigEntry />
+          <div id="settings-models">
+            <ModelConfigEntry />
+          </div>
         </div>
 
         <aside className="settings-side">
+          <nav className="settings-jump" aria-label="设置分区">
+            <span className="settings-jump-label">跳转到</span>
+            {SECTIONS.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                className={cn("settings-jump-item", activeSection === section.id && "is-active")}
+                aria-current={activeSection === section.id ? "true" : undefined}
+                onClick={() => jumpTo(section.id)}
+              >
+                {section.label}
+              </button>
+            ))}
+          </nav>
           <section className="settings-card compact">
             <div className="settings-card-head">
               <span className="settings-card-icon">
@@ -444,16 +605,30 @@ export function Settings({
               )}
             </div>
             <div className="settings-side-actions">
-              <button type="button" className="button button-ghost full" onClick={() => void deck.openWidget()}>
+              <button
+                type="button"
+                className="button button-ghost full"
+                onClick={() => void openDesktopPanel(() => deck.openWidget())}
+              >
                 <PanelRight size={14} /> 打开悬浮小组件
               </button>
-              <button type="button" className="button button-ghost full" onClick={() => void deck.openQuotaWidget()}>
+              <button
+                type="button"
+                className="button button-ghost full"
+                onClick={() => void openDesktopPanel(() => deck.openQuotaWidget())}
+              >
                 <Timer size={14} /> 打开限额监控
               </button>
               <button type="button" className="button button-ghost full" onClick={() => onOpenPath("~/.agentdeck")}>
                 <FolderOpen size={14} /> 打开数据目录
               </button>
-              <button type="button" className="button button-ghost full danger-text" onClick={onClearEvents}>
+              <button
+                type="button"
+                className="button button-ghost full danger-text"
+                disabled={readOnly}
+                title={readOnly ? "只读模式下不能清空记录" : undefined}
+                onClick={() => void clearEvents()}
+              >
                 <RotateCcw size={14} /> 清空活动记录
               </button>
             </div>
@@ -479,14 +654,22 @@ export function Settings({
                 <kbd>Esc</kbd>
               </div>
               <div>
-                <span>批准选中请求</span>
+                <span>批准选中的请求</span>
                 <kbd>A</kbd>
               </div>
               <div>
-                <span>拒绝选中请求</span>
+                <span>拒绝选中的请求</span>
                 <kbd>D</kbd>
               </div>
+              <div>
+                <span>切换审批请求</span>
+                <span className="shortcut-keys">
+                  <kbd>↑</kbd>
+                  <kbd>↓</kbd>
+                </span>
+              </div>
             </div>
+            <p className="shortcut-note">高风险请求要按两次 A 才会批准，和按钮的两次点击一致。</p>
           </section>
 
           <section className="settings-card compact about-card">

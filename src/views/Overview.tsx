@@ -36,6 +36,8 @@ interface OverviewProps {
   onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
   onNavigate: (view: ViewId) => void;
   onOpenApproval: (approval: Approval) => void;
+  /** Lands on the demo-mode switch in the settings page. */
+  onOpenDemoSetting: () => void;
 }
 
 export function Overview({
@@ -45,7 +47,8 @@ export function Overview({
   onOpenAgent,
   onControl,
   onNavigate,
-  onOpenApproval
+  onOpenApproval,
+  onOpenDemoSetting
 }: OverviewProps) {
   const [filter, setFilter] = useState<QuickFilter>("all");
   const active = snapshot.agents.filter((agent) => agent.status === "working" || agent.status === "approval");
@@ -87,6 +90,7 @@ export function Overview({
     0
   );
   const subagentCount = countSubagents(snapshot.agents);
+  const hasIntegration = snapshot.integrations.some((item) => item.status === "connected");
 
   const quotaAgents = snapshot.agents
     .filter((agent) => agent.quota.length > 0)
@@ -116,17 +120,29 @@ export function Overview({
         </div>
         <div className="page-heading-actions">
           {snapshot.demo && (
-            <span className="demo-flag">
+            <button
+              type="button"
+              className="demo-flag is-button"
+              title="当前显示的是演示数据，点击前往设置切换"
+              onClick={onOpenDemoSetting}
+            >
               <span />演示模式
-            </span>
+            </button>
           )}
-          <button type="button" className="button button-ghost" onClick={() => onNavigate("integrations")}>
-            <Filter size={14} />
-            管理接入
-          </button>
-          <button type="button" className="button button-primary" onClick={() => onNavigate("integrations")}>
-            <Plus size={15} />
-            接入 Agent
+          <button
+            type="button"
+            className={cn("button", hasIntegration ? "button-ghost" : "button-primary")}
+            onClick={() => onNavigate("integrations")}
+          >
+            {hasIntegration ? (
+              <>
+                <Filter size={14} /> 管理接入
+              </>
+            ) : (
+              <>
+                <Plus size={15} /> 接入 Agent
+              </>
+            )}
           </button>
         </div>
       </div>
@@ -134,9 +150,9 @@ export function Overview({
       <section className="deck-board">
         <div className="deck-board-main">
           <div className="deck-board-head">
-            <span className="deck-board-id">DECK / 01</span>
+            <span className="deck-board-id">总览</span>
             <span className="deck-board-state">
-              <i /> 本地实时 · SCAN 3s
+              <i /> 本地数据 · 每 3 秒刷新
             </span>
           </div>
           <div className="deck-readiness-row">
@@ -147,10 +163,10 @@ export function Overview({
             <div className="deck-readiness-copy">
               <h2>
                 {pending.length
-                  ? `${pending.length} 项等待放行`
+                  ? `${pending.length} 项等待审批`
                   : errors.length
-                    ? `${errors.length} 个作业异常`
-                    : "全部作业在跑道内"}
+                    ? `${errors.length} 个 Agent 异常`
+                    : "所有 Agent 运行正常"}
               </h2>
               <p>
                 {workingCount} 个执行中 · {subagentCount} 个子智能体 · {totalTodos} 项任务
@@ -189,15 +205,15 @@ export function Overview({
               <small>{snapshot.agents.length} 个会话在册</small>
             </div>
             <div className="deck-metric">
-              <span>待放行 / 异常</span>
+              <span>待审批 / 异常</span>
               <strong>{pending.length}<em> / {errors.length}</em></strong>
-              <small>{errors.length ? "需要人工介入" : "队列在有效期内"}</small>
+              <small>{errors.length ? "需要人工介入" : "没有待处理的审批"}</small>
             </div>
           </div>
         </div>
         <aside className="deck-board-side">
           <div className="deck-side-head">
-            <span className="deck-side-label">优先级 / NEXT</span>
+            <span className="deck-side-label">优先处理</span>
             {pending[0] && <span className={`deck-risk is-${pending[0].risk}`}>{pending[0].risk === "high" ? "高风险" : pending[0].risk === "medium" ? "中风险" : "低风险"}</span>}
           </div>
           {pending[0] ? (
@@ -207,20 +223,20 @@ export function Overview({
               <p>
                 {pending[0].cwd.split("/").filter(Boolean).pop() ?? "unknown"} · {relativeTime(pending[0].createdAt)}
               </p>
-              <button type="button" className="deck-clearance-button" onClick={() => onNavigate("approvals")}>
-                进入放行队列 <ArrowUpRight size={14} />
+              <button type="button" className="deck-clearance-button" onClick={() => onOpenApproval(pending[0])}>
+                去审批 <ArrowUpRight size={14} />
               </button>
             </>
           ) : (
             <div className="deck-clear">
               <CheckCircle2 size={18} />
-              <strong>当前无待放行操作</strong>
+              <strong>当前没有待审批的操作</strong>
               <span>所有 Agent 都在自主执行。</span>
             </div>
           )}
           <div className="deck-side-foot">
-            <span>GATEWAY 127.0.0.1:{snapshot.server.port}</span>
-            <span>{snapshot.demo ? "DEMO" : "LIVE"}</span>
+            <span>本地服务 127.0.0.1:{snapshot.server.port}</span>
+            <span>{snapshot.demo ? "演示" : "实时"}</span>
           </div>
         </aside>
       </section>
@@ -288,9 +304,8 @@ export function Overview({
           <div className="section-head">
             <div>
               <h2 className="section-heading-title">
-                执行中的舰队
+                运行中的 Agent
                 <span className="section-heading-count">{visibleGroups.length}</span>
-                <span className="section-heading-code">SORTIE {String(visibleGroups.length).padStart(2, "0")}</span>
                 {subagentCount > 0 && (
                   <span className="section-heading-subagents">
                     {subagentCount} 个子智能体
@@ -337,6 +352,7 @@ export function Overview({
                 agent={group.agent}
                 subagents={group.children}
                 index={index}
+                readOnly={snapshot.settings.readOnly}
                 onOpen={onOpenAgent}
                 onOpenSubagent={onOpenAgent}
                 onControl={onControl}
@@ -361,8 +377,8 @@ export function Overview({
           <section className="rail-panel">
             <div className="rail-head">
               <div>
-                <h3>放行队列</h3>
-                <p>{pending.length ? `${pending.length} 个请求正在阻塞执行` : "审批队列为空"}</p>
+                <h3>审批队列</h3>
+                <p>{pending.length ? `${pending.length} 个请求正在等待你处理` : "审批队列为空"}</p>
               </div>
               {pending.length > 0 && <span className="rail-count">{pending.length}</span>}
             </div>
@@ -377,7 +393,7 @@ export function Overview({
           <section className="rail-panel">
             <div className="rail-head">
               <div>
-                <h3>信号日志</h3>
+                <h3>最近事件</h3>
                 <p>跨 Agent 事件流</p>
               </div>
               <button type="button" className="rail-link" onClick={() => onNavigate("activity")}>

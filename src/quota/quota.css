@@ -94,7 +94,7 @@ body.quota-preview .quota-tray-panel {
 
 .quota-tray-empty p {
   margin: 0;
-  font-size: 8.5px;
+  font-size: 10px;
   line-height: 1.5;
 }
 
@@ -141,7 +141,7 @@ body.quota-preview .quota-tray-panel {
   flex: 0 1 auto;
   overflow: hidden;
   color: #d6dde6;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -153,7 +153,7 @@ body.quota-preview .quota-tray-panel {
   overflow: hidden;
   color: #778494;
   font-family: var(--font-mono);
-  font-size: 7.2px;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -161,7 +161,7 @@ body.quota-preview .quota-tray-panel {
 .qcard-current {
   flex: 0 0 auto;
   color: #8e9bab;
-  font-size: 6.5px;
+  font-size: 10px;
 }
 
 .qcard-dot {
@@ -189,8 +189,8 @@ body.quota-preview .quota-tray-panel {
 .qcard-close {
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   flex: 0 0 auto;
   border-radius: 3px;
   color: #6f7b8a;
@@ -220,7 +220,7 @@ body.quota-preview .quota-tray-panel {
 .qcard-lane-label {
   color: #778494;
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 10px;
 }
 
 .qcard-row > strong {
@@ -252,7 +252,7 @@ body.quota-preview .quota-tray-panel {
   background: rgba(255, 255, 255, 0.055);
   color: #e2e8ee;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.02em;
@@ -274,7 +274,7 @@ body.quota-preview .quota-tray-panel {
 .qcard-reset {
   overflow: hidden;
   color: #7c8896;
-  font-size: 7.2px;
+  font-size: 10px;
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -284,7 +284,7 @@ body.quota-preview .quota-tray-panel {
 .qcard-row.is-empty .qcard-balance {
   border-color: transparent;
   background: transparent;
-  color: #66717e;
+  color: #8b96a3;
 }
 
 .qcard-missing {
@@ -298,7 +298,7 @@ body.quota-preview .quota-tray-panel {
   gap: 6px;
   padding: 0 12px;
   color: #778494;
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .qcard-preview-empty {
@@ -314,12 +314,12 @@ body.quota-preview .quota-tray-panel {
   margin: 2px 2px -2px;
   color: #778494;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
   letter-spacing: 0.04em;
 }
 
 .quota-section-label > span:last-child {
-  color: #5e6a77;
+  color: #8b96a3;
 }
 
 .qcard.qcard-deepseek {
@@ -380,7 +380,7 @@ body.quota-preview .quota-tray-panel {
 
 .qcard-ds-balance > span {
   color: #778494;
-  font-size: 7.5px;
+  font-size: 10px;
 }
 
 .qcard-ds-meta {
@@ -389,8 +389,8 @@ body.quota-preview .quota-tray-panel {
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
-  color: #6f7b88;
-  font-size: 7.2px;
+  color: #8b96a3;
+  font-size: 10px;
   text-align: right;
 }
 

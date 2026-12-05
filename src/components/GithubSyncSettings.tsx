@@ -11,6 +11,7 @@ import {
 import type { SyncSnapshot } from "../types";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { cn } from "../lib/format";
+import { confirm } from "./confirm";
 import "./GithubSyncSettings.css";
 
 interface Props {
@@ -93,8 +94,12 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
   };
 
   const logout = async () => {
-    if (!window.confirm("退出 GitHub 同步？本机同步密钥会被删除，远端加密配置保留。")) return;
-    await act(() => deck.githubLogout(), "已退出 GitHub 同步");
+    const ok = await confirm({
+      title: "退出 GitHub 同步？",
+      message: "本机同步密钥会被删除，远端加密配置保留。",
+      confirmLabel: "退出同步"
+    });
+    if (ok) await act(() => deck.githubLogout(), "已退出 GitHub 同步");
   };
 
   return (

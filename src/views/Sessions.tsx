@@ -16,6 +16,7 @@ import { quotaValueText } from "../lib/quotas";
 import { ProviderMark } from "../components/ProviderMark";
 import { StatusBadge } from "../components/StatusBadge";
 import { ProgressBar } from "../components/Progress";
+import { ConfirmButton } from "../components/confirm";
 
 const STATUS_FILTERS: Array<{ id: "all" | AgentStatus; label: string }> = [
   { id: "all", label: "全部状态" },
@@ -28,15 +29,23 @@ const STATUS_FILTERS: Array<{ id: "all" | AgentStatus; label: string }> = [
 
 interface SessionsProps {
   snapshot: DashboardSnapshot;
+  /** Source filter shared with the sidebar, so both controls stay in sync. */
+  activeProvider: ProviderId | null;
+  onProviderChange: (provider: ProviderId | null) => void;
   onOpenAgent: (agent: Agent) => void;
   onControl: (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => void;
 }
 
-export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
+export function Sessions({
+  snapshot,
+  activeProvider,
+  onProviderChange,
+  onOpenAgent,
+  onControl
+}: SessionsProps) {
+  const readOnly = snapshot.settings.readOnly;
   const [status, setStatus] = useState<"all" | AgentStatus>("all");
-  const [provider, setProvider] = useState<"all" | ProviderId>("all");
   const [query, setQuery] = useState("");
-  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const providers = Object.values(PROVIDERS).filter((item) =>
     snapshot.agents.some((agent) => agent.provider === item.id)
@@ -46,7 +55,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
     const needle = query.trim().toLowerCase();
     return snapshot.agents
       .filter((agent) => (status === "all" ? true : agent.status === status))
-      .filter((agent) => (provider === "all" ? true : agent.provider === provider))
+      .filter((agent) => (activeProvider === null ? true : agent.provider === activeProvider))
       .filter((agent) =>
         needle
           ? [agent.name, agent.project, agent.model, agent.activity, agent.sessionId]
@@ -56,7 +65,17 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
           : true
       )
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-  }, [snapshot.agents, status, provider, query]);
+  }, [snapshot.agents, status, activeProvider, query]);
+
+  // The heading counts follow the source filter, which is shared with the sidebar.
+  const sourceAgents = useMemo(
+    () =>
+      activeProvider === null
+        ? snapshot.agents
+        : snapshot.agents.filter((agent) => agent.provider === activeProvider),
+    [snapshot.agents, activeProvider]
+  );
+  const sourceSubagents = sourceAgents.filter((agent) => agent.isSubagent).length;
 
   const displayedAgents = useMemo(() => {
     const groups = groupAgents(agents);
@@ -72,7 +91,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
 
   const clearFilters = () => {
     setStatus("all");
-    setProvider("all");
+    onProviderChange(null);
     setQuery("");
   };
 
@@ -90,10 +109,13 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
           <p className="page-subtitle">跨平台 Agent 会话总览，点击任意会话查看任务、额度与实时事件。</p>
         </div>
         <div className="page-heading-actions">
-          <span className="count-pill">
-            {snapshot.agents.length} 个会话
-            {snapshot.agents.some((agent) => agent.isSubagent) &&
-              ` · ${snapshot.agents.filter((agent) => agent.isSubagent).length} 个子智能体`}
+          <span
+            className="count-pill"
+            title={activeProvider ? `只统计 ${providerOf(activeProvider).name} 的会话` : undefined}
+          >
+            {sourceAgents.length} 个会话
+            {sourceSubagents > 0 && ` · ${sourceSubagents} 个子智能体`}
+            {activeProvider && ` · ${providerOf(activeProvider).name}`}
           </span>
           <button type="button" className="button button-ghost" onClick={clearFilters}>
             <SlidersHorizontal size={14} />
@@ -136,8 +158,10 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
         </div>
         <div className="provider-select">
           <select
-            value={provider}
-            onChange={(event) => setProvider(event.target.value as "all" | ProviderId)}
+            value={activeProvider ?? "all"}
+            onChange={(event) =>
+              onProviderChange(event.target.value === "all" ? null : (event.target.value as ProviderId))
+            }
             aria-label="按来源筛选"
           >
             <option value="all">全部来源</option>
@@ -168,7 +192,6 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
             const quota = agent.quota.find((item) => item.kind === "session") ?? agent.quota[0];
             const quotaText = quotaValueText(quota);
             const done = agent.todos.filter((todo) => todo.status === "completed").length;
-            const confirming = confirmId === agent.id;
             return (
               <div
                 key={agent.id}
@@ -189,7 +212,7 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
                   <div>
                     <span className="session-name">
                       {agent.isSubagent && <span className="session-tree-mark">↳</span>}
-                      {agent.name}
+                      <span className="session-name-text" title={agent.name}>{agent.name}</span>
                       {childCount > 0 && (
                         <span className="session-child-count">
                           {childCount} 子智能体
@@ -247,23 +270,18 @@ export function Sessions({ snapshot, onOpenAgent, onControl }: SessionsProps) {
                     <FolderOpen size={14} />
                   </button>
                   {agent.status === "working" && agent.capabilities.stop && (
-                    <button
-                      type="button"
-                      className={cn("icon-button tiny", confirming && "is-confirming")}
-                      title={confirming ? "确认停止" : "停止"}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        if (confirming) {
-                          setConfirmId(null);
-                          onControl(agent, "stop");
-                        } else {
-                          setConfirmId(agent.id);
-                          window.setTimeout(() => setConfirmId(null), 3_500);
-                        }
-                      }}
+                    <ConfirmButton
+                      className="icon-button tiny"
+                      title={readOnly ? "只读模式下不能停止" : "停止"}
+                      confirmTitle="再次点击确认停止"
+                      confirmLabel="确认停止"
+                      confirmOverlay
+                      disabled={readOnly}
+                      onClick={(event) => event.stopPropagation()}
+                      onConfirm={() => onControl(agent, "stop")}
                     >
-                      {confirming ? <span className="confirm-text">确认?</span> : <Square size={12} />}
-                    </button>
+                      <Square size={12} />
+                    </ConfirmButton>
                   )}
                   <button
                     type="button"

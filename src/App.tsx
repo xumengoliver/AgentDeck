@@ -23,6 +23,7 @@ export default function App() {
   const [activeProvider, setActiveProvider] = useState<ProviderId | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [focusApprovalId, setFocusApprovalId] = useState<string | null>(null);
+  const [settingsAnchor, setSettingsAnchor] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -139,6 +140,11 @@ export default function App() {
     setView("approvals");
   }, []);
 
+  const openSettingsSection = useCallback((sectionId: string) => {
+    setSettingsAnchor(sectionId);
+    setView("settings");
+  }, []);
+
   const control = useCallback(
     async (agent: Agent, action: "stop" | "pause" | "resume" | "open_folder" | "focus") => {
       try {
@@ -161,8 +167,10 @@ export default function App() {
         toast(result.message, result.ok ? (decision === "approved" ? "success" : "warn") : "error");
         const next = await deck.refresh();
         setSnapshot(next);
+        return result.ok;
       } catch (cause) {
         toast(`审批失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+        return false;
       }
     },
     [toast]
@@ -289,6 +297,7 @@ export default function App() {
         onRefresh={refresh}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenNotifications={() => setView("approvals")}
+        onOpenSettings={() => openSettingsSection("setting-demo-mode")}
       />
       <div className="app-body">
         <Sidebar
@@ -298,7 +307,8 @@ export default function App() {
           onNavigate={navigate}
           onProvider={(provider) => {
             setActiveProvider(provider);
-            setView("overview");
+            // The sessions list follows the same filter; only leave views that cannot show it.
+            if (view !== "sessions") setView("overview");
           }}
         />
         <main className="main-scroll">
@@ -311,10 +321,17 @@ export default function App() {
               onControl={control}
               onNavigate={navigate}
               onOpenApproval={openApproval}
+              onOpenDemoSetting={() => openSettingsSection("setting-demo-mode")}
             />
           )}
           {view === "sessions" && (
-            <Sessions snapshot={snapshot} onOpenAgent={openAgent} onControl={control} />
+            <Sessions
+              snapshot={snapshot}
+              activeProvider={activeProvider}
+              onProviderChange={setActiveProvider}
+              onOpenAgent={openAgent}
+              onControl={control}
+            />
           )}
           {view === "approvals" && (
             <Approvals
@@ -322,6 +339,8 @@ export default function App() {
               onResolve={resolveApproval}
               onOpenAgent={openAgentById}
               focusId={focusApprovalId}
+              onFocusConsumed={() => setFocusApprovalId(null)}
+              shortcutsBlocked={searchOpen || selectedAgent != null}
             />
           )}
           {view === "activity" && (
@@ -334,11 +353,14 @@ export default function App() {
               onUninstall={uninstallIntegration}
               onCopy={(message) => toast(message, "success")}
               onOpenPath={openPath}
+              onOpenSettingsSection={openSettingsSection}
             />
           )}
           {view === "settings" && (
             <Settings
               snapshot={snapshot}
+              anchor={settingsAnchor}
+              onAnchorConsumed={() => setSettingsAnchor(null)}
               onRefresh={refresh}
               onSave={saveSettings}
               onOpenPath={openPath}
@@ -355,6 +377,7 @@ export default function App() {
           agents={snapshot.agents}
           approvals={snapshot.approvals}
           events={snapshot.events}
+          readOnly={snapshot.settings.readOnly}
           onClose={() => setSelectedAgentId(null)}
           onOpenAgent={openAgent}
           onControl={control}

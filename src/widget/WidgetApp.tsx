@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -26,6 +26,7 @@ import { AgentDeckLogo } from "../components/AgentDeckLogo";
 import { ProviderMark } from "../components/ProviderMark";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { ProgressRing } from "../components/Progress";
+import { ConfirmButton, useBusyAction } from "../components/confirm";
 import "./widget.css";
 
 const EXPANDED = { width: 260, height: 360 };
@@ -131,9 +132,14 @@ export function WidgetApp() {
   const [expanded, setExpanded] = useState(isPreview() && !previewCollapsed);
   const [focusGroupId, setFocusGroupId] = useState<string | null>(null);
   const [focusPool, setFocusPool] = useState(false);
-  const [busyApproval, setBusyApproval] = useState<string | null>(null);
+  // One decision at a time, held briefly afterwards so a stray click cannot
+  // land on the next request that moves under the pointer.
+  const lock = useBusyAction();
   const [message, setMessage] = useState<string | null>(null);
   const [quotaBannerOpen, setQuotaBannerOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Fades the bottom edge of the list while there is more to scroll.
+  const [moreBelow, setMoreBelow] = useState(false);
   const collapseTimer = useRef<number | null>(null);
   const autoCollapseTimer = useRef<number | null>(null);
   const hovered = useRef(false);
@@ -275,6 +281,7 @@ export function WidgetApp() {
     };
   }, []);
 
+  const readOnly = snapshot?.settings.readOnly ?? false;
   const pending = useMemo(
     () => snapshot?.approvals.filter((approval) => approval.status === "pending") ?? [],
     [snapshot?.approvals]
@@ -366,6 +373,13 @@ export function WidgetApp() {
     void deck.notifyQuotaWarning(title, body);
   }, [alertSignature]);
 
+  const trackMore = useCallback(() => {
+    const node = scrollRef.current;
+    if (node) setMoreBelow(node.scrollTop + node.clientHeight < node.scrollHeight - 2);
+  }, []);
+
+  useLayoutEffect(trackMore, [trackMore, snapshot, focusGroupId, focusPool]);
+
   const toggleExpanded = useCallback((next: boolean) => {
     if (!next) suppressHoverUntil.current = Date.now() + 450;
     setExpanded(next);
@@ -405,19 +419,19 @@ export function WidgetApp() {
     }
   };
 
-  const resolve = async (approval: Approval, decision: "approved" | "denied") => {
-    setBusyApproval(approval.id);
-    try {
-      const result = await deck.resolveApproval({ approvalId: approval.id, decision });
-      setMessage(result.message);
-      const next = await deck.getSnapshot();
-      setSnapshot(next);
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusyApproval(null);
-    }
-  };
+  const resolve = (approval: Approval, decision: "approved" | "denied") =>
+    void lock.run(approval.id, async () => {
+      try {
+        const result = await deck.resolveApproval({ approvalId: approval.id, decision });
+        setMessage(result.message);
+        const next = await deck.getSnapshot();
+        setSnapshot(next);
+        return result.ok;
+      } catch (cause) {
+        setMessage(cause instanceof Error ? cause.message : String(cause));
+        return false;
+      }
+    });
 
   if (!snapshot) {
     return (
@@ -476,7 +490,7 @@ export function WidgetApp() {
                 {quotaAlerts.length}
               </span>
             )}
-            <span className="widget-rail-label">AGENTS</span>
+            <span className="widget-rail-label">活跃</span>
             <span className="widget-rail-dots">
               {groups.slice(0, 4).map((group) => (
                 <span
@@ -610,29 +624,44 @@ export function WidgetApp() {
                     </span>
                     <span className="widget-approval-time">{relativeTime(approval.createdAt)}</span>
                   </div>
-                  <code className="widget-approval-command">{approval.command}</code>
+                  <ClippedCommand text={approval.command} />
                   <div className="widget-approval-actions">
                     <button
                       type="button"
                       className="widget-btn widget-btn-deny"
-                      disabled={busyApproval === approval.id}
-                      onClick={() => void resolve(approval, "denied")}
+                      disabled={lock.busy || readOnly}
+                      title={readOnly ? "只读模式下不能处理审批" : undefined}
+                      onClick={() => resolve(approval, "denied")}
                     >
                       <X size={11} /> 拒绝
                     </button>
-                    <button
-                      type="button"
-                      className="widget-btn widget-btn-approve"
-                      disabled={busyApproval === approval.id}
-                      onClick={() => void resolve(approval, "approved")}
-                    >
-                      {busyApproval === approval.id ? (
-                        <Loader2 size={11} className="spin" />
-                      ) : (
-                        <Check size={11} />
-                      )}
-                      批准
-                    </button>
+                    {approval.risk === "high" ? (
+                      <ConfirmButton
+                        className="widget-btn widget-btn-approve"
+                        confirmLabel={<><AlertTriangle size={11} /> 再次确认</>}
+                        confirmTitle="高风险操作：再次点击确认批准"
+                        disabled={lock.busy || readOnly}
+                        title={readOnly ? "只读模式下不能处理审批" : "高风险操作：需要点击两次才能批准"}
+                        onConfirm={() => resolve(approval, "approved")}
+                      >
+                        <Check size={11} /> 批准
+                      </ConfirmButton>
+                    ) : (
+                      <button
+                        type="button"
+                        className="widget-btn widget-btn-approve"
+                        disabled={lock.busy || readOnly}
+                        title={readOnly ? "只读模式下不能处理审批" : undefined}
+                        onClick={() => resolve(approval, "approved")}
+                      >
+                        {lock.job && !lock.job.settling ? (
+                          <Loader2 size={11} className="spin" />
+                        ) : (
+                          <Check size={11} />
+                        )}
+                        批准
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -641,7 +670,7 @@ export function WidgetApp() {
           </section>
         )}
 
-        <div className="widget-body-scroll">
+        <div className={cn("widget-body-scroll", moreBelow && "has-more")} ref={scrollRef} onScroll={trackMore}>
           {focusPool && pool ? (
             <WidgetPool pool={pool} onBack={() => setFocusPool(false)} />
           ) : focusGroup ? (
@@ -710,7 +739,7 @@ export function WidgetApp() {
             <LayoutDashboard size={13} />
             打开控制台
           </button>
-          <span className="widget-foot-mode">拖边停靠 · 自动收起</span>
+          <span className="widget-foot-mode">拖到边缘停靠</span>
           <button
             type="button"
             className="widget-icon-button"
@@ -734,6 +763,27 @@ function effectiveGroupStatus(agent: Agent, children: Agent[]): Agent["status"] 
   if (children.some((child) => child.status === "working")) return "working";
   if (children.some((child) => child.status === "waiting")) return "waiting";
   return agent.status;
+}
+
+/** The command being approved, faded at the bottom when it runs past the lines shown. */
+function ClippedCommand({ text }: { text: string }) {
+  const ref = useRef<HTMLElement>(null);
+  const [clipped, setClipped] = useState(false);
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (node) setClipped(node.scrollHeight > node.clientHeight + 1);
+  }, [text]);
+
+  return (
+    <code
+      ref={ref}
+      className={cn("widget-approval-command", clipped && "is-clipped")}
+      title={clipped ? text : undefined}
+    >
+      {text}
+    </code>
+  );
 }
 
 function WidgetAgentCard({

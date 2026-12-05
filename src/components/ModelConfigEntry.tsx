@@ -28,6 +28,8 @@ import {
   type ReasoningEffort
 } from "../lib/modelCatalog";
 import { cn } from "../lib/format";
+import { confirm } from "./confirm";
+import { useDialogFocus } from "./dialogFocus";
 import "./ModelConfigEntry.css";
 
 const PROVIDERS = ["claude", "codex", "deepseek", "zcode", "gemini", "kimi", "minimax", "generic"];
@@ -48,6 +50,7 @@ function emptyModel(): ModelEntry {
 }
 
 function ModelDialog({ onClose }: { onClose: () => void }) {
+  const dialogRef = useDialogFocus<HTMLDivElement>(onClose, { focusContainer: true });
   useSyncExternalStore(subscribeModelCatalog, getModelCatalogRevision, getModelCatalogRevision);
   const catalog = getModelCatalog();
   const custom = getCustomModels();
@@ -81,9 +84,26 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
     setStatus("已保存自定义配置");
   };
 
+  const resetToBundled = async () => {
+    const ok = await confirm({
+      title: "恢复内置模型配置？",
+      message: "会清除你添加的自定义模型与参数，恢复为随应用内置的配置。",
+      confirmLabel: "恢复内置"
+    });
+    if (ok) resetCatalogToBundled();
+  };
+
   return createPortal(
     <div className="model-config-backdrop" onMouseDown={onClose}>
-      <div className="model-config-dialog" onMouseDown={(event) => event.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="model-config-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="模型参数"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
         <header className="model-dialog-head">
           <span className="settings-card-icon"><Cpu size={16} /></span>
           <div>
@@ -105,9 +125,7 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className="button button-quiet"
-            onClick={() => {
-              if (window.confirm("恢复内置模型配置并清除自定义项？")) resetCatalogToBundled();
-            }}
+            onClick={() => void resetToBundled()}
           >
             <RotateCcw size={13} /> 恢复内置
           </button>

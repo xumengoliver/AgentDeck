@@ -22,6 +22,7 @@ import type {
 } from "../types";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { cn } from "../lib/format";
+import { confirm } from "./confirm";
 import "./ZcodePoolSettings.css";
 
 interface ZcodePoolSettingsProps {
@@ -235,14 +236,22 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
   };
 
   const removeAccount = async (account: ZcodeAccountView) => {
-    if (!window.confirm(`删除账号「${account.label}」？`)) return;
-    await act(() => deck.deleteZcodeAccount(account.id));
+    const ok = await confirm({
+      title: `删除账号「${account.label}」？`,
+      message: "只从本机的账号池移除这条记录，不影响你的 BigModel 订阅；之后要再用需要重新填写 Key。",
+      confirmLabel: "删除"
+    });
+    if (ok) await act(() => deck.deleteZcodeAccount(account.id));
   };
 
   const useResetCard = async (account: ZcodeAccountView, type: "week" | "five_hour") => {
     const label = type === "week" ? "周额度重置卡" : "5 小时额度重置卡";
-    if (!window.confirm(`使用 1 张${label}？重置后立即生效，且不可撤销。`)) return;
-    await act(() => deck.useZcodeResetCard(account.id, type));
+    const ok = await confirm({
+      title: `为「${account.label}」使用 1 张${label}？`,
+      message: "重置后立即生效，且不可撤销。",
+      confirmLabel: "使用重置卡"
+    });
+    if (ok) await act(() => deck.useZcodeResetCard(account.id, type));
   };
 
   const current = pool.accounts.find((account) => account.id === pool.currentAccountId);
@@ -352,7 +361,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
       {editing ? (
         <div className="pool-editor">
           <div className="pool-editor-head">
-            <strong>{editing.id ? "编辑账号" : "添加账号"}</strong>
+            <strong>{editing.id ? "编辑账号" : "添加 ZCode 账号"}</strong>
             <button type="button" className="pool-icon-button" onClick={() => setEditing(null)} title="关闭">
               <X size={14} />
             </button>
@@ -408,17 +417,24 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
             标准 API Key 即使账号有套餐额度，也会返回 1113，必须使用 Coding Plan 专用 Key。
           </p>
           <div className="pool-editor-actions">
+            {!editing.label.trim() && <span className="field-hint">填写账号名称后才能保存</span>}
             <button type="button" className="button button-quiet" onClick={() => setEditing(null)}>
               取消
             </button>
-            <button type="button" className="button button-primary" onClick={() => void saveAccount()} disabled={busy || !editing.label.trim()}>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => void saveAccount()}
+              disabled={busy || !editing.label.trim()}
+              title={!editing.label.trim() ? "请先填写账号名称" : undefined}
+            >
               {busy ? <span className="button-spinner" /> : <Check size={14} />} 保存账号
             </button>
           </div>
         </div>
       ) : (
         <button type="button" className="button button-quiet pool-add-button" onClick={() => setEditing(emptyForm())}>
-          <Plus size={14} /> 添加账号
+          <Plus size={14} /> 添加 ZCode 账号
         </button>
       )}
 

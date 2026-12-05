@@ -52,7 +52,7 @@ export function ApprovalQueue({
               </span>
             </div>
             <span className="approval-queue-cta">
-              查看并处理 <ArrowUpRight size={12} />
+              去审批 <ArrowUpRight size={12} />
             </span>
           </button>
         );
