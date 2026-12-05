@@ -5,7 +5,7 @@
 [![Latest release](https://img.shields.io/github/v/release/xumengoliver/AgentDeck?sort=semver)](https://github.com/xumengoliver/AgentDeck/releases)
 [![Download](https://img.shields.io/badge/Download-macOS%20Apple%20Silicon-c8f56a)](https://github.com/xumengoliver/AgentDeck/releases/latest)
 
-**本地优先的多 Agent 指挥甲板。**<br>
+**本地优先的多 Agent 控制台。**<br>
 一个窗口看清 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode 与 Gemini CLI 的状态、任务、审批、额度、账号池，以及 5h/周额度重置倒计时。默认是一只贴边浮窗；展开就是完整控制台。也可以切换为仅菜单栏图标，点击展开限额面板。
 
 **一句话：AgentDeck 是统一的多 Agent 任务与额度控制台。**
@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck 指挥中心：总览面板、Agent 列表、审批队列与最近事件" width="100%">
 
-<p align="center"><em>v0.10.0 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
+<p align="center"><em>v0.10.1 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -37,7 +37,7 @@
 
 <img src="docs/brand/logo.png" width="96" alt="AgentDeck logo">
 
-Logo 由层叠 Agent 面板、命令提示符和状态点组成，设计说明见 [docs/brand](docs/brand/README.md)。
+Logo 由 D 形操控台、环上的三个 Agent 节点和中间的控制点组成，设计说明见 [docs/brand](docs/brand/README.md)。
 
 AgentDeck 是一个面向「多平台、多 Agent、多任务」场景的本地监控与控制台。它把 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode、Gemini CLI 以及任意自研 Agent 的本地会话，聚合成一条统一事件流：
 
@@ -115,7 +115,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ### 检查更新
 
 - 启动时自动检查 GitHub Releases，之后每 6 小时检查一次
-- 设置 → 关于 → 手动检查
+- 设置页右栏的「关于 AgentDeck」卡片 → 检查更新
 - 发现新版本后可自动下载 DMG 并打开安装器
 - 当前构建为 ad-hoc 签名，未做静默覆盖安装；下载后拖入 Applications
 
@@ -523,8 +523,8 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 
 ## 测试与验证
 
-- Rust：`cargo test --lib` → **57 passed**（适配器解析、子智能体父子关系、额度解析、审批/通知、账号池策略、状态机、安装器）
-- 前端：`pnpm test` → **29 passed**；`pnpm typecheck`、`pnpm build` 通过
+- Rust：`cargo test --lib` → **80 passed**（适配器解析、子智能体父子关系、额度解析、审批/通知、账号池策略、状态机、安装器）
+- 前端：`pnpm test` → **68 passed**；`pnpm typecheck`、`pnpm build` 通过
 - macOS 生产构建实测：
   - 启动默认只出现 18×150 的竖向贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）
   - 待审批到达时自动展开为 260×360，8 秒无交互自动收起
