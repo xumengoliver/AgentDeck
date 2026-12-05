@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Agent, Approval, DashboardSnapshot, DeckSettings, Integration, ProviderId } from "./types";
 import { deck } from "./lib/deckClient";
 import { primaryWorkspaceAgent } from "./lib/agents";
+import { ensureModelCatalogFresh } from "./lib/modelCatalog";
 import { AgentDeckLogo } from "./components/AgentDeckLogo";
 import { TopBar } from "./components/TopBar";
 import { Sidebar, type ViewId } from "./components/Sidebar";
@@ -25,6 +26,14 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  useEffect(() => {
+    // The model catalog updates independently of app releases. Check at most
+    // once per day; failure silently falls back to the bundled/local catalog.
+    void ensureModelCatalogFresh();
+    const timer = window.setInterval(() => void ensureModelCatalogFresh(), 6 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const toast = useCallback((message: string, tone: ToastItem["tone"] = "info") => {
     const id = Date.now() + Math.random();

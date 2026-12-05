@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.8.0 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.8.1 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -296,19 +296,20 @@ DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 Dee
 
 <img src="docs/screenshots/settings-deepseek.png" alt="AgentDeck DeepSeek 账号池：余额、预警阈值、切换策略和 OpenAI 兼容代理" width="100%">
 
-### 模型默认配置
+### 模型参数（按需检查，不占主界面）
 
-设置 → **模型默认配置** 内置一份模型能力表：
+模型能力表已收进设置页底部一个很小的「模型参数」入口，不占用主要设置空间：
 
-- 每个模型记录：上下文上限、建议输入、最大输出、推理深度、来源和更新时间
+- 入口只显示默认上下文、模型数量和版本
+- 点击「检查 / 配置」打开弹窗，才展示模型标准表
 - 未匹配到具体模型时，先回退到 Provider 默认值；Provider 也未配置时使用全局默认值
 - 当前全局兜底：**128K 上下文 / 96K 建议输入 / 16K 最大输出 / medium**
-- Agent 详情页会显示当前模型的推荐值；来源标记为 `official`、`community`、`provider-default` 或 `default`
+- 可以新增/覆盖自定义模型配置，自定义项优先级最高
 - 这些是**参考配置，不会静默覆盖 ZCode / Claude Code / Codex 的客户端设置**
-- 新模型或新 Provider 通过维护 `src/modelCatalog.json` 加入；未知模型始终有默认值可用
-- 表内数值来自官方/社区资料，模型版本和区域可能有差异；客户端本地配置优先
 
-<img src="docs/screenshots/settings-models.png" alt="AgentDeck 模型默认配置：上下文、输入预算、输出和推理深度" width="100%">
+模型表会**独立于 App 发版更新**：App 启动后每天检查一次 GitHub 上的 `src/modelCatalog.json`，也可以在弹窗里手动「检查 GitHub 更新」。新模型只需更新这个文件和版本号，用户无需等待新安装包。远端不可用时回退到本地缓存或内置表。
+
+<img src="docs/screenshots/settings-models-dialog.png" alt="AgentDeck 模型参数弹窗：默认配置、模型标准和 GitHub 更新" width="100%">
 
 ### GitHub 同步（可选）
 
