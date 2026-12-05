@@ -51,7 +51,7 @@ export function QuotaTrayApp() {
   useEffect(() => {
     if (preview) return;
     const count = subscriptions.length;
-    const height = count === 0 ? 140 : Math.min(420, 20 + count * 72 + Math.max(0, count - 1) * 6);
+    const height = Math.min(420, Math.max(140, 24 + count * 72 + Math.max(0, count - 1) * 6));
     void import("@tauri-apps/api/window").then(({ getCurrentWindow, LogicalSize }) =>
       getCurrentWindow().setSize(new LogicalSize(330, height)).catch(() => undefined)
     );
