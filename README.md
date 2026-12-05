@@ -8,9 +8,18 @@
 **本地优先的多 Agent 指挥甲板。**<br>
 一个窗口看清 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode 与 Gemini CLI 的状态、任务、审批、额度、账号池，以及 5h/周额度重置倒计时。默认是一只贴边浮窗；展开就是 Flight Deck。也可以切换为仅菜单栏图标，点击展开限额面板。
 
+**一句话：AgentDeck 是统一的多 Agent 任务与额度控制台。**
+
+多个 Agent 同时运行时，不用分别切到每个终端查看：
+
+- **统一任务管理**：主 Agent、子 Agent、待审批、执行进度和异常都收在同一个视野里
+- **统一额度管理**：Claude / Codex 的 5h 与周额度、ZCode 套餐、DeepSeek 余额、账号到期时间集中展示，并提示下一次额度重置时间
+- **完成通知**：主 Agent 和子 Agent 完成时都可以发系统通知；通知标题会标明主/子 Agent，子 Agent 通知还会显示同一主 Agent 下还有多少个子 Agent 未完成
+- **本地优先**：只读发现本机会话，不需要把 Agent 数据上传到云端
+
 <img src="docs/screenshots/overview.png" alt="AgentDeck Flight Deck 指挥中心：舰队 readiness、深色飞行条、放行条与信号日志" width="100%">
 
-<p align="center"><em>v0.6.1 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
+<p align="center"><em>v0.6.2 · Flight Deck — 深色飞行甲板、放行条与信号日志 · <a href="docs/DESIGN_REVIEW.md">设计评审 9.25/10</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 

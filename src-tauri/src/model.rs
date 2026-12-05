@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.6.1";
+pub const APP_VERSION: &str = "0.6.2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -476,6 +476,10 @@ pub struct Settings {
     pub port: u16,
     pub approval_mode: ApprovalMode,
     pub notifications: bool,
+    #[serde(default = "default_true")]
+    pub completion_notifications: bool,
+    #[serde(default = "default_true")]
+    pub subagent_completion_notifications: bool,
     pub sound: bool,
     pub launch_at_login: bool,
     pub demo_mode: bool,
@@ -495,6 +499,8 @@ impl Default for Settings {
             port: 47823,
             approval_mode: ApprovalMode::Ask,
             notifications: true,
+            completion_notifications: true,
+            subagent_completion_notifications: true,
             sound: false,
             launch_at_login: false,
             demo_mode: false,

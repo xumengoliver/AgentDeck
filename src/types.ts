@@ -158,6 +158,8 @@ export interface DeckSettings {
   port: number;
   approvalMode: "ask" | "auto" | "off";
   notifications: boolean;
+  completionNotifications: boolean;
+  subagentCompletionNotifications: boolean;
   sound: boolean;
   launchAtLogin: boolean;
   demoMode: boolean;

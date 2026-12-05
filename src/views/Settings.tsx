@@ -352,6 +352,28 @@ export function Settings({
               />
             </SettingRow>
             <SettingRow
+              icon={<Bell size={15} />}
+              title="主 Agent 完成通知"
+              description="主 Agent 从执行状态进入完成/空闲时发送通知，并显示仍有多少子 Agent 未完成。"
+            >
+              <Toggle
+                checked={form.completionNotifications}
+                disabled={!form.notifications}
+                onChange={(checked) => patch("completionNotifications", checked)}
+              />
+            </SettingRow>
+            <SettingRow
+              icon={<Bell size={15} />}
+              title="子 Agent 完成通知"
+              description="子 Agent 完成时发送通知，并显示同一主 Agent 下还有多少个子 Agent 未完成。"
+            >
+              <Toggle
+                checked={form.subagentCompletionNotifications}
+                disabled={!form.notifications}
+                onChange={(checked) => patch("subagentCompletionNotifications", checked)}
+              />
+            </SettingRow>
+            <SettingRow
               icon={<Volume2 size={15} />}
               title="提示音"
               description="事件到达时的轻提示音，与系统通知一同规划。"

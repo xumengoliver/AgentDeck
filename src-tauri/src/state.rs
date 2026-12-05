@@ -383,6 +383,8 @@ impl AppState {
 
         let old = std::mem::take(&mut self.previous);
         let new_events = diff_events(&old, &self.agents);
+        let completion_notifications = completion_notifications(&old, &self.agents, &self.settings);
+        self.pending_notifications.extend(completion_notifications);
         self.previous = self
             .agents
             .iter()
@@ -1090,6 +1092,107 @@ fn diff_events(old: &HashMap<String, Agent>, current: &[Agent]) -> Vec<DeckEvent
     events
 }
 
+fn completion_notifications(
+    old: &HashMap<String, Agent>,
+    current: &[Agent],
+    settings: &Settings,
+) -> Vec<(String, String)> {
+    if !settings.notifications {
+        return Vec::new();
+    }
+    let mut notifications = Vec::new();
+    for agent in current {
+        if agent.status != AgentStatus::Idle {
+            continue;
+        }
+        let Some(previous) = old.get(&agent.id) else {
+            continue;
+        };
+        if previous.status == AgentStatus::Idle || previous.status == AgentStatus::Offline {
+            continue;
+        }
+        if agent.is_subagent && !settings.subagent_completion_notifications {
+            continue;
+        }
+        if !agent.is_subagent && !settings.completion_notifications {
+            continue;
+        }
+        let remaining = if agent.is_subagent {
+            let parent_id = agent.parent_id.as_deref();
+            current
+                .iter()
+                .filter(|item| {
+                    item.is_subagent
+                        && item.id != agent.id
+                        && item.parent_id.as_deref() == parent_id
+                        && !matches!(
+                            item.status,
+                            AgentStatus::Idle | AgentStatus::Offline | AgentStatus::Error
+                        )
+                })
+                .count()
+        } else {
+            current
+                .iter()
+                .filter(|item| {
+                    item.is_subagent
+                        && item.parent_id.as_deref() == Some(agent.id.as_str())
+                        && !matches!(
+                            item.status,
+                            AgentStatus::Idle | AgentStatus::Offline | AgentStatus::Error
+                        )
+                })
+                .count()
+        };
+        let task = if agent.name.trim().is_empty() {
+            agent.activity.trim()
+        } else {
+            agent.name.trim()
+        };
+        let task = if task.is_empty() {
+            agent.session_id.as_str()
+        } else {
+            task
+        };
+        let parent_name = agent
+            .parent_id
+            .as_deref()
+            .and_then(|parent_id| current.iter().find(|item| item.id == parent_id))
+            .map(|parent| parent.name.as_str())
+            .unwrap_or("");
+        let waiting = if remaining > 0 {
+            format!("还有 {remaining} 个子 Agent 未完成")
+        } else if agent.is_subagent {
+            "所有子 Agent 已完成".to_string()
+        } else {
+            "没有待完成子 Agent".to_string()
+        };
+        let title = if agent.is_subagent {
+            format!("子 Agent 完成 · {task}")
+        } else {
+            format!("主 Agent 完成 · {task}")
+        };
+        let body = if agent.is_subagent && !parent_name.is_empty() {
+            format!(
+                "{} · {} · {} · 主 Agent「{}」",
+                waiting,
+                agent.provider.display_name(),
+                agent.project,
+                parent_name
+            )
+        } else {
+            format!(
+                "{} · {} · {}",
+                waiting,
+                agent.provider.display_name(),
+                agent.project
+            )
+        };
+        notifications.push((title, body));
+    }
+    notifications
+}
+
 fn make_event(
     agent: &Agent,
     kind: EventKind,
@@ -1207,6 +1310,84 @@ mod tests {
         child.parent_id = Some("claude:parent".to_string());
         normalize_parent_id(&mut child);
         assert_eq!(child.parent_id.as_deref(), Some("claude:parent"));
+    }
+
+    fn notify_agent(id: &str, name: &str, status: AgentStatus, parent: Option<&str>) -> Agent {
+        Agent {
+            id: id.to_string(),
+            provider: ProviderId::Claude,
+            session_id: id.to_string(),
+            name: name.to_string(),
+            status,
+            activity: "执行任务".to_string(),
+            project: "demo".to_string(),
+            project_path: String::new(),
+            model: "claude-sonnet-5".to_string(),
+            started_at: util::iso_now(),
+            updated_at: util::iso_now(),
+            tokens: TokenUsage::default(),
+            context: ContextUsage::default(),
+            cost_usd: None,
+            quota: Vec::new(),
+            todos: Vec::new(),
+            progress_pct: 0,
+            tool_calls: 0,
+            last_tool: None,
+            last_result: None,
+            pid: None,
+            source: AgentSource::Live,
+            capabilities: AgentCapabilities::default(),
+            muted: false,
+            error: None,
+            transcript_path: None,
+            resume_command: None,
+            parent_id: parent.map(str::to_string),
+            is_subagent: parent.is_some(),
+        }
+    }
+
+    #[test]
+    fn completion_notifications_name_main_subagent_and_remaining_siblings() {
+        let settings = Settings::default();
+        let parent = notify_agent("parent", "主任务", AgentStatus::Idle, None);
+        let child = notify_agent("child", "子任务", AgentStatus::Idle, Some("parent"));
+        let sibling = notify_agent(
+            "sibling",
+            "另一个子任务",
+            AgentStatus::Working,
+            Some("parent"),
+        );
+        let old = HashMap::from([
+            (
+                "parent".to_string(),
+                notify_agent("parent", "主任务", AgentStatus::Working, None),
+            ),
+            (
+                "child".to_string(),
+                notify_agent("child", "子任务", AgentStatus::Working, Some("parent")),
+            ),
+            (
+                "sibling".to_string(),
+                notify_agent(
+                    "sibling",
+                    "另一个子任务",
+                    AgentStatus::Working,
+                    Some("parent"),
+                ),
+            ),
+        ]);
+        let mut working_parent = parent.clone();
+        working_parent.status = AgentStatus::Working;
+        let notifications =
+            completion_notifications(&old, &[working_parent, child, sibling], &settings);
+        assert_eq!(notifications.len(), 1);
+        assert!(notifications[0].0.contains("子 Agent 完成"));
+        assert!(notifications[0].1.contains("还有 1 个子 Agent"));
+
+        let notifications = completion_notifications(&old, &[parent], &settings);
+        assert_eq!(notifications.len(), 1);
+        assert!(notifications[0].0.contains("主 Agent 完成"));
+        assert!(notifications[0].1.contains("没有待完成子 Agent"));
     }
 
     #[test]

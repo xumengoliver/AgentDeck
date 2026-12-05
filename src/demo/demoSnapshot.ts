@@ -738,6 +738,8 @@ export const demoSnapshot: DashboardSnapshot = {
     port: 47823,
     approvalMode: "ask",
     notifications: true,
+    completionNotifications: true,
+    subagentCompletionNotifications: true,
     sound: false,
     launchAtLogin: false,
     demoMode: true,
@@ -749,7 +751,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.6.1",
+    version: "0.6.2",
     uptimeSec: 5_423
   },
   zcodePool: {
