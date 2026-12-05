@@ -3,7 +3,7 @@
 > **深色化说明**：v0.4.4 起控制台已移除亮米色纸面，统一为深色仪表材质；下文保留 Flight Deck v2 最初的设计推演与评分记录。
 
 **评审依据**：[huashu-design](https://github.com/alchaincyf/huashu-design) 的 6 维专家评审、反 AI slop 规则与可读性底线。
-**评审对象**：Flight Deck v2（v0.9.4）：桌面控制台、会话日志、ZCode 账号池、260×360 浮窗、菜单栏限额 popover。
+**评审对象**：Flight Deck v2（v0.9.5）：桌面控制台、会话日志、ZCode 账号池、260×360 浮窗、菜单栏限额 popover。
 **方式**：1440×900 / 1280×800 截图、DOM 宽度/溢出实测、逐条对照 critique-guide。既有产品迭代不走「三方向门」，按评审指南执行。
 
 ## 总体评分

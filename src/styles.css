@@ -8320,3 +8320,22 @@ kbd {
 .pool-copy-row > .pool-icon-button {
   justify-self: end;
 }
+
+.pool-error-hint {
+  display: block;
+  margin-top: 4px;
+  color: #d3a15e;
+  font-family: var(--font-sans);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.pool-api-key-hint {
+  margin: 0;
+  padding: 7px 8px;
+  border: 1px solid rgba(240, 180, 41, 0.22);
+  border-radius: 4px;
+  color: #c9a46d;
+  font-size: 9px;
+  line-height: 1.55;
+}

@@ -169,7 +169,16 @@ function AccountCard({
           <Trash2 size={14} />
         </button>
       </div>
-      {quota.error && <p className="pool-account-error">{quota.error}</p>}
+      {quota.error && (
+        <p className="pool-account-error">
+          {quota.error}
+          {(quota.error.includes("1113") || quota.error.includes("余额不足") || quota.error.includes("资源包")) && (
+            <span className="pool-error-hint">
+              该 Key 可能不是 Coding Plan 专用 Key；标准 API Key 与套餐额度不通用。
+            </span>
+          )}
+        </p>
+      )}
     </article>
   );
 }
@@ -251,7 +260,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
         </span>
         <div>
           <h2>ZCode 账号池</h2>
-          <p>国内 BigModel Coding Plan · 自动额度与订阅到期</p>
+          <p>国内 BigModel Coding Plan · 必须使用 Coding Plan 专用 Key</p>
         </div>
         <span className="pool-head-actions">
           <button
@@ -335,7 +344,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
           <div className="pool-empty-box">
             <KeyRound size={18} />
             <strong>还没有绑定账号</strong>
-            <p>添加 3 个 BigModel Coding Plan API Key，ZCode 就能在同一个会话里自动换号。</p>
+            <p>添加 3 个 BigModel Coding Plan 专用 API Key，ZCode 就能在同一个会话里自动换号；标准 API Key 会返回 1113。</p>
           </div>
         )}
       </div>
@@ -371,7 +380,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
               </select>
             </label>
             <label className="wide">
-              <span>API Key</span>
+              <span>API Key（必须是 Coding Plan 专用 Key）</span>
               <input
                 type={showKey ? "text" : "password"}
                 value={editing.apiKey ?? ""}
@@ -394,6 +403,10 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
               <span>参与自动切换</span>
             </label>
           </div>
+          <p className="pool-api-key-hint">
+            BigModel 自 2026-10-16 起把「模型标准 API Key」和「GLM Coding Plan API Key」分开管理。
+            标准 API Key 即使账号有套餐额度，也会返回 1113，必须使用 Coding Plan 专用 Key。
+          </p>
           <div className="pool-editor-actions">
             <button type="button" className="button button-quiet" onClick={() => setEditing(null)}>
               取消
