@@ -89,10 +89,10 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let quit_item = MenuItem::with_id(app, "quit", "退出 AgentDeck", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&quota_item, &dashboard_item, &separator, &quit_item])?;
-    let icon = Image::from_bytes(include_bytes!("../icons/trayTemplate.png"))?;
+    let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
     let tray = TrayIconBuilder::with_id("agentdeck-tray")
-        .icon_templated(icon)
+        .icon(icon)
         .tooltip("AgentDeck · 限额")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -133,6 +133,7 @@ fn build_widget(app: &mut tauri::App, visible: bool) -> tauri::Result<WebviewWin
         .shadow(false)
         .visible(visible)
         .focused(false)
+        .focusable(false)
         .accept_first_mouse(true)
         .initialization_script("window.__AGENTDECK_WINDOW_KIND__ = 'widget';")
         .build()
@@ -164,10 +165,9 @@ fn ensure_quota_popover(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             let _ = handle.hide();
             mark_quota_hidden();
         }
-        WindowEvent::Focused(false) => {
-            let _ = handle.hide();
-            mark_quota_hidden();
-        }
+        // Do not close on focus changes: macOS can immediately blur a menu-bar
+        // popover shown from an inactive app. The tray icon and menu provide the
+        // explicit show/hide controls instead.
         _ => {}
     });
     Ok(window)
@@ -193,6 +193,7 @@ pub fn show_quota_popover(app: &AppHandle, anchor: Option<Rect>) {
     let Ok(window) = ensure_quota_popover(app) else {
         return;
     };
+    let _ = app.show();
     let _ = position_quota_popover(&window, anchor);
     let _ = window.show();
     let _ = window.set_focus();

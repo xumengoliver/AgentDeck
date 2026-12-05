@@ -312,13 +312,14 @@ impl ZcodePool {
         self.config.strategy = strategy;
     }
 
+    /// Quota polling is independent of the routing toggle: users may keep the
+    /// pool disabled (not route new sessions through it) but still monitor the
+    /// remaining 5h/weekly balance of every configured account.
     pub fn refresh_due(&self) -> bool {
-        self.config.enabled
-            && self
-                .config
-                .accounts
-                .iter()
-                .any(|account| account.enabled && !account.api_key.trim().is_empty())
+        self.config
+            .accounts
+            .iter()
+            .any(|account| account.enabled && !account.api_key.trim().is_empty())
             && self
                 .last_refresh
                 .map(|last| last.elapsed() >= QUOTA_REFRESH_INTERVAL)
@@ -327,9 +328,6 @@ impl ZcodePool {
 
     /// Mark a refresh as started and return the accounts that need querying.
     pub fn begin_refresh(&mut self) -> Vec<ZcodePoolAccount> {
-        if !self.config.enabled {
-            return Vec::new();
-        }
         self.last_refresh = Some(Instant::now());
         self.config
             .accounts
@@ -668,11 +666,12 @@ fn parse_quota_data(data: &Value) -> ZcodeQuota {
             .get("number")
             .and_then(Value::as_i64)
             .unwrap_or_default();
-        if kind == "TOKENS_LIMIT" && unit == 3 && number == 5 {
-            quota.five_hour_used_pct = percentage(limit);
+        let is_credit_or_token = matches!(kind, "TOKENS_LIMIT" | "CREDIT_LIMIT");
+        if is_credit_or_token && unit == 3 && number == 5 {
+            quota.five_hour_used_pct = percentage(limit).or_else(|| usage_percentage(limit));
             quota.five_hour_resets_at = next_reset(limit);
-        } else if kind == "TOKENS_LIMIT" && unit == 6 && number == 1 {
-            quota.weekly_used_pct = percentage(limit);
+        } else if is_credit_or_token && unit == 6 && number == 1 {
+            quota.weekly_used_pct = percentage(limit).or_else(|| usage_percentage(limit));
             quota.weekly_resets_at = next_reset(limit);
         } else if kind == "TIME_LIMIT" && unit == 5 && number == 1 {
             quota.tool_used_pct = percentage(limit);
@@ -683,7 +682,7 @@ fn parse_quota_data(data: &Value) -> ZcodeQuota {
         }
     }
     if quota.five_hour_used_pct.is_none() && quota.weekly_used_pct.is_none() {
-        quota.error = Some("额度响应中没有 5 小时/周额度项".to_string());
+        quota.error = Some("额度响应中没有可识别的 5 小时/周额度项".to_string());
     }
     quota
 }
@@ -693,6 +692,20 @@ fn percentage(value: &Value) -> Option<f32> {
         .get("percentage")
         .and_then(Value::as_f64)
         .map(|value| (value.clamp(0.0, 100.0) as f32 * 10.0).round() / 10.0)
+}
+
+/// BigModel returns CREDIT_LIMIT entries whose percentage can be omitted in
+/// some plans. Derive used percentage from the total/remaining credit instead.
+fn usage_percentage(value: &Value) -> Option<f32> {
+    let total = value.get("usage").and_then(Value::as_f64)?;
+    let remaining = value.get("remaining").and_then(Value::as_f64)?;
+    if total <= 0.0 {
+        return None;
+    }
+    Some(
+        (((total - remaining).max(0.0) / total * 100.0).clamp(0.0, 100.0) as f32 * 10.0).round()
+            / 10.0,
+    )
 }
 
 fn next_reset(value: &Value) -> Option<String> {
@@ -743,6 +756,14 @@ mod tests {
     }
 
     #[test]
+    fn polls_quotas_even_when_routing_is_disabled() {
+        let mut pool = pool_with(vec![account("a", ZcodePoolHost::Bigmodel)]);
+        pool.config.enabled = false;
+        assert!(pool.refresh_due());
+        assert_eq!(pool.begin_refresh().len(), 1);
+    }
+
+    #[test]
     fn parses_official_quota_payload() {
         let value = json!({
             "code": 200,
@@ -762,6 +783,28 @@ mod tests {
         assert_eq!(quota.plan_level.as_deref(), Some("max"));
         assert_eq!(quota.tool_remaining, Some(25.0));
         assert!(quota.five_hour_resets_at.is_some());
+    }
+
+    #[test]
+    fn parses_credit_limit_payload_used_by_coding_plan() {
+        let value = json!({
+            "code": 200,
+            "success": true,
+            "data": {
+                "level": "max",
+                "limits": [
+                    {"type": "CREDIT_LIMIT", "unit": 3, "number": 5, "usage": 28000, "currentValue": 0, "remaining": 21000, "percentage": 25},
+                    {"type": "CREDIT_LIMIT", "unit": 6, "number": 1, "usage": 140000, "currentValue": 0, "remaining": 140000, "percentage": 0, "nextResetTime": 1797039807998_i64}
+                ]
+            }
+        });
+        let quota = parse_quota_data(&value["data"]);
+        assert_eq!(quota.five_hour_used_pct, Some(25.0));
+        assert_eq!(quota.weekly_used_pct, Some(0.0));
+        assert_eq!(quota.plan_level.as_deref(), Some("max"));
+        assert!(quota.five_hour_resets_at.is_none());
+        assert!(quota.weekly_resets_at.is_some());
+        assert!(quota.error.is_none());
     }
 
     #[test]

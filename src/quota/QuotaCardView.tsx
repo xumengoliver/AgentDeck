@@ -31,13 +31,16 @@ function LaneRow({
   }
   const remaining = quotaRemainingPct(lane) ?? 0;
   const resetMs = resetRemainingMs(lane.resetsAt, now);
-  const reset = formatQuotaResetClock(lane.resetsAt, new Date(now)).replace(" 重置", "");
+  const hasReset = resetMs != null;
+  const reset = hasReset
+    ? formatQuotaResetClock(lane.resetsAt, new Date(now)).replace(" 重置", "")
+    : "无重置时间";
   return (
     <div className={cn("qcard-row", `is-${quotaTone(lane)}`)}>
       <span className="qcard-lane-label">{label}</span>
-      <strong>{resetMs == null ? "未知" : formatQuotaCountdown(resetMs)}</strong>
-      <span className="qcard-balance">余 {remaining}%</span>
-      <span className="qcard-reset" title={formatQuotaResetClock(lane.resetsAt, new Date(now))}>
+      <strong>{hasReset ? formatQuotaCountdown(resetMs) : `余 ${remaining}%`}</strong>
+      <span className="qcard-balance">{hasReset ? `余 ${remaining}%` : "滚动额度"}</span>
+      <span className="qcard-reset" title={hasReset ? formatQuotaResetClock(lane.resetsAt, new Date(now)) : "额度接口未提供该窗口的重置时间"}>
         {reset}
       </span>
     </div>

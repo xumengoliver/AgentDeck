@@ -748,7 +748,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.4.2",
+    version: "0.4.3",
     uptimeSec: 5_423
   },
   zcodePool: {

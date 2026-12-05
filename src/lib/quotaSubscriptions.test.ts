@@ -18,6 +18,34 @@ describe("quotaSubscriptions", () => {
     expect(subscriptions.filter((item) => item.provider === "zcode")).toHaveLength(3);
   });
 
+  it("keeps ZCode accounts visible when pool routing is disabled", () => {
+    const snapshot = {
+      ...demoSnapshot,
+      zcodePool: { ...demoSnapshot.zcodePool!, enabled: false }
+    };
+    const zcode = collectQuotaSubscriptions(snapshot).filter((item) => item.provider === "zcode");
+    expect(zcode).toHaveLength(3);
+  });
+
+  it("lists a keyed ZCode account before its first quota response arrives", () => {
+    const pending = {
+      ...demoSnapshot,
+      zcodePool: {
+        ...demoSnapshot.zcodePool!,
+        accounts: [
+          {
+            ...demoSnapshot.zcodePool!.accounts[0],
+            status: "pending" as const,
+            quota: { planLevel: "max" }
+          }
+        ]
+      }
+    };
+    const zcode = collectQuotaSubscriptions(pending).filter((item) => item.provider === "zcode");
+    expect(zcode).toHaveLength(1);
+    expect(zcode[0].status).toBe("pending");
+  });
+
   it("deduplicates multiple Claude sessions into one subscription", () => {
     const claudeSessions = demoSnapshot.agents.filter((agent) => agent.provider === "claude");
     const subscriptions = collectQuotaSubscriptions(demoSnapshot).filter((item) => item.provider === "claude");

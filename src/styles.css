@@ -7983,3 +7983,127 @@ kbd {
     padding-right: 12px;
   }
 }
+
+/* ============================================================
+   Console tonal pass — retire the standalone beige paper
+   surfaces; keep the flight-deck layout but match the dark
+   instrument palette used by the rest of the console.
+   ============================================================ */
+
+.app-shell {
+  --paper: #0d1316;
+  --paper-raised: #121a1d;
+  --paper-ink: #d8e0dd;
+  --paper-muted: #89958f;
+  --paper-line: rgba(255, 255, 255, 0.13);
+  --paper-warn: #d3a15e;
+}
+
+.app-shell .deck-board-side {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+}
+
+.app-shell .deck-board-side code {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.app-shell .deck-clearance-button {
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--paper-ink);
+}
+
+.app-shell .deck-clearance-button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.app-shell .deck-risk.is-high {
+  border-color: rgba(217, 138, 128, 0.34);
+  color: #d98a80;
+}
+
+.app-shell .deck-risk.is-low {
+  border-color: rgba(132, 196, 159, 0.3);
+  color: #84c49f;
+}
+
+.app-shell .deck-clear > svg {
+  color: #84c49f;
+}
+
+.app-shell .flight-strip {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05), 0 9px 22px rgba(0, 0, 0, 0.24);
+}
+
+.app-shell .flight-strip:hover,
+.app-shell .flight-strip:focus-visible {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 30px rgba(0, 0, 0, 0.32);
+}
+
+.app-shell .strip-status.is-live {
+  color: #84c49f;
+  background: rgba(111, 144, 121, 0.1);
+}
+
+.app-shell .strip-status.is-warn {
+  color: #d3a15e;
+  background: rgba(211, 161, 94, 0.09);
+}
+
+.app-shell .strip-status.is-error {
+  color: #d98a80;
+  background: rgba(217, 138, 128, 0.08);
+}
+
+.app-shell .strip-status.is-idle,
+.app-shell .strip-status.is-muted {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.app-shell .strip-action:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.app-shell .strip-action.is-confirming {
+  color: #d98a80;
+}
+
+.app-shell .strip-activity.is-live {
+  color: #84c49f;
+}
+
+.app-shell .strip-bar {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.app-shell .session-row:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.app-shell .sessions-table-head {
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--paper-muted);
+}
+
+.app-shell .session-activity-text {
+  color: var(--text-soft);
+}
+
+.app-shell .session-row .status-badge {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-soft);
+}
+
+.app-shell .session-row .icon-button:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--paper-ink);
+}
+
+.app-shell .session-child-count {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.app-shell .sessions-table-card {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.26);
+}

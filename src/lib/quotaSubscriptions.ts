@@ -161,7 +161,7 @@ export function collectQuotaSubscriptions(snapshot: DashboardSnapshot): QuotaSub
   }
 
   const pool = snapshot.zcodePool;
-  if (pool?.enabled) {
+  if (pool) {
     for (const account of pool.accounts) {
       if (!account.enabled || !account.hasKey) continue;
       const five: QuotaLane | undefined =
@@ -180,7 +180,6 @@ export function collectQuotaSubscriptions(snapshot: DashboardSnapshot): QuotaSub
               resetsAt: account.quota.weeklyResetsAt ?? null,
               label: "本周额度"
             };
-      if (!five && !weekly) continue;
       const status = account.status as ZcodeAccountStatus;
       subscriptions.push({
         id: `zcode:${account.id}`,
