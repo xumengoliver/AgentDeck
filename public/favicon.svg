@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="g" x1="120" y1="100" x2="400" y2="420" gradientUnits="userSpaceOnUse">
+    <linearGradient id="g" x1="0" y1="-130" x2="160" y2="130" gradientUnits="userSpaceOnUse">
       <stop stop-color="#e4ff9d"/><stop offset="0.52" stop-color="#b9f76b"/><stop offset="1" stop-color="#58e0bd"/>
     </linearGradient>
     <radialGradient id="bg" cx="0.36" cy="0.18" r="0.98">
@@ -9,9 +9,11 @@
   </defs>
   <rect x="12" y="12" width="488" height="488" rx="118" fill="url(#bg)"/>
   <rect x="12.5" y="12.5" width="487" height="487" rx="117.5" fill="none" stroke="rgba(200,245,106,0.16)" stroke-width="3"/>
-  <rect x="164" y="174" width="184" height="224" rx="34" fill="#0b1419" stroke="rgba(200,245,106,0.2)" stroke-width="6" transform="rotate(-14 256 286)"/>
-  <rect x="184" y="160" width="184" height="224" rx="34" fill="#0c171b" stroke="rgba(200,245,106,0.34)" stroke-width="6" transform="rotate(-5 276 272)"/>
-  <rect x="206" y="176" width="184" height="224" rx="34" fill="url(#g)" stroke="#071014" stroke-width="10" transform="rotate(7 298 288)"/>
-  <path d="M248 244 286 276 248 308" fill="none" stroke="#071014" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" transform="rotate(7 298 288)"/>
-  <circle cx="330" cy="222" r="11" fill="#071014" transform="rotate(7 298 288)"/>
+  <g transform="translate(256 256) scale(1.18) translate(-77 0)">
+    <path d="M0 -128 H40 C118 -128 154 -70 154 0 C154 70 118 128 40 128 H0 Z" fill="none" stroke="url(#g)" stroke-width="42" stroke-linejoin="round"/>
+    <circle cx="66" cy="0" r="30" fill="url(#g)" stroke="#071014" stroke-width="10"/>
+    <circle cx="126" cy="-90" r="22" fill="#e4ff9d" stroke="#071014" stroke-width="10"/>
+    <circle cx="154" cy="0" r="22" fill="#b9f76b" stroke="#071014" stroke-width="10"/>
+    <circle cx="126" cy="90" r="22" fill="#58e0bd" stroke="#071014" stroke-width="10"/>
+  </g>
 </svg>
