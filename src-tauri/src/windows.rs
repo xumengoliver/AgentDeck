@@ -23,6 +23,15 @@ pub const QUOTA_LABEL: &str = "quota";
 
 static WIDGET_ENABLED: AtomicBool = AtomicBool::new(true);
 static LAST_QUOTA_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
+/// When the visible popover last took keyboard focus. `None` means it has not
+/// held focus since it was shown, or that it is hidden.
+static QUOTA_FOCUS: Mutex<Option<Instant>> = Mutex::new(None);
+/// Whether the visible popover has already had its focus restored once.
+static QUOTA_REFOCUSED: AtomicBool = AtomicBool::new(false);
+
+/// A blur this soon after the popover took focus is ignored: macOS can blur a
+/// menu-bar popover while the tray click that opened it is still settling.
+const QUOTA_FOCUS_GRACE: Duration = Duration::from_millis(300);
 
 pub fn setup(app: &mut tauri::App, widget_enabled: bool) -> tauri::Result<()> {
     let app_handle = app.handle().clone();
@@ -165,9 +174,14 @@ fn ensure_quota_popover(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             let _ = handle.hide();
             mark_quota_hidden();
         }
-        // Do not close on focus changes: macOS can immediately blur a menu-bar
-        // popover shown from an inactive app. The tray icon and menu provide the
-        // explicit show/hide controls instead.
+        WindowEvent::Focused(true) => mark_quota_focused(),
+        WindowEvent::Focused(false) => {
+            // Clicking anywhere else takes the focus away and dismisses the popover.
+            if handle.is_visible().unwrap_or(false) && blur_dismisses_quota() {
+                let _ = handle.hide();
+                mark_quota_hidden();
+            }
+        }
         _ => {}
     });
     Ok(window)
@@ -193,11 +207,71 @@ pub fn show_quota_popover(app: &AppHandle, anchor: Option<Rect>) {
     let Ok(window) = ensure_quota_popover(app) else {
         return;
     };
+    forget_quota_focus();
+    QUOTA_REFOCUSED.store(false, Ordering::Relaxed);
     #[cfg(target_os = "macos")]
     let _ = app.show();
     let _ = position_quota_popover(&window, anchor);
     let _ = window.show();
     let _ = window.set_focus();
+    settle_quota_later(app);
+}
+
+/// macOS can take the focus away from a popover while the tray click that opened
+/// it is still settling. Once that has had time to happen, look at the popover
+/// again and finish the opening.
+fn settle_quota_later(app: &AppHandle) {
+    let scheduled = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(QUOTA_FOCUS_GRACE + Duration::from_millis(80)).await;
+        let inside = scheduled.clone();
+        let _ = scheduled.run_on_main_thread(move || settle_quota(&inside));
+    });
+}
+
+fn settle_quota(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(QUOTA_LABEL) else {
+        return;
+    };
+    if !window.is_visible().unwrap_or(false) || window.is_focused().unwrap_or(true) {
+        return;
+    }
+    let own_window_focused = [DASHBOARD_LABEL, WIDGET_LABEL]
+        .iter()
+        .filter_map(|label| app.get_webview_window(*label))
+        .any(|other| other.is_focused().unwrap_or(false));
+    let refocused = QUOTA_REFOCUSED.load(Ordering::Relaxed);
+    match quota_settle(own_window_focused, refocused) {
+        QuotaSettle::Hide => {
+            let _ = window.hide();
+            mark_quota_hidden();
+        }
+        QuotaSettle::Refocus => {
+            QUOTA_REFOCUSED.store(true, Ordering::Relaxed);
+            let _ = window.set_focus();
+        }
+        QuotaSettle::Leave => {}
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum QuotaSettle {
+    /// Another AgentDeck window took the focus, which is a click elsewhere.
+    Hide,
+    /// macOS took the focus while the popover was opening: take it back once, so
+    /// that the next click elsewhere can dismiss the popover.
+    Refocus,
+    Leave,
+}
+
+fn quota_settle(own_window_focused: bool, refocused: bool) -> QuotaSettle {
+    if own_window_focused {
+        QuotaSettle::Hide
+    } else if refocused {
+        QuotaSettle::Leave
+    } else {
+        QuotaSettle::Refocus
+    }
 }
 
 pub fn close_quota_popover(app: &AppHandle) {
@@ -211,6 +285,37 @@ fn mark_quota_hidden() {
     if let Ok(mut last) = LAST_QUOTA_HIDE.lock() {
         *last = Some(Instant::now());
     }
+    forget_quota_focus();
+}
+
+fn mark_quota_focused() {
+    if let Ok(mut focus) = QUOTA_FOCUS.lock() {
+        *focus = Some(Instant::now());
+    }
+}
+
+fn forget_quota_focus() {
+    if let Ok(mut focus) = QUOTA_FOCUS.lock() {
+        *focus = None;
+    }
+}
+
+/// True when losing focus means the user clicked elsewhere. A popover that never
+/// held focus, or lost it right after gaining it, stays open: macOS can blur a
+/// menu-bar popover while the click that opened it is still settling.
+fn blur_dismisses_quota() -> bool {
+    let Ok(mut focus) = QUOTA_FOCUS.lock() else {
+        return false;
+    };
+    if !blur_dismisses(*focus, Instant::now()) {
+        return false;
+    }
+    *focus = None;
+    true
+}
+
+fn blur_dismisses(focused_at: Option<Instant>, now: Instant) -> bool {
+    focused_at.is_some_and(|at| now.saturating_duration_since(at) >= QUOTA_FOCUS_GRACE)
 }
 
 fn recently_hidden() -> bool {
@@ -389,12 +494,33 @@ fn is_expanded_size(width: u32, height: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_expanded_size;
+    use super::{blur_dismisses, is_expanded_size, quota_settle, QuotaSettle, QUOTA_FOCUS_GRACE};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn distinguishes_collapsed_and_expanded_widget_sizes() {
         assert!(!is_expanded_size(18, 150));
         assert!(!is_expanded_size(240, 24));
         assert!(is_expanded_size(260, 360));
+    }
+
+    #[test]
+    fn keeps_the_popover_open_until_a_later_blur() {
+        let now = Instant::now();
+        let just_focused = now - Duration::from_millis(50);
+        let settled = now - QUOTA_FOCUS_GRACE;
+
+        assert!(!blur_dismisses(None, now));
+        assert!(!blur_dismisses(Some(just_focused), now));
+        assert!(blur_dismisses(Some(settled), now));
+    }
+
+    #[test]
+    fn finishes_an_interrupted_opening() {
+        // Another AgentDeck window took the focus: same as a click elsewhere.
+        assert_eq!(quota_settle(true, false), QuotaSettle::Hide);
+        // The focus was lost to the system while opening: take it back, once only.
+        assert_eq!(quota_settle(false, false), QuotaSettle::Refocus);
+        assert_eq!(quota_settle(false, true), QuotaSettle::Leave);
     }
 }

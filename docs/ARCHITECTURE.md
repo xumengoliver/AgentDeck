@@ -24,14 +24,14 @@ AgentDeck 管理主窗口、Agent 浮窗、菜单栏图标，以及按需出现�
 | `widget` | 启动时创建，默认可见 | 贴边/顶部悬浮小组件；展开 260×360，左右收起为 18×150，顶部收起为 240×24；环形进度卡片、置顶、跨工作区、可拖动停靠 |
 | `deepseek-pool` | 本地 HTTP 代理 | OpenAI 兼容 DeepSeek 代理；按余额/策略选 Key，失败切换，不落真实 Key 到客户端 |
 | GitHub Sync | 后台任务 | Device Flow + 加密 secret Gist；配置修改自动上传，远端更新拉取 |
-| `quota` | 按需创建，关闭/再次点击托盘图标隐藏 | 330×420 菜单栏限额 popover；点击系统托盘图标展开，内容为订阅额度卡片 |
+| `quota` | 按需创建，失焦或再次点击托盘图标隐藏 | 330×420 菜单栏限额 popover；点击系统托盘图标展开，内容为订阅额度卡片 |
 
 - 启动默认只显示小组件，不抢焦点；收起后的贴边条只显示状态计数/告警点，不显示品牌 Logo。
 - 浮窗只投影 `working / waiting / approval / error` 状态的 Agent；`idle / offline / paused` 被视为已完成或已结束，不在浮窗出现（完整控制台仍保留）。但若某个已结束父会话仍有进行中的子 Agent，父会话会作为分组标题保留，避免子任务散落成多个顶层条目。
 - ZCode 的 subagent_child 没有 `session_runtime_presence` 记录。适配器对「`last_outcome` 为空且最近 30 分钟仍更新」的子会话推断为运行中；因此父会话结束后仍在跑的子 Agent 会继续进入浮窗。
 - ZCode 的 `session.title` 对子会话只保存首条指令的前 60 字，通常会在任务名中间截断。适配器额外读取首条非 synthetic 文本 part，优先提取「」中的任务名（如 `包 B｜前端：…`）作为显示标题；读取失败时退回数据库标题。
 - DSH 日志中的 transport/tool 失败会在后续成功 assistant 消息或成功 `turn/end` 时清除；已完成且带最终回答的任务即使残留旧的 projection 错误，也按 `idle` 处理而不是红色 `error`。
-- 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。`quota` popover 加入 capability；托盘图标始终创建，点击切换 popover。设置中的 `widgetEnabled` 独立控制 Agent 浮窗显隐；macOS 始终使用 Accessory（无 Dock 图标）。
+- 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。`quota` popover 加入 capability；托盘图标始终创建，点击切换 popover。popover 取得焦点后一旦失焦即隐藏（点击其他位置收起）；取得焦点后 300ms 内的失焦忽略，避免托盘点击引起的立刻失焦把刚弹出的面板关掉。打开 380ms 后再检查一次：面板可见但没有焦点时，若是控制台等自家窗口拿了焦点就收起，否则把焦点补回一次（每次打开最多补一次），保证之后点击别处仍能收起。设置中的 `widgetEnabled` 独立控制 Agent 浮窗显隐；macOS 始终使用 Accessory（无 Dock 图标）。
 - macOS 不会向未激活的 always-on-top 窗口稳定派发 `pointerenter`，因此 Rust 侧每 120ms 轮询全局光标位置：光标进入贴边区域时推送 `deck://expand`，离开展开区域 900ms 后推送 `deck://collapse`。这确保「不点击、不聚焦也能悬浮展开」，并获得真实的悬浮体验。
 - 轮询器只收起由「悬浮」触发的展开；审批通知触发的 8 秒自动展开由前端计时器负责，避免鼠标不在窗口上时被 900ms 的离场逻辑提前打断。
 - 有新的待审批时自动短暂展开（8s，鼠标进入即取消自动收起），并发送原生通知。
