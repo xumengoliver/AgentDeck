@@ -38,7 +38,7 @@ AgentDeck 管理主窗口、Agent 浮窗、菜单栏图标，以及按需出现�
 - 通知的批准/拒绝按钮通过 notification action 映射回 approval id（内存映射，重启后失效）。
 - 拖动 header 停靠：拖到左/右边缘收起为竖向 rail，拖到顶部收起为横向顶栏；位置保存在前端 localStorage，启动和从控制台返回时恢复。
 - 左右/顶部尺寸与停靠坐标由前端 `applyWindowLayout` 计算，硬件/快捷键可以通过 `POST /api/v1/ui/dock/{left|right|top}` 直接切换。
-- 开机自启使用 `tauri-plugin-autostart` 的 macOS LaunchAgent（其他桌面平台对应系统登录项）；设置保存在本地并在开关变化时同步系统登录项。
+- 开机自启使用 `tauri-plugin-autostart` 的 macOS LaunchAgent（其他桌面平台对应系统登录项）；设置保存在本地并在开关变化时同步系统登录项。入口有 设置 → 通用 和托盘右键菜单两处：托盘菜单项带勾选状态，点一下立即生效，登录项更新失败时保持原来的状态。
 - 原生通知使用 `tauri-plugin-notification`；批准/拒绝动作注册为 notification action，点击后通过内存中的 notification→approval 映射回传决策。
 
 ## 分层

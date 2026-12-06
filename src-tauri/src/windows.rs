@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use tauri::ActivationPolicy;
 use tauri::{
     image::Image,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, PhysicalPosition, Rect, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -95,19 +95,40 @@ pub fn setup(app: &mut tauri::App, widget_enabled: bool) -> tauri::Result<()> {
 fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let quota_item = MenuItem::with_id(app, "quota", "显示限额监控", true, None::<&str>)?;
     let dashboard_item = MenuItem::with_id(app, "dashboard", "打开控制台", true, None::<&str>)?;
+    // The same switch as "开机自动启动" on the settings page.
+    let launch_at_login = crate::state::load_settings(&crate::util::app_home()).launch_at_login;
+    let launch_item = CheckMenuItem::with_id(
+        app,
+        "launch-at-login",
+        "开机自动启动",
+        true,
+        launch_at_login,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 AgentDeck", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&quota_item, &dashboard_item, &separator, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &quota_item,
+            &dashboard_item,
+            &launch_item,
+            &separator,
+            &quit_item,
+        ],
+    )?;
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
+    let launch_item_for_menu = launch_item.clone();
     let tray = TrayIconBuilder::with_id("agentdeck-tray")
         .icon(icon)
         .tooltip("AgentDeck · 限额")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "quota" => show_quota_popover(app, None),
             "dashboard" => open_dashboard(app),
+            "launch-at-login" => toggle_launch_at_login(app, &launch_item_for_menu),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -128,6 +149,24 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     // bar item. Keep it managed for the whole app lifetime.
     app.manage(tray);
     Ok(())
+}
+
+/// The tray menu's "开机自动启动" switch: the setting the settings page shows,
+/// applied immediately. The check mark only follows a successful update.
+fn toggle_launch_at_login(app: &AppHandle, item: &CheckMenuItem<tauri::Wry>) {
+    let Some(state) = app.try_state::<crate::state::SharedState>() else {
+        return;
+    };
+    let state = state.inner().clone();
+    let item = item.clone();
+    tauri::async_runtime::spawn(async move {
+        match crate::commands::toggle_launch_at_login(state).await {
+            Ok(enabled) => {
+                let _ = item.set_checked(enabled);
+            }
+            Err(error) => tracing::error!("{error}"),
+        }
+    });
 }
 
 fn build_widget(app: &mut tauri::App, visible: bool) -> tauri::Result<WebviewWindow> {

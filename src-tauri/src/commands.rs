@@ -230,14 +230,8 @@ pub async fn save_settings(
     };
     let mut autostart_warning: Option<String> = None;
     if settings.launch_at_login != previous_launch {
-        let autolaunch = state.app.autolaunch();
-        let autostart_result = if settings.launch_at_login {
-            autolaunch.enable()
-        } else {
-            autolaunch.disable()
-        };
-        if let Err(error) = autostart_result {
-            autostart_warning = Some(format!("开机自启更新失败：{error}"));
+        if let Err(error) = apply_autostart(&state.app, settings.launch_at_login) {
+            autostart_warning = Some(error);
         }
     }
     {
@@ -267,6 +261,34 @@ pub async fn save_settings(
     } else {
         Ok(ControlResult::ok("设置已保存"))
     }
+}
+
+/// Bring the system login item in line with the "launch at login" setting.
+fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    let autolaunch = app.autolaunch();
+    if enabled {
+        autolaunch.enable()
+    } else {
+        autolaunch.disable()
+    }
+    .map_err(|error| format!("开机自启更新失败：{error}"))
+}
+
+/// Flip "launch at login" from the tray menu and save it right away. The
+/// setting only changes once the system login item has been updated.
+pub async fn toggle_launch_at_login(state: SharedState) -> Result<bool, String> {
+    let enabled = {
+        let inner = state.inner.lock().await;
+        !inner.settings.launch_at_login
+    };
+    apply_autostart(&state.app, enabled)?;
+    {
+        let mut inner = state.inner.lock().await;
+        inner.settings.launch_at_login = enabled;
+        inner.save_settings()?;
+    }
+    state.emit_snapshot().await;
+    Ok(enabled)
 }
 
 #[tauri::command]
