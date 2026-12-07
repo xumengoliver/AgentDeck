@@ -98,7 +98,9 @@ describe("confirm dialog", () => {
 
     const accepted = confirm({ title: "清空活动记录？", message: "会清除全部事件。", confirmLabel: "清空" });
     await waitFor(() => expect(screen.getByRole("alertdialog")).toBeTruthy());
-    expect(document.activeElement?.textContent).toBe("取消");
+    // The dialog focuses its safe choice in an effect, which can land a tick
+    // after the element is in the DOM.
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("取消"));
 
     fireEvent.click(screen.getByRole("button", { name: "清空" }));
     await expect(accepted).resolves.toBe(true);
@@ -121,7 +123,7 @@ describe("confirm dialog", () => {
     await waitFor(() => expect(screen.getByRole("alertdialog")).toBeTruthy());
     const cancel = screen.getByRole("button", { name: "取消" });
     const remove = screen.getByRole("button", { name: "删除" });
-    expect(document.activeElement).toBe(cancel);
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
 
     fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(remove);
