@@ -541,6 +541,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
   - 托盘左键与右键菜单打开限额面板的位置一致；面板位于任务栏上方，不遮挡托盘，内容高度变化后底边不移动
   - 原生标题栏为 `#06080c` 深色，文字 `#e9eef7`，与控制台融为一体
   - `setup.exe` 静默安装/卸载通过，安装后 `/api/health` 返回 `version: "0.10.5"`
+- Linux x64：CI 在 Ubuntu 24.04 上构建 `.AppImage` 与 `.deb` 成功；AppImage 为 x86-64 ELF，deb 为合法 ar 包，哈希与 `SHA256SUMS.txt` 一致
 - 本机真实数据：DSH 父子会话分组、ZCode 会话读取已验证；其他未安装工具由合成 fixture 单测覆盖
 
 ## 开发
