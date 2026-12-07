@@ -80,6 +80,8 @@ pub fn setup(app: &mut tauri::App, widget_enabled: bool) -> tauri::Result<()> {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = dashboard.hide();
+                // Closing the console returns to the tray-only mode.
+                let _ = dashboard.set_skip_taskbar(true);
                 if WIDGET_ENABLED.load(Ordering::Relaxed) {
                     show_widget(&handle);
                     let _ = handle.emit_to(WIDGET_LABEL, "deck://collapse", true);
@@ -122,6 +124,8 @@ pub fn setup(app: &mut tauri::App, widget_enabled: bool) -> tauri::Result<()> {
             Err(error) => {
                 tracing::error!("failed to create floating widget: {error}");
                 if let Some(main) = app.get_webview_window(DASHBOARD_LABEL) {
+                    // No widget to fall back to, so the console is the main UI.
+                    let _ = main.set_skip_taskbar(false);
                     let _ = main.show();
                     let _ = main.set_focus();
                 }
@@ -578,6 +582,9 @@ pub fn open_dashboard(app: &AppHandle) {
         // Re-apply in case the window was recreated or Windows reset the frame.
         #[cfg(windows)]
         apply_dark_titlebar(&main);
+        // The tray-only surfaces deliberately stay out of the taskbar; the
+        // console is the one window that gets a taskbar button.
+        let _ = main.set_skip_taskbar(false);
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
@@ -593,6 +600,8 @@ pub fn open_widget(app: &AppHandle) {
     }
     if let Some(main) = app.get_webview_window(DASHBOARD_LABEL) {
         let _ = main.hide();
+        // Back to the tray-only mode: no taskbar button.
+        let _ = main.set_skip_taskbar(true);
     }
     show_widget(app);
     let _ = app.emit_to(WIDGET_LABEL, "deck://collapse", true);
