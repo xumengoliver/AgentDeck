@@ -1,0 +1,187 @@
+name: Release
+
+# Builds the Windows and macOS installers for a published release and attaches
+# them to it. macOS bundles are ad-hoc signed (bundle > macOS > signingIdentity
+# is "-"), so no Apple certificate is needed for a release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the installers to (for example v0.10.4)
+        required: true
+      ref:
+        description: Git ref to build (defaults to the tag)
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows installers
+    runs-on: windows-latest
+    steps:
+      - name: Resolve tag and ref
+        id: target
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.release.tag_name }}"
+          if (-not $tag) { $tag = "${{ inputs.tag }}" }
+          $ref = "${{ inputs.ref }}"
+          if (-not $ref) { $ref = $tag }
+          if (-not $tag) { throw "No release tag was provided." }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "ref=$ref" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows bundles
+        run: pnpm tauri build --bundles nsis,msi
+
+      - name: Collect and rename installers
+        shell: pwsh
+        run: |
+          $version = node -p "require('./src-tauri/tauri.conf.json').version"
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $setup = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          $msi = Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer was not produced." }
+          if (-not $msi) { throw "MSI installer was not produced." }
+          Copy-Item $setup.FullName "release/AgentDeck-$version-windows-x64-setup.exe"
+          Copy-Item $msi.FullName "release/AgentDeck-$version-windows-x64.msi"
+          Get-ChildItem release | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: release/
+          if-no-files-found: error
+
+  macos:
+    name: macOS dmg
+    runs-on: macos-latest
+    steps:
+      - name: Resolve tag and ref
+        id: target
+        shell: bash
+        run: |
+          tag="${{ github.event.release.tag_name }}"
+          if [ -z "$tag" ]; then tag="${{ inputs.tag }}"; fi
+          ref="${{ inputs.ref }}"
+          if [ -z "$ref" ]; then ref="$tag"; fi
+          if [ -z "$tag" ]; then echo "No release tag was provided." >&2; exit 1; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build macOS dmg
+        run: pnpm tauri build --bundles dmg
+
+      - name: Collect and rename dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          mkdir -p release
+          dmg="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          if [ -z "$dmg" ]; then echo "DMG was not produced." >&2; exit 1; fi
+          cp "$dmg" "release/AgentDeck-$version-macOS-arm64.dmg"
+          ls -l release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-installers
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    name: Attach installers to the release
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber
+
+      - name: Refresh SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$tmp" || true
+          if [ -f "$tmp/SHA256SUMS.txt" ]; then
+            # Keep non-installer lines (for example the source zip) and let the
+            # freshly built installers replace stale Windows/macOS lines.
+            while IFS= read -r line; do
+              case "$line" in
+                *windows-x64*|*macOS-arm64*) continue ;;
+                "") continue ;;
+              esac
+              printf '%s\n' "$line" >> "$tmp/keep"
+            done < "$tmp/SHA256SUMS.txt"
+          fi
+          : > "$tmp/SHA256SUMS.txt"
+          if [ -s "$tmp/keep" ]; then cat "$tmp/keep" >> "$tmp/SHA256SUMS.txt"; fi
+          for file in dist/*; do
+            hash="$(sha256sum "$file" | cut -d' ' -f1)"
+            printf '%s  %s\n' "$hash" "$(basename "$file")" >> "$tmp/SHA256SUMS.txt"
+          done
+          gh release upload "$TAG" "$tmp/SHA256SUMS.txt" --clobber
