@@ -1376,6 +1376,16 @@ body.widget-preview-collapsed .widget-shell.dock-top {
   justify-content: center;
 }
 
+/* The provider logo is absolutely positioned for the app-icon tiles elsewhere.
+   Inside the ring the label is a zero-size flex box, so the logo has to stay in
+   flow: absolutely positioned it anchored to the label's top-left corner and
+   spilled out to the right of the circle. */
+.progress-ring-label.has-icon .provider-logo {
+  position: static;
+  inset: auto;
+  margin: 0;
+}
+
 .progress-ring-label .provider-logo {
   filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.35));
 }
