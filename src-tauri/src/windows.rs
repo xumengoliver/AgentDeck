@@ -162,14 +162,28 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
             &quit_item,
         ],
     )?;
-    let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
-
-    let launch_item_for_menu = launch_item.clone();
-    let tray = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
+    let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("AgentDeck · 限额")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(false);
+
+    // macOS menu bar icons are template images: the system tints them white on a
+    // dark menu bar and black on a light one. A coloured app tile would show up
+    // as a dark square there, so macOS gets a monochrome glyph (the D ring and
+    // the control point) and every other platform keeps the coloured icon.
+    #[cfg(target_os = "macos")]
+    {
+        tray_builder = tray_builder.icon_templated(Image::from_bytes(include_bytes!(
+            "../icons/tray-macos.png"
+        ))?);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        tray_builder = tray_builder.icon(Image::from_bytes(include_bytes!("../icons/32x32.png"))?);
+    }
+
+    let launch_item_for_menu = launch_item.clone();
+    let tray = tray_builder
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "quota" => {
                 let anchor = quota_anchor(app);
@@ -709,8 +723,8 @@ fn is_expanded_size(width: u32, height: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        blur_dismisses, is_expanded_size, place_quota_popover, quota_settle, Bounds, QuotaSettle,
-        QUOTA_FOCUS_GRACE,
+        blur_dismisses, is_expanded_size, place_quota_popover, quota_settle, Bounds, Image,
+        QuotaSettle, QUOTA_FOCUS_GRACE,
     };
     use std::time::{Duration, Instant};
 
@@ -726,6 +740,52 @@ mod tests {
         width: 26,
         height: 26,
     };
+
+    /// macOS draws the menu bar icon as a template image: it ignores colour and
+    /// tints the alpha channel (white on a dark menu bar, black on a light one),
+    /// so the asset has to be a white glyph on transparency.
+    ///
+    /// Tauri caps menu bar icons at 22 pt and keeps the bitmap's pixels, so the
+    /// asset is a 44 px canvas (22 pt at 2x, no upscaling) with the glyph inset
+    /// to 28 px / 14 pt: at 22 pt the glyph filled the whole menu bar and read as
+    /// a tall thin ring next to the system icons.
+    #[test]
+    fn ships_a_white_template_tray_icon_for_macos() {
+        let icon = Image::from_bytes(include_bytes!("../icons/tray-macos.png"))
+            .expect("macOS tray icon must decode as a PNG");
+        assert_eq!((icon.width(), icon.height()), (44, 44));
+
+        let mut bounds: Option<(u32, u32, u32, u32)> = None;
+        for (index, pixel) in icon.rgba().chunks_exact(4).enumerate() {
+            if pixel[3] < 24 {
+                continue;
+            }
+            assert_eq!(
+                &pixel[..3],
+                [255, 255, 255],
+                "pixel {index} is not white; macOS would drop the colour"
+            );
+            let x = index as u32 % icon.width();
+            let y = index as u32 / icon.width();
+            bounds = Some(match bounds {
+                None => (x, y, x, y),
+                Some((left, top, right, bottom)) => {
+                    (left.min(x), top.min(y), right.max(x), bottom.max(y))
+                }
+            });
+        }
+
+        let (left, top, right, bottom) = bounds.expect("tray icon must not be blank");
+        let (width, height) = (right - left + 1, bottom - top + 1);
+        assert!(
+            (27..=29).contains(&height),
+            "glyph should be 28 px (14 pt) inside the 44 px canvas, got {width}x{height}"
+        );
+        assert!(
+            width < height,
+            "the glyph is taller than wide, got {width}x{height}"
+        );
+    }
 
     #[test]
     fn distinguishes_collapsed_and_expanded_widget_sizes() {

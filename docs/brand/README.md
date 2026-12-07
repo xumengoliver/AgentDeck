@@ -21,11 +21,14 @@ Logo 是一个 D 形的环形操控台：环上有三个 Agent 节点，中间�
 | `logo.png` | 512×512 PNG，社交媒体/文档预览 |
 | `assets/logo.svg` | 与 `docs/brand/logo.svg` 相同的源文件，供资源构建使用 |
 | `public/favicon.svg` | 浏览器/网页预览 favicon，与当前品牌标识保持一致 |
+| `src-tauri/icons/tray-macos.png` | macOS 菜单栏单色图标（模板图，44×44 画布、图形 28px 高），只有 D 环和缩小的控制点 |
 
 桌面 App 图标由 `assets/logo.svg` 生成：
 
 ```bash
 pnpm tauri icon assets/logo.svg
 ```
+
+菜单栏图标在 macOS 上必须走模板图：系统只取 alpha 通道，深色菜单栏渲染成白色、浅色菜单栏渲染成黑色，彩色图标在那里会变成一块深色方块。所以 `src-tauri/icons/tray-macos.png` 是去掉深色底、只保留 D 环和控制点的纯白图形：44×44 画布对应菜单栏 22pt 槽位（Retina 2x，避免被放大），图形本身 28px（14pt）高，和系统图标视觉尺寸一致；Windows / Linux 继续用彩色的 `src-tauri/icons/32x32.png`。改 logo 时这个 PNG 要一起重画，并在深色、浅色菜单栏下各确认一次。
 
 UI 中使用 `src/components/AgentDeckLogo.tsx`，Widget、Dashboard 顶栏、头像位和加载页共用同一个标识。
