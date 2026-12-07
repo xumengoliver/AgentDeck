@@ -350,6 +350,9 @@ pub fn default_install_context(port: u16, settings: crate::model::Settings) -> I
 mod tests {
     use super::*;
 
+    // Windows hook installation is not supported yet, so this integration
+    // path is only exercised on macOS/Linux.
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn claude_settings_merge_is_idempotent() {
         let dir = std::env::temp_dir().join(format!("agentdeck-int-{}", uuid::Uuid::now_v7()));

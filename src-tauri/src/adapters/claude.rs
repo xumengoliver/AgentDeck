@@ -1388,10 +1388,10 @@ mod tests {
         assert_eq!(agent.source, AgentSource::History);
         assert_eq!(agent.tokens.input, 270);
         assert_eq!(agent.project, "demo");
-        let transcript_text = transcript.to_string_lossy().to_string();
+        // Compare as paths: Windows accepts mixed `/` and `\` separators.
         assert_eq!(
-            agent.transcript_path.as_deref(),
-            Some(transcript_text.as_str())
+            agent.transcript_path.as_deref().map(std::path::Path::new),
+            Some(transcript.as_path())
         );
         let expected_resume = format!("claude --resume {parent}");
         assert_eq!(
