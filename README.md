@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck 指挥中心：总览面板、Agent 列表、审批队列与最近事件" width="100%">
 
-<p align="center"><em>v0.10.5 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
+<p align="center"><em>v0.10.6 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -527,7 +527,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 
 ## 测试与验证
 
-- Rust：`cargo test --lib` → **92 tests**（Linux CI 全绿；Windows 本机 91 passed，Claude hooks 安装用例仅在 macOS/Linux 运行）
+- Rust：`cargo test --lib` → **93 tests**（Linux CI 全绿；Windows 本机 91 passed，Claude hooks 安装用例仅在 macOS/Linux 运行）
 - 前端：`pnpm test` → **73 passed**；`pnpm typecheck`、`pnpm build` 通过
 - macOS 生产构建实测：
   - 启动默认只出现 18×150 的竖向贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）
