@@ -43,6 +43,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
    - Linux：`AgentDeck-X.Y.Z-linux-x64.AppImage` + `AgentDeck-X.Y.Z-linux-amd64.deb`
    - 三端构建都成功后统一刷新 `SHA256SUMS.txt`
 5. macOS 构建未做 Apple 公证；Windows 安装包未做代码签名；Linux 的 AppImage 需要 `chmod +x` 后运行。发布说明里保留 Gatekeeper / SmartScreen 提示。
+6. GitHub 托管的 macOS arm64 runner 偶发容量不足（排队约 15 分钟后被取消）。遇到时保留草稿、稍后重跑 Release workflow 即可；Windows/Linux 构建不受影响。
 
 ## 设计约束
 
