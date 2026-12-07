@@ -436,6 +436,44 @@ fn version_key(value: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Installer names to look for on the latest release, most preferred first.
+fn update_asset_suffixes() -> Vec<&'static str> {
+    if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            vec!["-macOS-arm64.dmg", ".dmg"]
+        } else {
+            vec!["-macOS-x64.dmg", "-macOS-x86_64.dmg", ".dmg"]
+        }
+    } else if cfg!(target_os = "windows") {
+        vec!["-windows-x64-setup.exe", "-setup.exe", ".msi"]
+    } else {
+        vec![".AppImage", ".deb"]
+    }
+}
+
+fn find_update_asset<'a>(
+    assets: &'a [serde_json::Value],
+    suffixes: &[&str],
+) -> Option<&'a serde_json::Value> {
+    suffixes.iter().find_map(|suffix| {
+        assets.iter().find(|asset| {
+            asset
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|name| name.ends_with(suffix))
+        })
+    })
+}
+
+/// The release asset's file name, so the download keeps the name the release
+/// page shows (and the installer keeps its extension).
+fn update_file_name(download_url: &str) -> Option<&str> {
+    download_url
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\'))
+}
+
 #[tauri::command]
 pub async fn check_update(state: State<'_, SharedState>) -> Result<UpdateInfo, String> {
     let response = state
@@ -466,16 +504,11 @@ pub async fn check_update(state: State<'_, SharedState>) -> Result<UpdateInfo, S
         .get("assets")
         .and_then(serde_json::Value::as_array)
         .and_then(|assets| {
-            assets.iter().find_map(|asset| {
-                let name = asset.get("name")?.as_str()?;
-                if name.ends_with(".dmg") && name.contains("arm64") {
-                    asset
-                        .get("browser_download_url")?
-                        .as_str()
-                        .map(str::to_string)
-                } else {
-                    None
-                }
+            find_update_asset(assets, &update_asset_suffixes()).and_then(|asset| {
+                asset
+                    .get("browser_download_url")?
+                    .as_str()
+                    .map(str::to_string)
             })
         });
     Ok(UpdateInfo {
@@ -534,7 +567,10 @@ pub async fn download_update(
         .map_err(|error| format!("读取更新包失败：{error}"))?;
     let dir = dirs::download_dir().ok_or_else(|| "找不到下载目录".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|error| format!("无法创建下载目录：{error}"))?;
-    let file = dir.join(format!("AgentDeck-{latest_version}-macOS-arm64.dmg"));
+    let file_name = update_file_name(&download_url)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("AgentDeck-{latest_version}-update.bin"));
+    let file = dir.join(file_name);
     std::fs::write(&file, &bytes).map_err(|error| format!("写入更新包失败：{error}"))?;
     let path = file.to_string_lossy().to_string();
     #[cfg(target_os = "macos")]
@@ -914,4 +950,73 @@ pub async fn use_zcode_reset_card(
     } else {
         "已使用 5 小时额度重置卡"
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn finds_the_most_preferred_installer_asset() {
+        let assets = vec![
+            json!({
+                "name": "AgentDeck-0.11.0-source.zip",
+                "browser_download_url": "https://example.com/source.zip"
+            }),
+            json!({
+                "name": "AgentDeck-0.11.0-windows-x64.msi",
+                "browser_download_url": "https://example.com/setup.msi"
+            }),
+            json!({
+                "name": "AgentDeck-0.11.0-windows-x64-setup.exe",
+                "browser_download_url": "https://example.com/setup.exe"
+            }),
+        ];
+        let picked = find_update_asset(&assets, &["-windows-x64-setup.exe", ".msi"]).unwrap();
+        assert_eq!(
+            picked["browser_download_url"],
+            "https://example.com/setup.exe"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_next_suffix() {
+        let assets = vec![json!({
+            "name": "AgentDeck-0.11.0-windows-x64.msi",
+            "browser_download_url": "https://example.com/setup.msi"
+        })];
+        let picked = find_update_asset(&assets, &["-windows-x64-setup.exe", ".msi"]).unwrap();
+        assert_eq!(
+            picked["browser_download_url"],
+            "https://example.com/setup.msi"
+        );
+    }
+
+    #[test]
+    fn ignores_assets_without_a_match() {
+        let assets = vec![json!({"name": "AgentDeck-0.11.0-source.zip"})];
+        assert!(find_update_asset(&assets, &["-setup.exe", ".msi"]).is_none());
+    }
+
+    #[test]
+    fn keeps_the_asset_name_from_the_download_url() {
+        assert_eq!(
+            update_file_name(
+                "https://github.com/xumengoliver/AgentDeck/releases/download/v0.11.0/AgentDeck-0.11.0-windows-x64-setup.exe"
+            ),
+            Some("AgentDeck-0.11.0-windows-x64-setup.exe")
+        );
+        assert_eq!(update_file_name("https://example.com/"), None);
+    }
+
+    #[test]
+    fn prefers_the_current_platform_installer() {
+        let suffixes = update_asset_suffixes();
+        assert!(!suffixes.is_empty());
+        #[cfg(target_os = "windows")]
+        assert_eq!(suffixes[0], "-windows-x64-setup.exe");
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        assert_eq!(suffixes[0], "-macOS-arm64.dmg");
+    }
 }

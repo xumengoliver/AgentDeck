@@ -3,7 +3,7 @@
 [![CI](https://github.com/xumengoliver/AgentDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/xumengoliver/AgentDeck/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/xumengoliver/AgentDeck?sort=semver)](https://github.com/xumengoliver/AgentDeck/releases)
-[![Download](https://img.shields.io/badge/Download-macOS%20Apple%20Silicon-c8f56a)](https://github.com/xumengoliver/AgentDeck/releases/latest)
+[![Download](https://img.shields.io/badge/Download-macOS%20%7C%20Windows-c8f56a)](https://github.com/xumengoliver/AgentDeck/releases/latest)
 
 **本地优先的多 Agent 控制台。**<br>
 一个窗口看清 Claude Code、Codex CLI、DeepSeek Harness、OpenCode、ZCode 与 Gemini CLI 的状态、任务、审批、额度、账号池，以及 5h/周额度重置倒计时。默认是一只贴边浮窗；展开就是完整控制台。也可以切换为仅菜单栏图标，点击展开限额面板。
@@ -181,7 +181,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 ## 快速开始
 
-> 想直接试用：从 [Releases](https://github.com/xumengoliver/AgentDeck/releases/latest) 下载 macOS arm64 构建（当前构建仅做 ad-hoc 签名、未做 Apple 公证，首次打开需在「系统设置 → 隐私与安全性」中放行），或按下文从源码运行。
+> 想直接试用：从 [Releases](https://github.com/xumengoliver/AgentDeck/releases/latest) 下载构建——macOS arm64 的 `.dmg`，或 Windows x64 的 `.exe` / `.msi` 安装包。macOS 构建仅做 ad-hoc 签名、未做 Apple 公证，首次打开需在「系统设置 → 隐私与安全性」中放行；Windows 安装包未做代码签名，若出现 SmartScreen 提示，点「更多信息 → 仍要运行」。或按下文从源码运行。
 
 ### 环境要求
 
@@ -216,6 +216,7 @@ pnpm install
 pnpm desktop        # tauri dev
 pnpm desktop:build  # 构建当前平台安装包
 # macOS .app: src-tauri/target/release/bundle/macos/AgentDeck.app
+# Windows 安装包: src-tauri/target/release/bundle/nsis/AgentDeck_<version>_x64-setup.exe
 ```
 
 首次启动会直接出现贴边悬浮小组件：
