@@ -17,7 +17,7 @@ import {
 import type { Agent, Approval, DashboardSnapshot, QuotaWindow, ZcodeAccountView, ZcodePoolSnapshot } from "../types";
 import { deck, isTauriRuntime } from "../lib/deckClient";
 import { activeAgentsForWidget, groupAgents, type AgentGroup } from "../lib/agents";
-import { dockSideForBounds, type DockSide } from "../lib/dock";
+import { dockSideForBounds, dockWindowPosition, type DockSide } from "../lib/dock";
 import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
 import { cn, compactNumber, money, relativeTime, resetCountdown, riskLabel } from "../lib/format";
 import { quotaTinyText } from "../lib/quotas";
@@ -90,18 +90,20 @@ async function applyWindowLayout(expanded: boolean, side: DockSide): Promise<voi
     const scale = await win.scaleFactor();
     const width = Math.round(logical.width * scale);
     const height = Math.round(logical.height * scale);
-    const margin = Math.round(6 * scale);
-    const topMargin = Math.round(30 * scale);
-    const x =
-      side === "left"
-        ? monitor.position.x + margin
-        : side === "top"
-          ? monitor.position.x + Math.round((monitor.size.width - width) / 2)
-          : monitor.position.x + monitor.size.width - width - margin;
-    const y =
-      side === "top"
-        ? monitor.position.y + topMargin
-        : Math.round(monitor.position.y + (monitor.size.height - height) / 2);
+    // The collapsed rail sits flush on the screen edge; the expanded panel
+    // keeps a small inset so its rounded corners are not cut by the edge.
+    const inset = expanded ? Math.round(6 * scale) : 0;
+    const { x, y } = dockWindowPosition(
+      {
+        x: monitor.workArea.position.x,
+        y: monitor.workArea.position.y,
+        width: monitor.workArea.size.width,
+        height: monitor.workArea.size.height
+      },
+      { width, height },
+      side,
+      inset
+    );
     await win.setPosition(new PhysicalPosition(x, y));
   } catch {
     /* window geometry is best-effort; never block the UI */
@@ -210,10 +212,10 @@ export function WidgetApp() {
         if (!monitor) return;
         const nextSide = dockSideForBounds(
           {
-            x: monitor.position.x,
-            y: monitor.position.y,
-            width: monitor.size.width,
-            height: monitor.size.height
+            x: monitor.workArea.position.x,
+            y: monitor.workArea.position.y,
+            width: monitor.workArea.size.width,
+            height: monitor.workArea.size.height
           },
           { x: position.x, y: position.y },
           { width: size.width, height: size.height }

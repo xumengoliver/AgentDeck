@@ -20,9 +20,13 @@ use tauri::{
 pub const WIDGET_LABEL: &str = "widget";
 pub const DASHBOARD_LABEL: &str = "main";
 pub const QUOTA_LABEL: &str = "quota";
+const TRAY_ID: &str = "agentdeck-tray";
 
 static WIDGET_ENABLED: AtomicBool = AtomicBool::new(true);
 static LAST_QUOTA_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
+/// The tray icon rect the open popover was anchored to, so a height change can
+/// keep the bottom edge above the taskbar.
+static QUOTA_ANCHOR: Mutex<Option<Rect>> = Mutex::new(None);
 /// When the visible popover last took keyboard focus. `None` means it has not
 /// held focus since it was shown, or that it is hidden.
 static QUOTA_FOCUS: Mutex<Option<Instant>> = Mutex::new(None);
@@ -32,6 +36,39 @@ static QUOTA_REFOCUSED: AtomicBool = AtomicBool::new(false);
 /// A blur this soon after the popover took focus is ignored: macOS can blur a
 /// menu-bar popover while the tray click that opened it is still settling.
 const QUOTA_FOCUS_GRACE: Duration = Duration::from_millis(300);
+
+/// Paints the native Windows title bar in the console's dark palette. The
+/// immersive dark-mode flag is what Windows 10 understands; the explicit
+/// caption/text/border colors need Windows 11 and are ignored elsewhere.
+#[cfg(windows)]
+fn apply_dark_titlebar(window: &WebviewWindow) {
+    use core::ffi::c_void;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE,
+    };
+
+    fn color_ref(red: u8, green: u8, blue: u8) -> u32 {
+        u32::from(red) | (u32::from(green) << 8) | (u32::from(blue) << 16)
+    }
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let set = |attribute: DWMWINDOWATTRIBUTE, value: u32| unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            std::ptr::from_ref(&value).cast::<c_void>(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    };
+    // Caption #06080c, text #e9eef7 and border #1d2634, matching styles.css.
+    set(DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
+    set(DWMWA_CAPTION_COLOR, color_ref(0x06, 0x08, 0x0c));
+    set(DWMWA_TEXT_COLOR, color_ref(0xe9, 0xee, 0xf7));
+    set(DWMWA_BORDER_COLOR, color_ref(0x1d, 0x26, 0x34));
+}
 
 pub fn setup(app: &mut tauri::App, widget_enabled: bool) -> tauri::Result<()> {
     let app_handle = app.handle().clone();
@@ -49,6 +86,10 @@ pub fn setup(app: &mut tauri::App, widget_enabled: bool) -> tauri::Result<()> {
                 }
             }
         });
+        // The console is the only decorated window: blend its title bar into
+        // the dark UI instead of leaving the system's light one.
+        #[cfg(windows)]
+        apply_dark_titlebar(&main);
     }
 
     // AgentDeck lives in the menu bar. Keep it out of the Dock, Cmd+Tab and
@@ -120,19 +161,23 @@ fn build_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
     let launch_item_for_menu = launch_item.clone();
-    let tray = TrayIconBuilder::with_id("agentdeck-tray")
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .tooltip("AgentDeck · 限额")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
-            "quota" => show_quota_popover(app, None),
+            "quota" => {
+                let anchor = quota_anchor(app);
+                show_quota_popover(app, anchor);
+            }
             "dashboard" => open_dashboard(app),
             "launch-at-login" => toggle_launch_at_login(app, &launch_item_for_menu),
             "quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
+            tracing::debug!("tray icon event: {event:?}");
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
@@ -221,9 +266,25 @@ fn ensure_quota_popover(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 mark_quota_hidden();
             }
         }
+        WindowEvent::Resized(_) => {
+            // The panel sizes itself to its cards after it is shown; keep the
+            // bottom edge above the taskbar instead of leaving a gap or
+            // letting the taller panel cover the tray.
+            if handle.is_visible().unwrap_or(false) {
+                let anchor = QUOTA_ANCHOR.lock().ok().and_then(|current| *current);
+                let _ = position_quota_popover(&handle, anchor);
+            }
+        }
         _ => {}
     });
     Ok(window)
+}
+
+/// The current tray icon rectangle, used to anchor both the left-click popover
+/// and the one opened from the tray menu.
+fn quota_anchor(app: &AppHandle) -> Option<Rect> {
+    app.tray_by_id(TRAY_ID)
+        .and_then(|tray| tray.rect().ok().flatten())
 }
 
 pub fn toggle_quota_popover(app: &AppHandle, anchor: Option<Rect>) {
@@ -246,6 +307,13 @@ pub fn show_quota_popover(app: &AppHandle, anchor: Option<Rect>) {
     let Ok(window) = ensure_quota_popover(app) else {
         return;
     };
+    // A menu item has no click rect, so fall back to the tray icon's rect:
+    // both entry points must put the panel in the same place.
+    let anchor = anchor.or_else(|| quota_anchor(app));
+    tracing::debug!("quota popover anchor: {anchor:?}");
+    if let Ok(mut current) = QUOTA_ANCHOR.lock() {
+        *current = anchor;
+    }
     forget_quota_focus();
     QUOTA_REFOCUSED.store(false, Ordering::Relaxed);
     #[cfg(target_os = "macos")]
@@ -366,45 +434,130 @@ fn recently_hidden() -> bool {
         .unwrap_or(false)
 }
 
+/// Physical bounds used for popover placement; `width`/`height` are pixel sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Bounds {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Bounds {
+    fn right(self) -> i32 {
+        self.x + self.width
+    }
+
+    fn bottom(self) -> i32 {
+        self.y + self.height
+    }
+}
+
+/// Places the popover inside the monitor's work area, next to the tray icon.
+///
+/// An icon that sits in a taskbar/menu bar is outside the work area, so the
+/// panel goes above a bottom bar and below a top bar. Without an icon rect it
+/// falls back to the platform's usual corner: bottom-right on Windows/Linux,
+/// top-right on macOS.
+fn place_quota_popover(
+    work: Bounds,
+    size: (i32, i32),
+    anchor: Option<Bounds>,
+    margin: i32,
+    macos: bool,
+) -> (i32, i32) {
+    let (width, height) = size;
+    let min_x = work.x + margin;
+    let max_x = (work.right() - width - margin).max(min_x);
+    let min_y = work.y + margin;
+    let max_y = (work.bottom() - height - margin).max(min_y);
+
+    let Some(anchor) = anchor else {
+        return if macos {
+            (max_x, min_y)
+        } else {
+            (max_x, max_y)
+        };
+    };
+
+    let above = anchor.y + anchor.height / 2 > work.y + work.height / 2;
+    let align_right = anchor.x + anchor.width / 2 > work.x + work.width / 2;
+    let x = if align_right {
+        anchor.right() - width
+    } else {
+        anchor.x
+    };
+    let y = if above {
+        anchor.y - height - margin
+    } else {
+        anchor.bottom() + margin
+    };
+    (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
+}
+
 fn position_quota_popover(window: &WebviewWindow, anchor: Option<Rect>) -> tauri::Result<()> {
-    let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
+    let size = window.outer_size()?;
+    let window_scale = window.scale_factor()?;
+    let anchor = anchor.map(|rect| {
+        let position = rect.position.to_physical::<f64>(window_scale);
+        let size = rect.size.to_physical::<f64>(window_scale);
+        Bounds {
+            x: position.x.round() as i32,
+            y: position.y.round() as i32,
+            width: size.width.round() as i32,
+            height: size.height.round() as i32,
+        }
+    });
+    // The hidden popover's own monitor is stale, so prefer the monitor that
+    // contains the tray icon the user just clicked.
+    let monitor = anchor
+        .and_then(|bounds| {
+            window
+                .monitor_from_point(
+                    f64::from(bounds.x) + f64::from(bounds.width) / 2.0,
+                    f64::from(bounds.y) + f64::from(bounds.height) / 2.0,
+                )
+                .ok()
+                .flatten()
+        })
+        .or(window.current_monitor()?)
+        .or(window.primary_monitor()?);
+    let Some(monitor) = monitor else {
         return Ok(());
     };
-    let size = window.outer_size()?;
-    let scale = window.scale_factor()?;
-    let margin = (8.0 * scale) as i32;
-    let monitor_x = monitor.position().x;
-    let monitor_y = monitor.position().y;
-    let monitor_w = monitor.size().width as i32;
-    let monitor_h = monitor.size().height as i32;
-    let max_x = monitor_x + monitor_w - size.width as i32 - margin;
-    let max_y = monitor_y + monitor_h - size.height as i32 - margin;
-    let (mut x, mut y) = if let Some(rect) = anchor {
-        let position = rect.position.to_physical::<f64>(scale);
-        let anchor_size = rect.size.to_physical::<f64>(scale);
-        (
-            position.x as i32 + anchor_size.width as i32 - size.width as i32,
-            position.y as i32 + anchor_size.height as i32 + margin,
-        )
-    } else {
-        (max_x, monitor_y + (40.0 * scale) as i32)
+    let work = monitor.work_area();
+    let work_bounds = Bounds {
+        x: work.position.x,
+        y: work.position.y,
+        width: work.size.width as i32,
+        height: work.size.height as i32,
     };
-    x = x.clamp(monitor_x + margin, max_x.max(monitor_x + margin));
-    y = y.clamp(monitor_y + margin, max_y.max(monitor_y + margin));
+    let margin = (8.0 * monitor.scale_factor()).round() as i32;
+    let (x, y) = place_quota_popover(
+        work_bounds,
+        (size.width as i32, size.height as i32),
+        anchor,
+        margin,
+        cfg!(target_os = "macos"),
+    );
+    tracing::debug!(
+        "quota popover at {x},{y} size {}x{} work {work_bounds:?}",
+        size.width,
+        size.height
+    );
     window.set_position(PhysicalPosition::new(x, y))
 }
 
-/// Keep the collapsed widget pinned to the right edge, vertically centered.
+/// Keep the collapsed widget pinned to the right edge of the work area,
+/// vertically centered.
 fn dock_right(widget: &WebviewWindow) -> tauri::Result<()> {
-    let Some(monitor) = widget.primary_monitor()?.or(widget.current_monitor()?) else {
+    let Some(monitor) = widget.current_monitor()?.or(widget.primary_monitor()?) else {
         return Ok(());
     };
     let size = widget.outer_size()?;
-    let monitor_position = monitor.position();
-    let monitor_size = monitor.size();
-    let margin = 6i32;
-    let x = monitor_position.x + monitor_size.width as i32 - size.width as i32 - margin;
-    let y = monitor_position.y + (monitor_size.height as i32 - size.height as i32) / 2;
+    let work = monitor.work_area();
+    let x = work.position.x + work.size.width as i32 - size.width as i32;
+    let y = work.position.y + (work.size.height as i32 - size.height as i32) / 2;
     widget.set_position(PhysicalPosition::new(x, y))?;
     let _ = widget.set_always_on_top(true);
     let _ = widget.set_visible_on_all_workspaces(true);
@@ -422,6 +575,9 @@ pub fn show_widget(app: &AppHandle) {
 
 pub fn open_dashboard(app: &AppHandle) {
     if let Some(main) = app.get_webview_window(DASHBOARD_LABEL) {
+        // Re-apply in case the window was recreated or Windows reset the frame.
+        #[cfg(windows)]
+        apply_dark_titlebar(&main);
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
@@ -464,6 +620,7 @@ async fn hover_monitor(app: AppHandle) {
     let mut outside_since: Option<std::time::Instant> = None;
     let mut last_action = std::time::Instant::now();
     let mut hover_expanded = false;
+    let mut last_inside: Option<bool> = None;
     loop {
         tokio::time::sleep(Duration::from_millis(120)).await;
         if !WIDGET_ENABLED.load(Ordering::Relaxed) {
@@ -491,6 +648,15 @@ async fn hover_monitor(app: AppHandle) {
             && cursor.x <= position.x as f64 + size.width as f64 + margin
             && cursor.y >= position.y as f64 - margin
             && cursor.y <= position.y as f64 + size.height as f64 + margin;
+        if last_inside != Some(inside) {
+            tracing::debug!(
+                "widget hover inside={inside} at {:?} size {:?} cursor {:?}",
+                position,
+                size,
+                cursor
+            );
+            last_inside = Some(inside);
+        }
         let expanded = is_expanded_size(size.width, size.height);
         if inside {
             outside_since = None;
@@ -533,8 +699,24 @@ fn is_expanded_size(width: u32, height: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{blur_dismisses, is_expanded_size, quota_settle, QuotaSettle, QUOTA_FOCUS_GRACE};
+    use super::{
+        blur_dismisses, is_expanded_size, place_quota_popover, quota_settle, Bounds, QuotaSettle,
+        QUOTA_FOCUS_GRACE,
+    };
     use std::time::{Duration, Instant};
+
+    const WORK: Bounds = Bounds {
+        x: 0,
+        y: 0,
+        width: 2560,
+        height: 1380,
+    };
+    const TRAY_ICON: Bounds = Bounds {
+        x: 2490,
+        y: 1388,
+        width: 26,
+        height: 26,
+    };
 
     #[test]
     fn distinguishes_collapsed_and_expanded_widget_sizes() {
@@ -561,5 +743,74 @@ mod tests {
         // The focus was lost to the system while opening: take it back, once only.
         assert_eq!(quota_settle(false, false), QuotaSettle::Refocus);
         assert_eq!(quota_settle(false, true), QuotaSettle::Leave);
+    }
+
+    #[test]
+    fn puts_the_popover_above_a_bottom_taskbar_icon() {
+        let (x, y) = place_quota_popover(WORK, (413, 525), Some(TRAY_ICON), 10, false);
+        assert_eq!(x + 413, TRAY_ICON.right());
+        // The icon is inside the taskbar, so the panel is clamped to the work
+        // area with the same margin instead of ending below it.
+        assert_eq!(y, WORK.bottom() - 525 - 10);
+        assert!(y + 525 <= WORK.bottom() - 10);
+    }
+
+    #[test]
+    fn puts_the_popover_below_a_top_menu_bar_icon() {
+        let work = Bounds {
+            x: 0,
+            y: 25,
+            width: 2560,
+            height: 1355,
+        };
+        let icon = Bounds {
+            x: 2490,
+            y: 0,
+            width: 26,
+            height: 24,
+        };
+        let (x, y) = place_quota_popover(work, (413, 525), Some(icon), 10, true);
+        assert_eq!(x + 413, icon.right());
+        // The work area starts below the menu bar, so the panel is pushed down
+        // to the first position that keeps the margin.
+        assert_eq!(y, work.y + 10);
+    }
+
+    #[test]
+    fn clamps_the_popover_inside_the_work_area() {
+        let work = Bounds {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 300,
+        };
+        let icon = Bounds {
+            x: 5,
+            y: 280,
+            width: 24,
+            height: 24,
+        };
+        let (x, y) = place_quota_popover(work, (413, 525), Some(icon), 8, false);
+        assert_eq!((x, y), (8, 8));
+    }
+
+    #[test]
+    fn keeps_the_bottom_edge_glued_to_the_tray_when_the_height_changes() {
+        for height in [175, 300, 525] {
+            let (_, y) = place_quota_popover(WORK, (413, height), Some(TRAY_ICON), 10, false);
+            assert_eq!(y + height, WORK.bottom() - 10);
+        }
+    }
+
+    #[test]
+    fn falls_back_to_the_platform_corner_without_an_anchor() {
+        assert_eq!(
+            place_quota_popover(WORK, (413, 525), None, 10, false),
+            (WORK.width - 413 - 10, WORK.height - 525 - 10)
+        );
+        assert_eq!(
+            place_quota_popover(WORK, (413, 525), None, 10, true),
+            (WORK.width - 413 - 10, 10)
+        );
     }
 }

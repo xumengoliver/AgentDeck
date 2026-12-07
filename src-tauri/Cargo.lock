@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "agentdeck"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "anyhow",
  "argon2",
@@ -47,6 +47,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows 0.62.2",
  "zstd",
 ]
 

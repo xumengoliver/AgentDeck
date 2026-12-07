@@ -31,13 +31,14 @@ AgentDeck 管理主窗口、Agent 浮窗、菜单栏图标，以及按需出现�
 - ZCode 的 subagent_child 没有 `session_runtime_presence` 记录。适配器对「`last_outcome` 为空且最近 30 分钟仍更新」的子会话推断为运行中；因此父会话结束后仍在跑的子 Agent 会继续进入浮窗。
 - ZCode 的 `session.title` 对子会话只保存首条指令的前 60 字，通常会在任务名中间截断。适配器额外读取首条非 synthetic 文本 part，优先提取「」中的任务名（如 `包 B｜前端：…`）作为显示标题；读取失败时退回数据库标题。
 - DSH 日志中的 transport/tool 失败会在后续成功 assistant 消息或成功 `turn/end` 时清除；已完成且带最终回答的任务即使残留旧的 projection 错误，也按 `idle` 处理而不是红色 `error`。
-- 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。`quota` popover 加入 capability；托盘图标始终创建，点击切换 popover。popover 取得焦点后一旦失焦即隐藏（点击其他位置收起）；取得焦点后 300ms 内的失焦忽略，避免托盘点击引起的立刻失焦把刚弹出的面板关掉。打开 380ms 后再检查一次：面板可见但没有焦点时，若是控制台等自家窗口拿了焦点就收起，否则把焦点补回一次（每次打开最多补一次），保证之后点击别处仍能收起。设置中的 `widgetEnabled` 独立控制 Agent 浮窗显隐；macOS 始终使用 Accessory（无 Dock 图标）。
+- 小组件窗口通过 Tauri capability 单独授权 `core:window:allow-set-size` / `allow-set-position`，前端可动态展开/收起并保持贴右边缘。`quota` popover 加入 capability；托盘图标始终创建，点击切换 popover。popover 以托盘图标 rect 为锚点，并按所在显示器的工作区（排除任务栏/Dock）定位：图标在任务栏里时面板放在图标上方，面板随内容改变高度后重新定位，底边始终留在工作区内，不会盖住托盘。popover 取得焦点后一旦失焦即隐藏（点击其他位置收起）；取得焦点后 300ms 内的失焦忽略，避免托盘点击引起的立刻失焦把刚弹出的面板关掉。打开 380ms 后再检查一次：面板可见但没有焦点时，若是控制台等自家窗口拿了焦点就收起，否则把焦点补回一次（每次打开最多补一次），保证之后点击别处仍能收起。设置中的 `widgetEnabled` 独立控制 Agent 浮窗显隐；macOS 始终使用 Accessory（无 Dock 图标）。
 - macOS 不会向未激活的 always-on-top 窗口稳定派发 `pointerenter`，因此 Rust 侧每 120ms 轮询全局光标位置：光标进入贴边区域时推送 `deck://expand`，离开展开区域 900ms 后推送 `deck://collapse`。这确保「不点击、不聚焦也能悬浮展开」，并获得真实的悬浮体验。
 - 轮询器只收起由「悬浮」触发的展开；审批通知触发的 8 秒自动展开由前端计时器负责，避免鼠标不在窗口上时被 900ms 的离场逻辑提前打断。
 - 有新的待审批时自动短暂展开（8s，鼠标进入即取消自动收起），并发送原生通知。
 - 通知的批准/拒绝按钮通过 notification action 映射回 approval id（内存映射，重启后失效）。
 - 拖动 header 停靠：拖到左/右边缘收起为竖向 rail，拖到顶部收起为横向顶栏；位置保存在前端 localStorage，启动和从控制台返回时恢复。
-- 左右/顶部尺寸与停靠坐标由前端 `applyWindowLayout` 计算，硬件/快捷键可以通过 `POST /api/v1/ui/dock/{left|right|top}` 直接切换。
+- 左右/顶部尺寸与停靠坐标由前端 `applyWindowLayout` 按显示器工作区计算：收起时完全贴边，展开时留 6px 圆角间距；硬件/快捷键可以通过 `POST /api/v1/ui/dock/{left|right|top}` 直接切换。
+- Windows 控制台使用深色沉浸式标题栏，并通过 DWM 的 caption/text/border 颜色匹配控制台的 `#06080c` / `#e9eef7` / `#1d2634`；Windows 10 只支持深色模式，颜色参数会被忽略。
 - 开机自启使用 `tauri-plugin-autostart` 的 macOS LaunchAgent（其他桌面平台对应系统登录项）；设置保存在本地并在开关变化时同步系统登录项。入口有 设置 → 通用 和托盘右键菜单两处：托盘菜单项带勾选状态，点一下立即生效，登录项更新失败时保持原来的状态。
 - 原生通知使用 `tauri-plugin-notification`；批准/拒绝动作注册为 notification action，点击后通过内存中的 notification→approval 映射回传决策。
 
