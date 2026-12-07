@@ -32,6 +32,17 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 - 不要提交真实会话、prompt、token、数据库、`~/.agentdeck` 配置或本机绝对路径截图。
 - 新增 UI 或交互时，同步更新 `README.md` / `docs/` 中的相关说明。
 
+## 发版
+
+1. 更新版本号：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 里的 `agentdeck` 包、`src-tauri/tauri.conf.json`、`src-tauri/src/model.rs`、`src/demo/demoSnapshot.ts`；同时同步 `README.md` 与 `docs/API.md` 中的版本示例。
+2. 提交到 `main` 并确认 CI 通过。
+3. 创建 tag `vX.Y.Z` 和 GitHub Release（可以先存草稿再发布）。
+4. 发布 Release 后，[Release workflow](.github/workflows/release.yml) 会自动构建并上传：
+   - Windows：`AgentDeck-X.Y.Z-windows-x64-setup.exe` + `AgentDeck-X.Y.Z-windows-x64.msi`
+   - macOS：ad-hoc 签名的 `AgentDeck-X.Y.Z-macOS-arm64.dmg`（`bundle.macOS.signingIdentity` 为 `"-"`，不需要 Apple 证书）
+   - 两端构建都成功后统一刷新 `SHA256SUMS.txt`
+5. macOS 构建未做 Apple 公证；Windows 安装包未做代码签名。发布说明里保留 Gatekeeper / SmartScreen 提示。
+
 ## 设计约束
 
 1. **本地优先**：不新增云端依赖、遥测或默认联网上传。
