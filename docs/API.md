@@ -22,7 +22,7 @@ GET /api/health
 {
   "ok": true,
   "app": "AgentDeck",
-  "version": "0.10.6",
+  "version": "0.10.7",
   "running": true,
   "port": 47823,
   "approvalsPending": 0,
