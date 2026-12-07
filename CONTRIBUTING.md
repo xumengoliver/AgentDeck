@@ -40,8 +40,9 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 4. 发布 Release 后，[Release workflow](.github/workflows/release.yml) 会自动构建并上传：
    - Windows：`AgentDeck-X.Y.Z-windows-x64-setup.exe` + `AgentDeck-X.Y.Z-windows-x64.msi`
    - macOS：ad-hoc 签名的 `AgentDeck-X.Y.Z-macOS-arm64.dmg`（`bundle.macOS.signingIdentity` 为 `"-"`，不需要 Apple 证书）
-   - 两端构建都成功后统一刷新 `SHA256SUMS.txt`
-5. macOS 构建未做 Apple 公证；Windows 安装包未做代码签名。发布说明里保留 Gatekeeper / SmartScreen 提示。
+   - Linux：`AgentDeck-X.Y.Z-linux-x64.AppImage` + `AgentDeck-X.Y.Z-linux-amd64.deb`
+   - 三端构建都成功后统一刷新 `SHA256SUMS.txt`
+5. macOS 构建未做 Apple 公证；Windows 安装包未做代码签名；Linux 的 AppImage 需要 `chmod +x` 后运行。发布说明里保留 Gatekeeper / SmartScreen 提示。
 
 ## 设计约束
 

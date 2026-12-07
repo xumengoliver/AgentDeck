@@ -1,8 +1,8 @@
 name: Release
 
-# Builds the Windows and macOS installers for a published release and attaches
-# them to it. macOS bundles are ad-hoc signed (bundle > macOS > signingIdentity
-# is "-"), so no Apple certificate is needed for a release.
+# Builds the Windows, macOS and Linux installers for a published release and
+# attaches them to it. macOS bundles are ad-hoc signed (bundle > macOS >
+# signingIdentity is "-"), so no Apple certificate is needed for a release.
 on:
   release:
     types: [published]
@@ -143,9 +143,89 @@ jobs:
           path: release/
           if-no-files-found: error
 
+  linux:
+    name: Linux bundles
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Resolve tag and ref
+        id: target
+        shell: bash
+        run: |
+          tag="${{ github.event.release.tag_name }}"
+          if [ -z "$tag" ]; then tag="${{ inputs.tag }}"; fi
+          ref="${{ inputs.ref }}"
+          if [ -z "$ref" ]; then ref="$tag"; fi
+          if [ -z "$tag" ]; then echo "No release tag was provided." >&2; exit 1; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            wget \
+            libayatana-appindicator3-dev \
+            libfuse2t64 \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Linux bundles
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: pnpm tauri build --bundles deb,appimage
+
+      - name: Collect and rename Linux packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          mkdir -p release
+          deb="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -n 1)"
+          appimage="$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -n 1)"
+          if [ -z "$deb" ]; then echo "DEB was not produced." >&2; exit 1; fi
+          if [ -z "$appimage" ]; then echo "AppImage was not produced." >&2; exit 1; fi
+          cp "$deb" "release/AgentDeck-$version-linux-amd64.deb"
+          cp "$appimage" "release/AgentDeck-$version-linux-x64.AppImage"
+          ls -l release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: release/
+          if-no-files-found: error
+
   publish:
     name: Attach installers to the release
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -174,7 +254,7 @@ jobs:
             # freshly built installers replace stale Windows/macOS lines.
             while IFS= read -r line; do
               case "$line" in
-                *windows-x64*|*macOS-arm64*) continue ;;
+                *windows-x64*|*macOS-arm64*|*linux-x64.AppImage*|*linux-amd64.deb*) continue ;;
                 "") continue ;;
               esac
               printf '%s\n' "$line" >> "$tmp/keep"
