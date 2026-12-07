@@ -87,6 +87,10 @@ jobs:
   macos:
     name: macOS dmg
     runs-on: macos-15
+    # The hosted arm64 macOS runners are occasionally queued for ~15 minutes and
+    # then cancelled for capacity reasons. Keep that from blocking the Windows and
+    # Linux artifacts: the dmg can be rebuilt from the tag and uploaded later.
+    continue-on-error: true
     steps:
       - name: Resolve tag and ref
         id: target
@@ -226,9 +230,13 @@ jobs:
   publish:
     name: Attach installers to the release
     needs: [windows, macos, linux]
+    # Run even when one platform failed, so a cancelled macOS runner does not
+    # leave the release without the installers that did build.
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: dist
           merge-multiple: true
@@ -238,7 +246,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" dist/* --clobber
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No installers were built; leaving the release untouched."
+            exit 0
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
 
       - name: Refresh SHA256SUMS.txt
         env:
@@ -247,23 +263,31 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          files=(dist/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Nothing to checksum."
+            exit 0
+          fi
           tmp="$(mktemp -d)"
           gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$tmp" || true
           if [ -f "$tmp/SHA256SUMS.txt" ]; then
-            # Keep non-installer lines (for example the source zip) and let the
-            # freshly built installers replace stale Windows/macOS lines.
+            # Keep every line whose file was not rebuilt in this run, including
+            # the source zip and a dmg uploaded by hand from a local macOS build.
             while IFS= read -r line; do
-              case "$line" in
-                *windows-x64*|*macOS-arm64*|*linux-x64.AppImage*|*linux-amd64.deb*) continue ;;
-                "") continue ;;
-              esac
-              printf '%s\n' "$line" >> "$tmp/keep"
+              [ -z "${line//$'\r'/}" ] && continue
+              name="${line##*  }"
+              name="${name%$'\r'}"
+              for file in "${files[@]}"; do
+                if [ "$(basename "$file")" = "$name" ]; then continue 2; fi
+              done
+              printf '%s\r\n' "${line%$'\r'}" >> "$tmp/keep"
             done < "$tmp/SHA256SUMS.txt"
           fi
           : > "$tmp/SHA256SUMS.txt"
           if [ -s "$tmp/keep" ]; then cat "$tmp/keep" >> "$tmp/SHA256SUMS.txt"; fi
-          for file in dist/*; do
+          for file in "${files[@]}"; do
             hash="$(sha256sum "$file" | cut -d' ' -f1)"
-            printf '%s  %s\n' "$hash" "$(basename "$file")" >> "$tmp/SHA256SUMS.txt"
+            printf '%s  %s\r\n' "$hash" "$(basename "$file")" >> "$tmp/SHA256SUMS.txt"
           done
           gh release upload "$TAG" "$tmp/SHA256SUMS.txt" --clobber
