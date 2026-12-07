@@ -86,7 +86,7 @@ jobs:
 
   macos:
     name: macOS dmg
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Resolve tag and ref
         id: target
