@@ -6,7 +6,7 @@ AgentDeck 桌面 App 启动时会在 `127.0.0.1:47823`（可在设置中修改�
 - 接收 Claude Code hooks / statusLine 的转发；
 - 让外部脚本查询统一状态、处理审批。
 
-> 网关只绑定回环地址，没有鉴权。不要把它暴露到局域网或公网，也不要在共享机器上允许不可信用户访问。
+> 网关只绑定回环地址。`/api/*`、`/hooks/*`、`/statusline/*` 没有鉴权；三个账号池代理（`/zcode-pool`、`/deepseek-pool`、`/provider-pool`）会校验设置页里的代理 Key。不要把网关暴露到局域网或公网，也不要在共享机器上允许不可信用户访问。
 
 Base URL：`http://127.0.0.1:47823`
 
@@ -27,9 +27,12 @@ GET /api/health
   "port": 47823,
   "approvalsPending": 0,
   "agents": 3,
-  "uptimeSec": 342
+  "uptimeSec": 342,
+  "snapshotReads": 12
 }
 ```
+
+`snapshotReads` 是启动以来生成快照的次数。
 
 ---
 
@@ -93,17 +96,67 @@ GET /api/v1/state
     "port": 47823,
     "approvalMode": "ask",
     "notifications": true,
+    "completionNotifications": true,
+    "subagentCompletionNotifications": true,
     "sound": false,
     "launchAtLogin": false,
     "demoMode": false,
-    "retentionDays": 30
+    "retentionDays": 30,
+    "widgetEnabled": true,
+    "readOnly": false
   },
   "server": {
     "running": true,
     "host": "127.0.0.1",
     "port": 47823,
-    "version": "0.10.5",
+    "version": "0.10.7",
     "uptimeSec": 342
+  },
+  "zcodePool": {
+    "enabled": false,
+    "strategy": "smart",
+    "proxyUrl": "http://127.0.0.1:47823/zcode-pool",
+    "proxyKey": "<代理 Key>",
+    "currentAccountId": null,
+    "accounts": [],
+    "updatedAt": "2026-11-29T08:00:03.000Z"
+  },
+  "deepseekPool": {
+    "enabled": false,
+    "strategy": "smart",
+    "proxyUrl": "http://127.0.0.1:47823/deepseek-pool",
+    "proxyKey": "<代理 Key>",
+    "currentAccountId": null,
+    "accounts": [],
+    "updatedAt": "2026-11-29T08:00:03.000Z"
+  },
+  "providerPools": {
+    "updatedAt": "2026-11-29T08:00:03.000Z",
+    "providers": {
+      "kimi": {
+        "provider": "kimi",
+        "title": "Kimi / Moonshot",
+        "protocol": "openai",
+        "supportsBalance": true,
+        "enabled": false,
+        "strategy": "smart",
+        "proxyUrl": "http://127.0.0.1:47823/provider-pool/kimi",
+        "proxyKey": "<代理 Key>",
+        "currentAccountId": null,
+        "accounts": []
+      }
+    }
+  },
+  "sync": {
+    "authenticated": false,
+    "login": null,
+    "gistId": null,
+    "hasKey": false,
+    "status": "signed_out",
+    "error": null,
+    "device": null,
+    "lastSync": null,
+    "autoSync": true
   },
   "updatedAt": "2026-11-29T08:00:03.000Z",
   "demo": false
@@ -111,6 +164,14 @@ GET /api/v1/state
 ```
 
 字段定义以 `src-tauri/src/model.rs` 为准。
+
+账号池与同步相关的四个字段（都不含真实上游 API Key）：
+
+- `zcodePool` / `deepseekPool`：`enabled`、`strategy`（`smart` / `sticky`，ZCode 另有 `drain`，DeepSeek 另有 `balance`）、`proxyUrl`、`proxyKey`、`currentAccountId`、`accounts[]`、`updatedAt`。账号条目用 `hasKey` 表示是否已填 Key，并带额度或余额、状态和最近使用时间（ZCode 账号另有冷却截止时间）。
+- `providerPools.providers`：以 `kimi`、`minimax`、`openai`、`claude` 为键，每个 Provider 一份同构的池状态；`protocol` 为 `openai` 或 `anthropic`，`supportsBalance` 目前只有 `kimi` 为 `true`。
+- `sync`：GitHub 同步状态；Device Flow 进行中时 `device` 带 `userCode` / `verificationUri` / `expiresAt`。
+
+> 注意：`proxyKey` 是账号池代理的 Key，会明文出现在这个无鉴权的接口里，详见[账号池本地代理](#账号池本地代理)。
 
 ---
 
@@ -173,7 +234,7 @@ Content-Type: application/json
 | `error` | 否 | 错误文本；出现时状态会变为 `error` |
 | `costUsd` | 否 | 成本估算 |
 
-响应：
+响应（`202 Accepted`）：
 
 ```json
 {
@@ -183,7 +244,7 @@ Content-Type: application/json
 }
 ```
 
-同一 `provider + sessionId` 的后续事件会更新同一 Agent。
+同一 `provider + sessionId` 的后续事件会更新同一 Agent。`sessionId` 和 `title` 至少要提供一个，两者都为空时返回 `400`。
 
 ---
 
@@ -198,7 +259,7 @@ Content-Type: application/json
 { "decision": "approved" }
 ```
 
-`decision` 可为 `approved` / `denied`（也接受 `allow` / `deny`）。响应：
+`decision` 可为 `approved` / `denied`（也接受 `approve` / `allow` / `deny` / `reject`）。响应：
 
 ```json
 {
@@ -288,7 +349,7 @@ exit 0
 }
 ```
 
-支持的 hook 事件：
+网关可识别的 hook 事件（一键安装器只合并其中 10 类，不含 `PermissionRequest` 和 `PreCompact`）：
 
 `SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PermissionRequest`、`PostToolUse`、`PostToolUseFailure`、`Notification`、`Stop`、`SubagentStop`、`StopFailure`、`SessionEnd`、`PreCompact`。
 
@@ -305,6 +366,8 @@ exit 0
 ```
 
 其它事件返回 `204`（空响应），不干扰 Claude Code 原有流程。
+
+安装器写入的 `PreToolUse` matcher 是 `Bash|Write|Edit|MultiEdit|NotebookEdit`，不含 `WebFetch`；要让 `WebFetch` 也进入审批，需要手写 hook 并把它加进 matcher。
 
 ### Windows 手动接入
 
@@ -362,10 +425,10 @@ printf 'AgentDeck · 状态已同步'
 
 ## 错误与限流
 
-- 请求体上限 12 MB。
+- 请求体上限 32 MB。
 - 非法 JSON：`400`。
 - 审批不存在：`404`。
-- 无鉴权、无速率限制；仅建议本机使用。
+- 除账号池代理外无鉴权，无速率限制；仅建议本机使用。
 - CORS 未开启：浏览器页面不能跨端口直接调用；Web 预览模式通过 Vite 代理访问。
 
 ---
@@ -402,15 +465,35 @@ report("job-1", "idle", "分析完成", result="发现 3 个异常，已生成�
 
 ---
 
-## ZCode 账号池本地代理
+## 账号池本地代理
 
-AgentDeck 在同一个本地网关暴露一个仅供 ZCode 自定义供应商使用的 Anthropic Messages 兼容端点：
+AgentDeck 在同一个本地网关暴露三个账号池代理。客户端只拿到设置页里显示的**代理 Key**（放在 `x-api-key` 或 `Authorization: Bearer`），代理在请求边界选择账号，把真实 API Key 注入发往上游的请求；真实 Key 不会出现在任何响应里。
+
+| 账号池 | 本地 Base URL | 上游 | 注入上游的鉴权 |
+| --- | --- | --- | --- |
+| ZCode | `http://127.0.0.1:47823/zcode-pool` | BigModel `https://open.bigmodel.cn/api/anthropic` 或 Z.ai `https://api.z.ai/api/anthropic` | `Authorization: Bearer <Key>` |
+| DeepSeek | `http://127.0.0.1:47823/deepseek-pool` | 账号的 `baseUrl`，默认 `https://api.deepseek.com` | `Authorization: Bearer <Key>` |
+| Kimi / MiniMax / OpenAI / Claude | `http://127.0.0.1:47823/provider-pool/{provider}` | 账号的 `baseUrl`，默认依次为 `https://api.moonshot.cn/v1`、`https://api.minimax.chat/v1`、`https://api.openai.com/v1`、`https://api.anthropic.com` | OpenAI 兼容：`Authorization: Bearer <Key>`；Claude：`x-api-key` + `anthropic-version: 2023-06-01` |
+
+路径会原样接在上游地址后面，所以把客户端的 Base URL 指向上表地址即可，例如：
 
 ```text
-POST http://127.0.0.1:47823/zcode-pool/v1/messages
-x-api-key: <AgentDeck 设置页中的代理 API Key>
+POST /zcode-pool/v1/messages                  → https://open.bigmodel.cn/api/anthropic/v1/messages
+POST /deepseek-pool/chat/completions          → https://api.deepseek.com/chat/completions
+POST /provider-pool/openai/chat/completions   → https://api.openai.com/v1/chat/completions
 ```
 
-代理会在账号池中选择一个可用 Coding Plan 账号，并将真实 API Key 注入上游的 BigModel Anthropic 端点。真实 Key 不会出现在响应中。
+共同行为：
 
-账号池的只读状态包含在 `GET /api/v1/state` 的 `zcodePool` 字段中（不包含 API Key）。
+- 代理 Key 不正确返回 `401`；账号池未启用返回 `503`；`{provider}` 不是 `kimi` / `minimax` / `openai` / `claude` 时返回 `404`。
+- 上游返回 `400` / `404` / `422` 时原样转给客户端，不换 Key，便于定位请求本身的问题。
+- 其他失败会让该 Key 进入冷却并尝试下一个账号：`401/402/403` 冷却 60 分钟，`429` 冷却 60 秒，其余 30 秒。流式响应一旦开始输出就不会再换号。
+- 启动时或距离上次请求超过 5 分钟，代理会重新评估最佳账号，而不是继续粘在上一个账号。
+- 余额/额度每 60 秒刷新一次：ZCode 走 BigModel 官方额度接口，DeepSeek 请求 `GET /user/balance`，Kimi 请求 `GET /users/me/balance`；其余 Provider 没有余额接口。
+
+ZCode 账号池的特例：
+
+- 代理会在账号池中选择一个可用的 Coding Plan 账号，支持 `smart` / `sticky` / `drain` 三种策略（见 README）。
+- 全部账号都不可用时：只剩短暂冷却（限流、上游抖动）就返回 `503`，交给 ZCode 自己的重试接上；`1113`（无可用 Coding Plan 包）、额度用尽、订阅到期这类等不出结果的，直接返回不可重试的 `400`，并在响应里列出每个账号的原因和恢复时间。`1113` 的冷却持续 30 分钟，换 Key 或在设置里「刷新额度」可立即解除。
+
+账号池的只读状态包含在 `GET /api/v1/state` 的 `zcodePool`、`deepseekPool`、`providerPools` 字段中：账号条目只有 `hasKey`，不含真实 API Key；但 `proxyKey`（代理 Key）是明文返回的。这个接口没有鉴权，请不要把网关暴露给不可信的本机进程。

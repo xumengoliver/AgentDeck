@@ -77,6 +77,10 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 会话页是统一的深色数据表：保留全部列、子智能体层级和操作
 - 右侧栏是日志式分区：审批队列、最近事件、额度表、接入源，用细线和留白组织，而不是继续叠卡片
 - 键盘支持：卡片 `Enter` / `Space` 打开会话，审批页 `A` 批准 / `D` 拒绝；高风险请求需要确认两次，避免连点误批准
+- 顶栏「工作区」显示当前详情 Agent 或最近活跃 Agent 的项目路径，home 目录压缩为 `~`
+- 本机没有检测到 Agent 时显示接入引导，按步骤完成第一次接入
+
+![首次接入引导](docs/screenshots/onboarding.png)
 
 ### 悬浮小组件（默认启动）
 
@@ -123,24 +127,13 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 <img src="docs/screenshots/settings-about.png" alt="AgentDeck 设置：检查更新与版本信息" width="100%">
 
-### 指挥中心
-
-- 活跃 Agent、任务完成度、待审批、Token 用量四组实时 KPI
-- Agent 卡片：状态、当前任务、任务进度、上下文、额度、成本、PID、模型
-- 顶栏 Workspace 显示当前详情 Agent 或最近活跃 Agent 的真实项目路径，并自动把 home 目录压缩为 `~`
-- 跨 Agent 实时活动流
-- 额度雷达、接入源状态
-- 空状态引导：第一次打开时手把手接入
-
-![首次接入引导](docs/screenshots/onboarding.png)
-
-![会话列表](docs/screenshots/sessions.png)
-
 ### 会话与详情
 
 - 跨平台会话统一列表，支持状态、来源、关键词筛选
 - 详情抽屉：任务清单、上下文/额度、token 明细、审批、最近事件、Session ID、恢复命令
 - 一键打开项目目录、复制恢复命令、停止会话
+
+![会话列表](docs/screenshots/sessions.png)
 
 ![Agent 详情](docs/screenshots/agent-detail.png)
 
@@ -183,7 +176,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 
 ## 快速开始
 
-> 想直接试用：从 [Releases](https://github.com/xumengoliver/AgentDeck/releases/latest) 下载构建——macOS arm64 的 `.dmg`，Windows x64 的 `.exe` / `.msi`，或 Linux x64 的 `.AppImage` / `.deb`。macOS 构建仅做 ad-hoc 签名、未做 Apple 公证，首次打开需在「系统设置 → 隐私与安全性」中放行；Windows 安装包未做代码签名，若出现 SmartScreen 提示，点「更多信息 → 仍要运行」；Linux AppImage 需要 `chmod +x` 后运行。或按下文从源码运行。
+> 想直接试用：从 [Releases](https://github.com/xumengoliver/AgentDeck/releases/latest) 下载构建——macOS arm64 的 `.dmg`，Windows x64 的 `.exe` / `.msi`，或 Linux x64 的 `.AppImage` / `.deb`。macOS 目前只提供 Apple Silicon 包，暂无 Intel 构建。macOS 构建仅做 ad-hoc 签名、未做 Apple 公证，首次打开需在「系统设置 → 隐私与安全性」中放行；Windows 安装包未做代码签名，若出现 SmartScreen 提示，点「更多信息 → 仍要运行」；Linux AppImage 需要 `chmod +x` 后运行。或按下文从源码运行。
 
 ### 环境要求
 
@@ -291,76 +284,6 @@ ZCode 官方同一时间只保留一个登录身份。AgentDeck 提供另一种�
 
 <img src="docs/screenshots/settings-pool.png" alt="AgentDeck ZCode 账号池设置：账号、5 小时/周余额、重置与订阅到期" width="100%">
 
-
-### DeepSeek 账号池（余额充值）
-
-DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 DeepSeek 账号** 的 API Key 添加到设置 → **DeepSeek 账号池**：
-
-- 每 60 秒调用 `GET /user/balance`，显示 CNY/USD 余额、充值余额和赠送余额
-- 每组 Key 可单独设置低余额预警阈值；低于阈值时发送原生通知（不会重复刷屏）
-- 启用账号池后，把 OpenAI 客户端的 Base URL 改为面板中的 `http://127.0.0.1:47823/deepseek-pool`，API Key 使用面板中的代理 Key
-- 代理按策略选择 Key：
-  - 智能：当前账号高于阈值时保持，否则切到余额最高的账号
-  - 粘性：持续使用当前账号，直到报错或余额不足
-  - 余额优先：每次请求选择余额最高的账号
-- 401/402/403/429 会在请求边界自动换 Key；400/404/422 原样返回，便于定位请求错误
-- 流式响应一旦开始输出，不会中途换 Key
-
-> 同一 DeepSeek 账号下的多个 Key 共享余额，换 Key 没有意义；要准备不同账号的 Key。余额查询不需要启用代理。
-
-启动时或距离上次请求超过 5 分钟（超过常见 prompt cache 记忆窗口）后，ZCode / DeepSeek 账号池会重新评估最佳账号，而不是继续粘在上一个账号。
-
-<img src="docs/screenshots/settings-deepseek.png" alt="AgentDeck DeepSeek 账号池：余额、预警阈值、切换策略和 OpenAI 兼容代理" width="100%">
-
-ZCode 和 DeepSeek 账号池共用同一套深色账号卡、策略工具栏和代理区：
-
-<img src="docs/screenshots/settings-pools.png" alt="AgentDeck ZCode 与 DeepSeek 账号池统一布局" width="100%">
-
-### 模型参数（按需检查，不占主界面）
-
-模型能力表已收进设置页底部一个很小的「模型参数」入口，不占用主要设置空间：
-
-- 入口只显示默认上下文、模型数量和版本
-- 点击「检查 / 配置」打开弹窗，才展示模型标准表
-- 未匹配到具体模型时，先回退到 Provider 默认值；Provider 也未配置时使用全局默认值
-- 当前全局兜底：**1M 上下文 / 768K 建议输入 / 128K 最大输出 / medium**
-- 可以新增/覆盖自定义模型配置，自定义项优先级最高
-- 这些是**参考配置，不会静默覆盖 ZCode / Claude Code / Codex 的客户端设置**
-
-模型表会**独立于 App 发版更新**：App 启动后每天检查一次 GitHub 上的 `src/modelCatalog.json`，也可以在弹窗里手动「检查 GitHub 更新」。新模型只需更新这个文件和版本号，用户无需等待新安装包。远端不可用时回退到本地缓存或内置表。
-
-<img src="docs/screenshots/settings-models-dialog.png" alt="AgentDeck 模型参数弹窗：默认配置、模型标准和 GitHub 更新" width="100%">
-
-### 其他 API Key 账号池
-
-设置 → **其他账号池**，用标签切换 Kimi / MiniMax / GPT / Claude：
-
-- **Kimi / Moonshot**：OpenAI 兼容代理，支持读取账户余额
-- **MiniMax**：OpenAI 兼容代理，余额接口因区域/账号类型而异，当前不强制读取
-- **OpenAI / GPT**：OpenAI 兼容代理；普通 API Key 没有余额接口
-- **Anthropic / Claude**：Anthropic Messages 代理；普通 API Key 没有余额接口
-- 每个 Provider 独立启用、独立策略、独立代理 Key
-- 401/402/403/429 在请求边界自动换 Key，启动或空闲 5 分钟后重新评估
-- 真实 Key 只保存在 `~/.agentdeck/provider-pools.json`（0600），不会出现在界面或客户端请求里
-- 订阅型 Claude Pro / ChatGPT Plus 账号没有官方 API Key 池，不能用这里的 API Key 代理替代
-
-<img src="docs/screenshots/settings-provider-pools.png" alt="AgentDeck 其他账号池：Kimi、MiniMax、GPT、Claude 的 API Key 池" width="100%">
-
-### GitHub 同步（可选）
-
-设置 → **GitHub 同步**：
-
-- 使用 **GitHub Device Flow** 登录，不需要在客户端保存 OAuth Client Secret
-- 只申请 `gist` 权限，把配置写入一个 **secret Gist**
-- `settings.json`、ZCode / DeepSeek / 其他账号池（包括 API Key 和代理 Key）整体加密
-- 加密使用 Argon2id 派生密钥 + XChaCha20-Poly1305；远端只保存密文
-- 配置修改后自动上传，后台每 90 秒检查远端更新
-- 退出登录会从 macOS Keychain 删除 GitHub Token 和 PIN 派生密钥；重新登录需重新输入 PIN
-
-> **安全提示**：同步 PIN 只有 6 位数字（100 万种组合），无法抵御离线暴力破解。请只同步低价值账号的 Key；高价值 Key 不要放进同步池。PIN 丢失后远端配置无法恢复。
-
-<img src="docs/screenshots/settings-sync.png" alt="AgentDeck GitHub 同步设置：Device Flow、PIN 与加密 Gist" width="100%">
-
 ### 额度与切换策略
 
 AgentDeck 使用 BigModel 官方接口读取每个 Key 的 5 小时池、每周池、重置时间和套餐等级：
@@ -387,18 +310,88 @@ authorization: <完整 API Key>
 
 ### 安全与边界
 
-- API Key 只保存在本机 `~/.agentdeck/zcode-pool.json`，文件权限 `0600`；不会上传到网络。
+- API Key 只保存在本机 `~/.agentdeck/zcode-pool.json`，文件权限 `0600`；除发往 BigModel 的额度与代理请求外不会上传到网络，开启 GitHub 同步时也只是加密后写入 secret Gist。
 - 本地代理只监听回环地址，并要求代理 API Key；真实 Coding Plan Key 只注入到上游请求，不返回给 ZCode。
 - 额度接口和自定义供应商行为可能随 ZCode / BigModel 版本变化；账号池标记为实验性。
 - 自动轮换多个订阅账号时，请自行确认 BigModel / Z.ai 的套餐与公平使用条款。
 - 如果你在 ZCode 中还需要使用官方 OAuth 登录，两个供应商可以并存；账号池是独立的自定义供应商。
+
+## DeepSeek 账号池（余额充值）
+
+DeepSeek 是余额充值制，没有 5h/周订阅窗口。把多个 **不同 DeepSeek 账号** 的 API Key 添加到设置 → **DeepSeek 账号池**：
+
+- 每 60 秒调用 `GET /user/balance`，显示 CNY/USD 余额、充值余额和赠送余额
+- 每组 Key 可单独设置低余额预警阈值；低于阈值时发送原生通知（不会重复刷屏）
+- 启用账号池后，把 OpenAI 客户端的 Base URL 改为面板中的 `http://127.0.0.1:47823/deepseek-pool`，API Key 使用面板中的代理 Key
+- 代理按策略选择 Key：
+  - 智能：当前账号高于阈值时保持，否则切到余额最高的账号
+  - 粘性：持续使用当前账号，直到报错或余额不足
+  - 余额优先：每次请求选择余额最高的账号
+- 401/402/403/429 会在请求边界自动换 Key；400/404/422 原样返回，便于定位请求错误
+- 流式响应一旦开始输出，不会中途换 Key
+
+> 同一 DeepSeek 账号下的多个 Key 共享余额，换 Key 没有意义；要准备不同账号的 Key。余额查询不需要启用代理。
+
+启动时或距离上次请求超过 5 分钟（超过常见 prompt cache 记忆窗口）后，ZCode / DeepSeek 账号池会重新评估最佳账号，而不是继续粘在上一个账号。
+
+<img src="docs/screenshots/settings-deepseek.png" alt="AgentDeck DeepSeek 账号池：余额、预警阈值、切换策略和 OpenAI 兼容代理" width="100%">
+
+ZCode 和 DeepSeek 账号池共用同一套深色账号卡、策略工具栏和代理区：
+
+<img src="docs/screenshots/settings-pools.png" alt="AgentDeck ZCode 与 DeepSeek 账号池统一布局" width="100%">
+
+## 模型参数（按需检查，不占主界面）
+
+模型能力表已收进设置页底部一个很小的「模型参数」入口，不占用主要设置空间：
+
+- 入口只显示默认上下文、模型数量和版本
+- 点击「检查 / 配置」打开弹窗，才展示模型标准表
+- 未匹配到具体模型时，先回退到 Provider 默认值；Provider 也未配置时使用全局默认值
+- 当前全局兜底：**1M 上下文 / 768K 建议输入 / 128K 最大输出 / medium**
+- 可以新增/覆盖自定义模型配置，自定义项优先级最高
+- 这些是**参考配置，不会静默覆盖 ZCode / Claude Code / Codex 的客户端设置**
+
+模型表会**独立于 App 发版更新**：App 启动后每天检查一次 GitHub 上的 `src/modelCatalog.json`，也可以在弹窗里手动「检查 GitHub 更新」。新模型只需更新这个文件和版本号，用户无需等待新安装包。远端不可用时回退到本地缓存或内置表。
+
+<img src="docs/screenshots/settings-models-dialog.png" alt="AgentDeck 模型参数弹窗：默认配置、模型标准和 GitHub 更新" width="100%">
+
+## 其他 API Key 账号池
+
+设置 → **其他账号池**，用标签切换 Kimi / MiniMax / GPT / Claude：
+
+- **Kimi / Moonshot**：OpenAI 兼容代理，支持读取账户余额
+- **MiniMax**：OpenAI 兼容代理，余额接口因区域/账号类型而异，当前不强制读取
+- **OpenAI / GPT**：OpenAI 兼容代理；普通 API Key 没有余额接口
+- **Anthropic / Claude**：Anthropic Messages 代理；普通 API Key 没有余额接口
+- 每个 Provider 独立启用、独立策略、独立代理 Key
+- 401/402/403/429 在请求边界自动换 Key，启动或空闲 5 分钟后重新评估
+- 真实 Key 只保存在 `~/.agentdeck/provider-pools.json`（0600），不会出现在界面或客户端请求里
+- 订阅型 Claude Pro / ChatGPT Plus 账号没有官方 API Key 池，不能用这里的 API Key 代理替代
+
+<img src="docs/screenshots/settings-provider-pools.png" alt="AgentDeck 其他账号池：Kimi、MiniMax、GPT、Claude 的 API Key 池" width="100%">
+
+## GitHub 同步（可选）
+
+设置 → **GitHub 同步**：
+
+- **仅 macOS 可用**：Token 和 PIN 派生密钥保存在 macOS 钥匙串，Windows / Linux 暂不支持同步
+- 使用 **GitHub Device Flow** 登录，不需要在客户端保存 OAuth Client Secret
+- 只申请 `gist` 权限，把配置写入一个 **secret Gist**
+- `settings.json`、ZCode / DeepSeek / 其他账号池（包括 API Key 和代理 Key）整体加密
+- 加密使用 Argon2id 派生密钥 + XChaCha20-Poly1305；远端只保存密文
+- 配置修改后自动上传，后台每 90 秒检查远端更新
+- 退出登录会从 macOS Keychain 删除 GitHub Token 和 PIN 派生密钥；重新登录需重新输入 PIN
+
+> **安全提示**：同步 PIN 只有 6 位数字（100 万种组合），无法抵御离线暴力破解。请只同步低价值账号的 Key；高价值 Key 不要放进同步池。PIN 丢失后远端配置无法恢复。
+
+<img src="docs/screenshots/settings-sync.png" alt="AgentDeck GitHub 同步设置：Device Flow、PIN 与加密 Gist" width="100%">
 
 ## 数据来源与持久化
 
 AgentDeck **不保存自己的任务/会话数据库**，也不复制 Agent 的完整历史。
 
 - 每次扫描实时读取各 Agent 的原生数据：Claude Code JSONL/statusLine、Codex rollout、DSH `session_projcache` + 会话日志、ZCode/OpenCode SQLite、Gemini JSONL，以及通用 HTTP 事件。
-- App 本地只持久化配置与接入状态：`~/.agentdeck/settings.json`、`~/.agentdeck/integrations/`、`~/.agentdeck/backups/`；Claude statusLine 写入 `~/.agentdeck/statusline/claude/*.json` 作为轻量缓存。
+- App 本地只持久化配置与接入状态：`~/.agentdeck/settings.json`、三个账号池文件（`zcode-pool.json`、`deepseek-pool.json`、`provider-pools.json`）、同步元数据 `sync.json`、`~/.agentdeck/integrations/`、`~/.agentdeck/backups/`；Claude statusLine 写入 `~/.agentdeck/statusline/claude/*.json` 作为轻量缓存。
 - 运行时的 Agent 快照、活动事件（最多 240 条）、审批请求（最多 30 条）都在内存中，App 重启后重新从各 Agent 数据源扫描；历史事件/审批不会由 AgentDeck 持久化。
 - 已完成的任务会留在对应 Agent 自己的历史记录中，完整控制台仍可看到；浮窗按设计只展示进行中的任务。
 - 当前没有“把任务结果写入 AgentDeck 本地 SQLite”的行为。若需要跨重启的历史分析、审计或统计，后续可以新增独立的 SQLite 存储层，而不改变现有只读数据源。
@@ -502,6 +495,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 **当前版本限制**
 
 - 系统通知的按钮动作依赖操作系统；macOS 上两个以上动作可能在「选项」菜单中。提示音仍为规划中。
+- macOS 只发布 Apple Silicon（arm64）安装包，暂无 Intel 构建。
 - 活动记录当前保存在内存中（最多 240 条），重启后由各 Agent 本地历史重建；持久化仍在路线图中。
 - 悬浮小组件按当前显示器的工作区停靠（多屏坐标已支持）；跨屏拖拽的落点体验仍待打磨。
 - ZCode 账号池通过官方接口主动查询 5 小时/周额度、重置卡和订阅到期日；订阅到期日自动读取，无需手动填写。
@@ -559,7 +553,7 @@ cargo clippy --all-targets
 目录：
 
 ```text
-src/                     React UI（views/components/lib/demo）
+src/                     React UI（views / components / lib / demo / widget 浮窗 / quota 限额面板）
 src-tauri/src/
   model.rs               统一数据模型
   adapter.rs             Adapter trait / ScanContext
@@ -569,8 +563,12 @@ src-tauri/src/
   scanner.rs             3s 轮询调度
   control.rs             停止/打开目录等轻量控制
   integrations.rs        Claude hooks 安装/卸载、备份、端口同步
+  zcode_pool.rs          ZCode 账号池 + Anthropic 兼容代理
+  deepseek_pool.rs       DeepSeek 余额池 + OpenAI 兼容代理
+  provider_pool.rs       Kimi / MiniMax / GPT / Claude API Key 池
+  sync.rs                GitHub Device Flow + 加密 Gist 同步
   commands.rs            Tauri 命令
-  windows.rs             悬浮小组件 + 控制台窗口生命周期
+  windows.rs             悬浮小组件 / 控制台 / 限额面板 / 托盘图标
 docs/                    架构、API、截图
 research/                各 Agent 数据格式调研（含证据与边界）
 ```

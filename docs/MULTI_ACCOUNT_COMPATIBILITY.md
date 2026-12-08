@@ -25,12 +25,26 @@ ZCode 恰好三条都满足：BigModel Coding Plan 有官方 quota 接口，ZCod
 - **没有额度数据**：Claude Code / Codex 的订阅额度不是公开 API；强行切换只能等 429，无法提前展示余额和重置时间。
 - **切换粒度不同**：OpenCode 是「provider 内账号」，Claude Code/Codex 是「进程级配置目录」；把它们统一成 ZCode 那种「请求边界换号」会误导用户。
 
-## 建议的下一步
+## 已实现：API Key 账号池
 
-按「用户真正拥有的账号类型」选一个方向，不并行铺开：
+沿着「不改写 OAuth 凭据、只在请求边界换 Key」这条路，AgentDeck 已经落地三类账号池。它们服务的都是 **API Key 账号**，不是订阅登录：
 
-- **A. OpenCode 账号管理器**（推荐先做）：读取/展示 OpenCode 已连接账号，提供手动激活、重命名、删除；不做虚假的额度自动切换。
-- **B. Claude Code / Codex profile 管理器**：每个账号一个配置目录，AgentDeck 负责列出、启动和切换；明确提示需要新进程，不能中途换号。
-- **C. API Key 通用池**：只针对愿意使用 API Key 的 Claude/OpenAI-compatible 端点，复用本地代理；没有订阅余额时只显示冷却和 429 状态，不冒充 5h/周额度。
+| 账号池 | 引入版本 | 代理协议 | 余额 / 额度 | 说明 |
+| --- | --- | --- | --- | --- |
+| ZCode（BigModel Coding Plan） | v0.1.5 | Anthropic Messages | 官方 5h / 周额度、套餐等级、重置卡、订阅到期 | 实验性；`smart` / `sticky` / `drain` 三种策略 |
+| DeepSeek | v0.6.0 | OpenAI 兼容 | `GET /user/balance`（CNY / USD） | 余额充值制，没有 5h / 周窗口；每组 Key 可设低余额预警阈值 |
+| Kimi / MiniMax / OpenAI / Anthropic | v0.9.0 | OpenAI 兼容（Claude 为 Anthropic Messages） | 仅 Kimi 读取余额 | 普通 API Key 没有余额接口；每个 Provider 独立启用、独立策略、独立代理 Key |
 
-需要确认：你实际用的是哪几个 Agent、每个账号是 **订阅登录** 还是 **API Key**、是否接受「新进程生效」而不是完全无感。确认后再按对应协议实现，避免做一个看起来支持、实际不可用的账号池。
+共同约束：
+
+- 只在**请求边界**换 Key；流式响应开始后不换。
+- `401/402/403/429` 触发冷却并切到下一个账号；`400/404/422` 原样返回，便于定位请求错误。
+- 真实 Key 只保存在本机（`~/.agentdeck/*-pool.json`，权限 `0600`），客户端只拿到代理 Key。
+- 订阅型 Claude Pro / ChatGPT Plus 账号没有官方 API Key 池，不能用这里的代理替代。
+
+## 尚未实现
+
+- **OpenCode 账号管理器**：读取/展示 OpenCode 已连接账号，提供手动激活、重命名、删除；不做虚假的额度自动切换。
+- **Claude Code / Codex profile 管理器**：每个账号一个配置目录（`CLAUDE_CONFIG_DIR` / `CODEX_HOME`），AgentDeck 负责列出、启动和切换；需要新进程生效，不能中途换号。
+
+这两项都在 README 的 Roadmap 里。在对应的官方接口和账号类型确认之前，不做「看起来支持、实际不可用」的账号池。

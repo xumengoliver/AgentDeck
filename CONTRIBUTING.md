@@ -34,16 +34,16 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 
 ## 发版
 
-1. 更新版本号：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 里的 `agentdeck` 包、`src-tauri/tauri.conf.json`、`src-tauri/src/model.rs`、`src/demo/demoSnapshot.ts`；同时同步 `README.md` 与 `docs/API.md` 中的版本示例。
+1. 更新版本号：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 里的 `agentdeck` 包、`src-tauri/tauri.conf.json`、`src-tauri/src/model.rs`、`src/demo/demoSnapshot.ts`；同时同步文档里的版本号：`README.md` 顶部的版本说明、`docs/API.md` 的两处示例（`/api/health` 和 `/api/v1/state` 里的 `server.version`）、`SECURITY.md` 的支持版本、`docs/DESIGN_REVIEW.md` 的评审对象版本。改完用 `git grep '<旧版本号>'` 确认没有遗漏。
 2. 提交到 `main` 并确认 CI 通过。
-3. 创建 tag `vX.Y.Z` 和 GitHub Release（可以先存草稿再发布）。
+3. CI 通过后再创建 tag `vX.Y.Z` 和 GitHub Release（可以先存草稿再发布）。
 4. 发布 Release 后，[Release workflow](.github/workflows/release.yml) 会自动构建并上传：
    - Windows：`AgentDeck-X.Y.Z-windows-x64-setup.exe` + `AgentDeck-X.Y.Z-windows-x64.msi`
    - macOS：ad-hoc 签名的 `AgentDeck-X.Y.Z-macOS-arm64.dmg`（`bundle.macOS.signingIdentity` 为 `"-"`，不需要 Apple 证书）
    - Linux：`AgentDeck-X.Y.Z-linux-x64.AppImage` + `AgentDeck-X.Y.Z-linux-amd64.deb`
-   - 三端构建都成功后统一刷新 `SHA256SUMS.txt`
+   - 任一平台构建成功就会上传并刷新 `SHA256SUMS.txt`；macOS 作业失败或被取消不阻塞 Windows / Linux，未重建文件的旧哈希行会保留
 5. macOS 构建未做 Apple 公证；Windows 安装包未做代码签名；Linux 的 AppImage 需要 `chmod +x` 后运行。发布说明里保留 Gatekeeper / SmartScreen 提示。
-6. GitHub 托管的 macOS arm64 runner 偶发容量不足（排队约 15 分钟后被取消）。遇到时保留草稿、稍后重跑 Release workflow 即可；Windows/Linux 构建不受影响。
+6. GitHub 托管的 macOS arm64 runner 偶发容量不足（排队约 15 分钟后被取消）。遇到时保留草稿、稍后重跑 Release workflow 即可，Windows/Linux 构建不受影响；赶时间也可以在本机 `pnpm desktop:build --bundles dmg` 构建 dmg，手动上传到 Release（`gh release upload <tag> <dmg>`），再把它的哈希补进 `SHA256SUMS.txt`。v0.10.6、v0.10.7 的 dmg 就是这样补上的。
 
 ## 设计约束
 
