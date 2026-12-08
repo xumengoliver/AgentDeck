@@ -13,9 +13,13 @@ on:
         required: true
         default: v0.10.9
       runner:
-        description: macOS runner label (macos-14 or macos-15)
+        description: macOS runner label (macos-13, macos-14 or macos-15)
         required: true
-        default: macos-14
+        default: macos-15
+      target:
+        description: Rust target (aarch64-apple-darwin, x86_64-apple-darwin)
+        required: true
+        default: aarch64-apple-darwin
 
 permissions:
   contents: write
@@ -41,6 +45,8 @@ jobs:
           cache: pnpm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -50,17 +56,24 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build macOS dmg
-        run: pnpm tauri build --bundles dmg
+        run: pnpm tauri build --target ${{ inputs.target }} --bundles dmg
 
       - name: Attach dmg to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          dmg="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          dmg="$(find "src-tauri/target/$TARGET/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
           if [ -z "$dmg" ]; then echo "DMG was not produced." >&2; exit 1; fi
-          cp "$dmg" "AgentDeck-$version-macOS-arm64.dmg"
-          gh release upload "$TAG" "AgentDeck-$version-macOS-arm64.dmg" --clobber
+          case "$TARGET" in
+            aarch64-*) suffix="macOS-arm64" ;;
+            x86_64-*) suffix="macOS-x64" ;;
+            universal-*) suffix="macOS-universal" ;;
+            *) suffix="macOS" ;;
+          esac
+          cp "$dmg" "AgentDeck-$version-$suffix.dmg"
+          gh release upload "$TAG" "AgentDeck-$version-$suffix.dmg" --clobber
