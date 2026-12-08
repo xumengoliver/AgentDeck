@@ -62,6 +62,9 @@ constexpr uint32_t kDiscoveryTimeoutMs = 4000;
 // ask the LAN again, at most this often.
 constexpr uint32_t kRediscoveryAfterMs = 60000;
 constexpr uint32_t kRediscoveryRetryMs = 30000;
+// How often the animated pages are repainted. One frame is 115 KB of SPI, so
+// this trades smoothness against the radio and the CPU.
+constexpr uint32_t kAnimationMs = 250;
 // Searching this long without an answer opens the setup page again, so the
 // WiFi can be put right without a power cycle.
 constexpr uint32_t kSearchLimitMs = 5 * 60 * 1000;
@@ -109,6 +112,7 @@ View shownView = View::Waiting;
 uint8_t shownPage = 0;
 uint32_t shownFrame = 0;
 uint32_t shownTick = 0;
+uint32_t shownAnimTick = 0;
 uint32_t shownAddress = 0;
 
 // Draw a whole screen, a band at a time.
@@ -224,8 +228,12 @@ void refreshLive(bool online) {
   // The address goes into the notices that name the settings page, so a new
   // one after rejoining redraws them.
   const uint32_t address = static_cast<uint32_t>(WiFi.localIP());
+  // Pages carry animated HUD elements; repaint them on a fixed cadence even
+  // while the feed's data has not changed.
+  const bool animating = view == View::Pages;
+  const uint32_t animTick = animating ? now / kAnimationMs : 0;
   if (shown && view == shownView && page == shownPage && frame == shownFrame && tick == shownTick &&
-      address == shownAddress) {
+      address == shownAddress && (!animating || animTick == shownAnimTick)) {
     return;
   }
 
@@ -247,7 +255,8 @@ void refreshLive(bool online) {
       break;
     case View::Pages:
       show([&](Canvas& canvas) {
-        pages::drawFrame(canvas, state, state.pages[page], utc, staleMs / 1000);
+        pages::drawFrame(canvas, state, state.pages[page], utc, staleMs / 1000,
+                         animating ? now : 0);
       });
       break;
   }
@@ -257,6 +266,7 @@ void refreshLive(bool online) {
   shownPage = page;
   shownFrame = frame;
   shownTick = tick;
+  shownAnimTick = animTick;
   shownAddress = address;
 }
 
