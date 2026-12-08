@@ -1,0 +1,66 @@
+name: macOS dmg
+
+# GitHub-hosted macOS runners are occasionally queued for a long time and then
+# cancelled for capacity reasons. This workflow builds only the dmg for a
+# release tag and attaches it, so a release can be completed without rebuilding
+# Windows and Linux.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach the dmg to
+        required: true
+        default: v0.10.9
+      runner:
+        description: macOS runner label (macos-14 or macos-15)
+        required: true
+        default: macos-14
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    name: macOS dmg
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build macOS dmg
+        run: pnpm tauri build --bundles dmg
+
+      - name: Attach dmg to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          dmg="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          if [ -z "$dmg" ]; then echo "DMG was not produced." >&2; exit 1; fi
+          cp "$dmg" "AgentDeck-$version-macOS-arm64.dmg"
+          gh release upload "$TAG" "AgentDeck-$version-macOS-arm64.dmg" --clobber
