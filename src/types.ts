@@ -154,6 +154,31 @@ export interface Integration {
   note: string | null;
 }
 
+export type DisplayPage = "overview" | "progress" | "balance" | "tasks" | "approvals" | "clock";
+
+export interface DisplaySettings {
+  enabled: boolean;
+  port: number;
+  /** Bearer token a hardware screen sends with every poll. */
+  token: string;
+  /** Pages in rotation order. */
+  pages: DisplayPage[];
+  /** Seconds each page stays on screen. */
+  intervalSecs: number;
+  /** Show only this page instead of rotating. */
+  pinned: DisplayPage | null;
+}
+
+/** Runtime state of the LAN status feed, reported next to the settings. */
+export interface DisplayStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  lanIp?: string | null;
+  error?: string | null;
+  lastPollAt?: string | null;
+}
+
 export interface DeckSettings {
   port: number;
   approvalMode: "ask" | "auto" | "off";
@@ -166,6 +191,8 @@ export interface DeckSettings {
   retentionDays: number;
   widgetEnabled: boolean;
   readOnly: boolean;
+  /** Absent only when the client talks to a gateway older than this field. */
+  display?: DisplaySettings;
 }
 
 export interface ServerInfo {
@@ -379,6 +406,7 @@ export interface DashboardSnapshot {
   deepseekPool?: DeepseekPoolSnapshot;
   providerPools?: ProviderPoolsSnapshot;
   sync: SyncSnapshot;
+  displayStatus?: DisplayStatus;
   updatedAt: string;
   demo: boolean;
 }

@@ -3,6 +3,7 @@ mod adapters;
 mod commands;
 mod control;
 mod deepseek_pool;
+mod display;
 mod ingest;
 mod integrations;
 mod model;
@@ -66,6 +67,10 @@ pub fn run() {
             let provider_pool_state = context.clone();
             tauri::async_runtime::spawn(async move {
                 provider_pool::run(provider_pool_state).await;
+            });
+            let display_state = context.clone();
+            tauri::async_runtime::spawn(async move {
+                display::run(display_state).await;
             });
 
             setup_notifications(&context);

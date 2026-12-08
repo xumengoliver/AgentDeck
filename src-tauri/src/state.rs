@@ -24,6 +24,8 @@ pub struct AppCtx {
     pub snapshot_reads: AtomicU64,
     pub http: reqwest::Client,
     pub sync: Mutex<crate::sync::SyncManager>,
+    /// Wakes the display listener whenever its settings may have changed.
+    pub display_reload: tokio::sync::watch::Sender<()>,
 }
 
 pub struct AppState {
@@ -48,6 +50,9 @@ pub struct AppState {
     pub scan_count: u64,
     pub pending_notifications: Vec<(String, String)>,
     pub notification_approvals: HashMap<i32, String>,
+    pub display_running: bool,
+    pub display_error: Option<String>,
+    pub display_last_poll: Option<String>,
 }
 
 impl AppCtx {
@@ -64,6 +69,7 @@ impl AppCtx {
             snapshot_reads: AtomicU64::new(0),
             http: http.clone(),
             sync: Mutex::new(crate::sync::SyncManager::load(app_home_for_sync, http)),
+            display_reload: tokio::sync::watch::channel(()).0,
         }
     }
 
@@ -81,10 +87,13 @@ impl AppCtx {
 
     /// Reload settings and account pools after applying a remote sync.
     pub async fn reload_from_disk(&self) {
-        let mut inner = self.inner.lock().await;
-        inner.settings = load_settings(&inner.app_home);
-        inner.zcode_pool = crate::zcode_pool::ZcodePool::load(&inner.app_home);
-        inner.deepseek_pool = crate::deepseek_pool::DeepseekPool::load(&inner.app_home);
+        {
+            let mut inner = self.inner.lock().await;
+            inner.settings = load_settings(&inner.app_home);
+            inner.zcode_pool = crate::zcode_pool::ZcodePool::load(&inner.app_home);
+            inner.deepseek_pool = crate::deepseek_pool::DeepseekPool::load(&inner.app_home);
+        }
+        self.display_reload.send_modify(|_| ());
     }
 
     pub async fn emit_snapshot(&self) {
@@ -333,6 +342,9 @@ impl AppState {
             scan_count: 0,
             pending_notifications: Vec::new(),
             notification_approvals: HashMap::new(),
+            display_running: false,
+            display_error: None,
+            display_last_poll: None,
         }
     }
 
@@ -374,6 +386,26 @@ impl AppState {
             updated_at: util::iso_now(),
             demo: false,
             sync: crate::sync::SyncSnapshot::default(),
+            display_status: self.display_status(),
+        }
+    }
+
+    /// Bridge state for the settings page: whether the LAN feed is up, the
+    /// address to pair a display with, and when one last polled.
+    fn display_status(&self) -> DisplayStatus {
+        let display = &self.settings.display;
+        let running = display.enabled && self.display_running;
+        DisplayStatus {
+            enabled: display.enabled,
+            running,
+            port: display.port,
+            lan_ip: if running {
+                crate::display::lan_ip()
+            } else {
+                None
+            },
+            error: self.display_error.clone(),
+            last_poll_at: self.display_last_poll.clone(),
         }
     }
 
@@ -879,6 +911,11 @@ pub fn load_settings(app_home: &PathBuf) -> Settings {
     }
     if settings.retention_days == 0 {
         settings.retention_days = 30;
+    }
+    settings.display.sanitize();
+    if settings.display.enabled && settings.display.token.is_empty() {
+        settings.display.token = crate::display::new_token();
+        let _ = util::write_json(&path, &settings);
     }
     if settings.tray_only {
         // v0.5.3 and older used "trayOnly" to hide the floating widget.

@@ -47,7 +47,7 @@ AgentDeck 是一个面向「多平台、多 Agent、多任务」场景的本地�
 - **结果**：最近一轮回复、错误、最终输出
 - **控制**：审批敏感操作、停止异常会话、打开项目、恢复命令
 
-它不依赖开源硬件和 Apple Touch Bar，用浏览器或跨平台桌面 App 就能获得类似「状态监视器」的体验。
+它不依赖开源硬件和 Apple Touch Bar，用浏览器或跨平台桌面 App 就能获得类似「状态监视器」的体验；想要一块实体屏幕，也可以外接（见「外接监视屏」）。
 
 ---
 
@@ -168,9 +168,25 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 - 审批模式：逐项审批 / 自动批准 / 关闭审批
 - 开机自启（登录项；设置页和托盘右键菜单都能切换）、原生系统通知
 - 网关端口、只读模式、数据目录、悬浮小组件入口
+- 外接监视屏：启用开关、端口、自动配对、显示哪些页面以及顺序
 - 快捷键与版本信息
 
 ![设置](docs/screenshots/settings.png)
+
+### 外接监视屏（可选硬件）
+
+把状态、进度和余额显示到桌面上一块小屏幕：一块 ESP8266（NodeMCU）加 240×240 ST7789 屏的板子，固件在 [`firmware/`](firmware/)。
+
+- **显示的内容在设置里配置**：设置 → **外接监视屏**，勾选要显示的页面（总览 / 进度 / 余额 / 任务 / 审批 / 时钟）、调整顺序、自动轮播或固定一页、每页停留时长
+- **屏幕自己找 AgentDeck**：连上 WiFi 后向局域网广播，电脑单播回应地址、端口和令牌，不用手填；第一次上电只需要在配网页里选 WiFi、填密码
+- **改设置不用碰设备**：配置随每一帧下发，屏幕每 5 秒轮询一次 `GET /device/state`（默认端口 `47824`，与本地网关相互独立），保存设置后下一次轮询就生效
+- **默认关闭，只读**：启用后才开始监听局域网，只有一个端点，请求必须带自动下发的配对令牌；令牌只保存在本机，不进 GitHub 同步
+- **显示不了时说明原因**：正在查找 AgentDeck、AgentDeck 没有启动、一个页面都没勾选时，屏幕会写出原因和能改设置的地址
+- 固件依赖随附的 TFT_eSPI 最小副本（`firmware/libraries/TFT_eSPI`，与原厂固件同一驱动），不需要在库管理器里另装；接线、旋转和反色在 `board.h` 与 `User_Setup.h`
+
+<img src="firmware/screens.png" alt="外接监视屏的六个页面与各类提示界面，由固件自带的主机侧工具渲染" width="100%">
+
+烧录与配对步骤见 [firmware/README.md](firmware/README.md)。
 
 ---
 
@@ -378,6 +394,7 @@ ZCode 和 DeepSeek 账号池共用同一套深色账号卡、策略工具栏和�
 - 使用 **GitHub Device Flow** 登录，不需要在客户端保存 OAuth Client Secret
 - 只申请 `gist` 权限，把配置写入一个 **secret Gist**
 - `settings.json`、ZCode / DeepSeek / 其他账号池（包括 API Key 和代理 Key）整体加密
+- 外接监视屏的配置和配对令牌不参与同步：上传前会从 `settings.json` 里去掉这一段，应用远端配置时保留本机的
 - 加密使用 Argon2id 派生密钥 + XChaCha20-Poly1305；远端只保存密文
 - 配置修改后自动上传，后台每 90 秒检查远端更新
 - 退出登录会从 macOS Keychain 删除 GitHub Token 和 PIN 派生密钥；重新登录需重新输入 PIN
@@ -423,6 +440,7 @@ AgentDeck **不保存自己的任务/会话数据库**，也不复制 Agent 的�
 - **统一模型**：`Agent`、`DeckEvent`、`Approval`、`Integration`、`DashboardSnapshot` 由 Rust 定义，前端只消费同一份 schema。
 - **轻量控制**：停止进程前会校验 PID 与进程名；DSH/ZCode 等共享 Host 不提供停止，避免误杀。
 - **失联降级**：适配器损坏、目录消失、DB 被占用都只影响单个数据源，不阻塞整个面板。
+- **外接监视屏**：设置里启用后，另起一个监听局域网的只读端点（`0.0.0.0:47824` 上的 `GET /device/state`，令牌鉴权），与只绑定回环地址的本地网关相互独立。
 
 更细的设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；界面评审与优化记录见 [docs/DESIGN_REVIEW.md](docs/DESIGN_REVIEW.md)；其他 Agent 的多账号兼容性见 [docs/MULTI_ACCOUNT_COMPATIBILITY.md](docs/MULTI_ACCOUNT_COMPATIBILITY.md)。
 
@@ -481,7 +499,8 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 
 ## 安全与隐私
 
-- 服务只绑定 `127.0.0.1`，设计上不暴露到局域网/公网；请勿自行端口转发。
+- 本地网关只绑定 `127.0.0.1`，设计上不暴露到局域网/公网；请勿自行端口转发。
+- 外接监视屏是唯一对局域网开放的监听，而且默认关闭：在设置里启用后，AgentDeck 才在 `0.0.0.0:47824` 上提供一个只读端点，每个请求都要带配对令牌；令牌由屏幕通过 UDP 发现自动领取，同网段设备也能走同一发现拿到它，所以只应在可信的局域网上使用。它返回会话名称、项目、当前任务、余额和待审批命令的摘要。
 - 不读取云端数据、不上传会话内容；transcript 只在本地按需解析。
 - 会话记录、prompt、工具输出属于用户隐私；AgentDeck 只在 UI 中展示必要的状态、任务和结果摘要。
 - 停止进程前会校验 PID；Claude 额外校验进程名，避免 PID 复用误杀。
@@ -504,12 +523,12 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 - 不同版本的文件格式可能变化；适配器全部采用防御式解析，失败时降级为「未检测到/部分可用」，不会崩溃。
 - Gemini CLI 官方已宣布迁移到 Antigravity CLI；适配器保留存量支持。
 - Cursor 仅做安装检测，未读取 IDE 数据库。
-- 无硬件外设输出；设计上可扩展。
+- 外接监视屏是实验性的：只有一套 ESP8266 + ST7789 固件（`firmware/`），已在 NodeMCU 上点亮，配网引导、文字界面和自动发现都联调通过；其他屏幕需要自己适配。
 
 **Roadmap**
 
 - 活动持久化与跨启动历史
-- 小屏 / e-ink / 状态灯 / Touch Bar 输出桥
+- 外接监视屏的更多形态：e-ink、状态灯、Touch Bar
 - 移动端只读 Web UI（局域网配对）
 - 简单任务下发与多 Agent 编排
 - 更多 Agent 适配器（Kimi CLI、Qwen Code、Aider、Amp…）
@@ -521,8 +540,9 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 
 ## 测试与验证
 
-- Rust：`cargo test --lib` → **93 tests**（Linux CI 全绿；Windows 本机 91 passed，Claude hooks 安装用例仅在 macOS/Linux 运行）
-- 前端：`pnpm test` → **73 passed**；`pnpm typecheck`、`pnpm build` 通过
+- Rust：`cargo test --lib` → **106 passed**（Windows 本机；Claude hooks 安装用例仅在 macOS/Linux 运行）
+- 前端：`pnpm test` → **86 passed**；`pnpm typecheck`、`pnpm build` 通过
+- 外接监视屏固件：`python firmware/tools/preview.py <输出目录>` 在主机上渲染全部 22 屏并自检通过；用 `arduino-cli --libraries firmware/libraries` 为 NodeMCU 编译通过（esp8266 核心 3.1.2，585 KB / 55%）；已烧录并点亮，配网引导、文字界面和自动发现（设备成功轮询 `/device/state`）均实测通过
 - macOS 生产构建实测：
   - 启动默认只出现 18×150 的竖向贴边小组件，未聚焦时悬浮也能展开（全局光标轮询）
   - 待审批到达时自动展开为 260×360，8 秒无交互自动收起
@@ -560,6 +580,7 @@ src-tauri/src/
   adapters/              Claude / Codex / DSH / OpenCode / ZCode / Gemini / Cursor
   state.rs               聚合状态、审批等待、事件 diff
   ingest.rs              本地 HTTP 网关 / hooks / statusline
+  display.rs             外接监视屏的局域网状态端点 /device/state
   scanner.rs             3s 轮询调度
   control.rs             停止/打开目录等轻量控制
   integrations.rs        Claude hooks 安装/卸载、备份、端口同步
@@ -570,6 +591,7 @@ src-tauri/src/
   commands.rs            Tauri 命令
   windows.rs             悬浮小组件 / 控制台 / 限额面板 / 托盘图标
 docs/                    架构、API、截图
+firmware/                外接监视屏固件（ESP8266 + ST7789，Arduino 草图）
 research/                各 Agent 数据格式调研（含证据与边界）
 ```
 

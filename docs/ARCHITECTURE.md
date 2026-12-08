@@ -199,9 +199,23 @@ ZCode session
 
 - 登录走 Device Flow（`github.com/login/device/code`），只申请 `gist` 权限；授权页在应用内的 `github-login` 窗口里打开。
 - 同步范围是 `settings.json`、`zcode-pool.json`、`deepseek-pool.json`、`provider-pools.json` 四个文件，整体加密后上传到同一个 secret Gist（文件名 `agentdeck-config.enc`）。
+- `settings.json` 里的 `display` 段（外接监视屏的配置和配对令牌）例外：上传前被移除，应用远端配置时保留本机的那一段。配对只对本机的局域网有意义，换一台机器的令牌没有用。
 - 加密为 Argon2id（64 MiB、3 次迭代）派生密钥 + XChaCha20-Poly1305；盐值、Gist id 等元数据存放在 `~/.agentdeck/sync.json`（权限 0600）。
 - 后台循环（`sync::run`，每 2 秒一轮）：本地文件变化后 2 秒防抖上传；没有本地变化时每 90 秒检查一次远端，有更新就拉取并从磁盘重新加载配置。只读模式下暂停。
 - PIN 为 6 位数字，挡不住离线暴力破解，只适合同步低价值账号的 Key。
+
+## 外接监视屏
+
+`display.rs`：给局域网里一块硬件屏幕用的只读状态端点。屏幕的固件在 `firmware/`，是一块 ESP8266 驱动 240×240 ST7789 屏的板子。
+
+- **另起一个监听。** 本地网关只绑定回环地址且无鉴权，状态推送不能走它。所以设置里启用后，`display::run` 在 `0.0.0.0:47824`（`DisplaySettings.port`）上另起一个 axum 监听，只有一个路由 `GET /device/state`；不启用就没有这个 socket。
+- **发现。** 屏幕连上 WiFi 后向 UDP `47824` 广播 `AGD1 DISCOVER <设备名>`；同一个 `display::run` 还在固定端口 `47824` 上开一个 UDP socket，单播回应 `AGD1 OFFER <本机局域网地址> <端口> <令牌>`。发现端口固定，状态端口可改，改端口不会让未配对的屏幕找不到入口。
+- **令牌鉴权。** 每个请求带 `Authorization: Bearer <token>`，令牌是 16 位 URL 安全字符（96 位随机），启用时为空会自动生成，并随发现回应下发。比较之前两侧都先做 SHA-256，耗时和差异出现在哪一位无关。
+- **按需投影。** 不另外维护一份状态：每次轮询由 `build_state` 从 `AppState` 现算一帧，包括未结束的会话（子智能体收进在列的父会话）、各账号池的余额和 5h/周额度窗口、待审批的请求。阈值和写法与 `src/lib/quotaAlerts.ts`、`src/lib/format.ts` 保持一致。各列表有上限（8、12、3 条），键名是单字母，一次轮询只有几 KB。帧的字段见 [API.md](API.md#外接监视屏状态端点)。
+- **配置随帧下发。** `cfg` 带着页面、顺序、停留时长和固定页，`rev` 是它们的 FNV-1a 哈希。屏幕每次轮询都拿到最新配置，所以保存设置之后不需要重新配对。
+- **热更新。** `display::run` 等在 `tokio::sync::watch`（`AppCtx::display_reload`）上。保存设置或同步落盘之后监听会重新绑定，启用、停用、改端口都不用重启 App。端口被占用时把错误写进 `DisplayStatus.error`，等下一次设置变化再试，不会空转。
+- **运行状态。** `DashboardSnapshot.displayStatus` 报告端点是否在运行、局域网地址、错误和最近一次轮询的时间。局域网地址由 `lan_ip()` 得到：让一个 UDP socket 选出站路由，不真的发包；没有默认路由时为空，设置页只显示「启动后识别」。
+- **固件的分层。** 页面、帧解析、设备设置的存储格式、字体和轮播是纯 C++，`firmware/tools/preview.py` 能在主机上渲染每一屏并做冒烟测试。ST7789 驱动用随附的 TFT_eSPI 最小副本（与原厂固件同一套 ST7789_2 初始化），WiFi、HTTP 轮询和配网门户用 ESP8266 核心库。整帧放不进 ESP8266 的内存，所以按 8 行一条的横带逐带绘制，直接写进屏幕；字体表放在闪存里，通过 32 位读取访问。
 
 ## 更新检查
 
@@ -220,7 +234,7 @@ ZCode session
 
 | 路径 | 内容 |
 | --- | --- |
-| `~/.agentdeck/settings.json` | 本地设置 |
+| `~/.agentdeck/settings.json` | 本地设置，含外接监视屏的配对令牌 |
 | `~/.agentdeck/zcode-pool.json` | ZCode 账号池配置（含 API Key，权限 600） |
 | `~/.agentdeck/deepseek-pool.json` | DeepSeek 账号池配置（含 API Key，权限 600） |
 | `~/.agentdeck/provider-pools.json` | Kimi / MiniMax / GPT / Claude 账号池配置（含 API Key，权限 600） |
@@ -232,7 +246,7 @@ ZCode session
 
 各 Agent 的原始数据始终保持在其原位置，AgentDeck 只读。
 
-AgentDeck 没有自己的任务/会话数据库：Agent 快照、事件（最多 240 条）、审批（最多 30 条）都在内存中，App 重启后重新扫描；已完成任务只保存在各 Agent 自己的历史记录里。上述文件只是设置、接入元数据、备份和 statusLine 缓存。真实 API Key 只出现在账号池配置文件和后端内存里；代理 Key 则会随无鉴权的 `GET /api/v1/state` 明文返回。
+AgentDeck 没有自己的任务/会话数据库：Agent 快照、事件（最多 240 条）、审批（最多 30 条）都在内存中，App 重启后重新扫描；已完成任务只保存在各 Agent 自己的历史记录里。上述文件只是设置、接入元数据、备份和 statusLine 缓存。真实 API Key 只出现在账号池配置文件和后端内存里；代理 Key 和外接监视屏的配对令牌则会随无鉴权的 `GET /api/v1/state` 明文返回。
 
 ## 新增适配器
 
@@ -251,4 +265,5 @@ AgentDeck 没有自己的任务/会话数据库：Agent 快照、事件（最多
 - Rust：每个适配器至少覆盖「正常解析 + 防御式空数据 + 缺失目录」；`cargo test --lib`。
 - 聚合层：事件 diff、风险判断、generic 接入、审批状态。
 - 前端：`pnpm typecheck` + `pnpm build`；UI 以演示数据做回归截图（`docs/screenshots`）。
+- 外接监视屏：Rust 侧有令牌校验、真实 HTTP 请求、投影与排序的单测；固件里与硬件无关的部分由 `firmware/tools/preview.py` 在主机上渲染并自检。
 - 端到端：本地网关真实 HTTP 请求验证事件接入、审批等待与放行（开发时已手动验收）。

@@ -2,6 +2,7 @@ import {
   Bell,
   Check,
   ChevronDown,
+  ChevronUp,
   Database,
   Download,
   FolderOpen,
@@ -12,16 +13,27 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Tablet,
   Timer,
   ShieldCheck,
   Sparkles,
   Volume2
 } from "lucide-react";
 import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { DashboardSnapshot, DeckSettings, UpdateInfo } from "../types";
+import type { DashboardSnapshot, DeckSettings, DisplaySettings, UpdateInfo } from "../types";
 import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
+import {
+  DISPLAY_INTERVAL_OPTIONS,
+  DISPLAY_PAGE_CATALOG,
+  displayAddress,
+  formatPollAge,
+  generateDisplayToken,
+  moveDisplayPage,
+  normalizeDisplaySettings,
+  toggleDisplayPage
+} from "../lib/display";
 import { CLEAR_EVENTS_CONFIRM } from "../lib/confirmCopy";
 import { confirm } from "../components/confirm";
 import { ZcodePoolSettings } from "../components/ZcodePoolSettings";
@@ -39,6 +51,7 @@ const SECTIONS = [
   { id: "settings-deepseek", label: "DeepSeek 账号池" },
   { id: "settings-provider-pools", label: "其他 API 账号池" },
   { id: "settings-notifications", label: "通知" },
+  { id: "settings-display", label: "外接监视屏" },
   { id: "settings-models", label: "模型配置" }
 ];
 
@@ -308,6 +321,35 @@ export function Settings({
     if (await confirm(CLEAR_EVENTS_CONFIRM)) onClearEvents();
   };
 
+  // The hardware display section is absent only when the client talks to an
+  // older gateway; normalize so the form always has a complete value to edit.
+  const display = normalizeDisplaySettings(form.display);
+  const patchDisplay = (next: DisplaySettings) => patch("display", next);
+  const intervalOptions = Array.from(
+    new Set([display.intervalSecs, ...DISPLAY_INTERVAL_OPTIONS])
+  ).sort((left, right) => left - right);
+
+  // The feed state belongs to the saved settings, not the form being edited.
+  const displayFeed = snapshot.displayStatus;
+  const displayHost = displayAddress(displayFeed);
+  const displayUrl = displayHost ? `http://${displayHost}` : "";
+  const displayPollAge = formatPollAge(displayFeed?.lastPollAt);
+  let displayFeedText = "状态端点启动中…";
+  let displayFeedLive = false;
+  if (displayFeed?.error) {
+    displayFeedText = displayFeed.error;
+  } else if (displayFeed?.running && displayFeed.lanIp) {
+    displayFeedLive = Boolean(displayPollAge);
+    displayFeedText = displayPollAge
+      ? `状态端点运行中 · 屏幕在${displayPollAge}轮询`
+      : "状态端点运行中 · 等待屏幕连接";
+  } else if (displayFeed?.running) {
+    displayFeedText = `状态端点运行中 · 未能识别局域网地址，请使用本机 IP 与端口 ${displayFeed.port}`;
+  }
+  if (display.enabled !== normalizeDisplaySettings(snapshot.settings.display).enabled) {
+    displayFeedText = "保存设置后生效";
+  }
+
   return (
     <div className="page settings-page">
       <div className="page-heading" ref={headingRef}>
@@ -540,6 +582,195 @@ export function Settings({
               <span className="setting-soon">规划中</span>
               <Toggle aria-label="提示音" checked={false} onChange={() => undefined} disabled />
             </SettingRow>
+          </section>
+
+          <section className="settings-card" id="settings-display">
+            <div className="settings-card-head">
+              <span className="settings-card-icon">
+                <Tablet size={16} />
+              </span>
+              <div>
+                <h2>外接监视屏</h2>
+                <p>把状态、进度与余额显示到桌面上的硬件屏幕</p>
+              </div>
+            </div>
+            <SettingRow
+              icon={<Tablet size={15} />}
+              title="启用状态推送"
+              description="在局域网内开放一个只读的状态端点，供硬件屏幕轮询；屏幕会自动发现这台电脑，数据只在局域网内传输，关闭后端口立即释放。"
+            >
+              <Toggle
+                checked={display.enabled}
+                onChange={(checked) =>
+                  patchDisplay({
+                    ...display,
+                    enabled: checked,
+                    token: checked && !display.token ? generateDisplayToken() : display.token
+                  })
+                }
+              />
+            </SettingRow>
+            {display.enabled && (
+              <>
+                <SettingRow
+                  title="监视屏端口"
+                  description="硬件屏幕通过该端口读取状态，与本地网关端口相互独立。"
+                >
+                  <div className="port-input">
+                    <span>0.0.0.0:</span>
+                    <input
+                      type="number"
+                      aria-label="监视屏端口"
+                      value={display.port}
+                      min={1024}
+                      max={65535}
+                      onChange={(event) =>
+                        patchDisplay({ ...display, port: Number(event.target.value) })
+                      }
+                    />
+                  </div>
+                </SettingRow>
+                <div className="display-pairing">
+                  <p className="display-discovery">
+                    屏幕连上 WiFi 后会自动找到这台电脑，不需要填写地址或令牌。
+                  </p>
+                  <p className="display-discovery-hint">
+                    如果屏幕一直停在「正在查找 AgentDeck」，请确认它在同一局域网，并在防火墙里允许
+                    AgentDeck 的专用网络访问（UDP 47824）。
+                  </p>
+                  {!displayPollAge && (
+                    <ol className="display-setup-steps">
+                      <li>屏幕第一次上电会开出热点 AgentDeck-XXXX。</li>
+                      <li>手机连上热点，打开 192.168.4.1。</li>
+                      <li>选 WiFi、填密码保存，地址和令牌会自动下发。</li>
+                    </ol>
+                  )}
+                  <div className="display-pairing-row">
+                    <span>本机地址</span>
+                    <span className="display-value">{displayUrl || "启动后识别"}</span>
+                  </div>
+                  <div className="display-pairing-row">
+                    <span>配对</span>
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      title="重置配对令牌；已配对的屏幕会在下次发现时自动更新"
+                      onClick={() => patchDisplay({ ...display, token: generateDisplayToken() })}
+                    >
+                      <RefreshCw size={13} /> 重置配对
+                    </button>
+                  </div>
+                  <p
+                    className={cn(
+                      "display-feed-status",
+                      displayFeedLive && "is-live",
+                      displayFeed?.error && "is-error"
+                    )}
+                    role="status"
+                  >
+                    <span className={cn("status-dot", displayFeedLive && "is-live")} />
+                    {displayFeedText}
+                  </p>
+                </div>
+              </>
+            )}
+            <div className="display-pages">
+              <div className="display-block-head">
+                <span className="setting-title">显示页面</span>
+                <p className="setting-description">
+                  勾选要显示的页面并调整顺序；保存后，屏幕会在下一次轮询时切换。
+                </p>
+              </div>
+              <ul className="display-page-list">
+                {DISPLAY_PAGE_CATALOG.map((page) => {
+                  const position = display.pages.indexOf(page.id);
+                  const on = position >= 0;
+                  return (
+                    <li key={page.id} className={cn("display-page", on && "is-on")}>
+                      <Toggle
+                        checked={on}
+                        aria-label={`显示${page.label}页面`}
+                        onChange={(checked) =>
+                          patchDisplay(toggleDisplayPage(display, page.id, checked))
+                        }
+                      />
+                      <div className="display-page-copy">
+                        <span>{page.label}</span>
+                        <small>{page.description}</small>
+                      </div>
+                      {on && <span className="display-page-order">{position + 1}</span>}
+                      <span className="display-page-move">
+                        <button
+                          type="button"
+                          aria-label={`上移${page.label}页面`}
+                          disabled={!on || position <= 0}
+                          onClick={() => patchDisplay(moveDisplayPage(display, page.id, -1))}
+                        >
+                          <ChevronUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`下移${page.label}页面`}
+                          disabled={!on || position === display.pages.length - 1}
+                          onClick={() => patchDisplay(moveDisplayPage(display, page.id, 1))}
+                        >
+                          <ChevronDown size={14} />
+                        </button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="display-mode">
+                <label>
+                  <span>显示方式</span>
+                  <span className="select-wrap">
+                    <select
+                      aria-label="显示方式"
+                      value={display.pinned ?? ""}
+                      onChange={(event) =>
+                        patchDisplay({
+                          ...display,
+                          pinned: (event.target.value || null) as DisplaySettings["pinned"]
+                        })
+                      }
+                    >
+                      <option value="">自动轮播</option>
+                      {DISPLAY_PAGE_CATALOG.map((page) => (
+                        <option key={page.id} value={page.id}>
+                          固定显示：{page.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={13} />
+                  </span>
+                </label>
+                {display.pinned === null && (
+                  <label>
+                    <span>每页停留</span>
+                    <span className="select-wrap">
+                      <select
+                        aria-label="每页停留时间"
+                        value={display.intervalSecs}
+                        onChange={(event) =>
+                          patchDisplay({ ...display, intervalSecs: Number(event.target.value) })
+                        }
+                      >
+                        {intervalOptions.map((seconds) => (
+                          <option key={seconds} value={seconds}>
+                            {seconds} 秒
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={13} />
+                    </span>
+                  </label>
+                )}
+              </div>
+              {display.pages.length === 0 && (
+                <p className="display-pages-empty">还没有勾选任何页面，屏幕会提示回到这里选择。</p>
+              )}
+            </div>
           </section>
 
           <div id="settings-models">

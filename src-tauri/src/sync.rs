@@ -605,7 +605,11 @@ fn random_bytes(len: usize) -> Vec<u8> {
 }
 
 fn collect_payload(app_home: &Path) -> Result<String, String> {
-    let settings = read_json_value(&app_home.join("settings.json"));
+    let mut settings = read_json_value(&app_home.join("settings.json"));
+    // The display token pairs devices on this machine's LAN; it stays local.
+    if let Some(object) = settings.as_object_mut() {
+        object.remove("display");
+    }
     let zcode = read_json_value(&app_home.join("zcode-pool.json"));
     let deepseek = read_json_value(&app_home.join("deepseek-pool.json"));
     let provider_pools = read_json_value(&app_home.join("provider-pools.json"));
@@ -631,8 +635,15 @@ fn apply_payload(app_home: &Path, plaintext: &str) -> Result<(), String> {
     let value: Value =
         serde_json::from_str(plaintext).map_err(|error| format!("同步配置不是 JSON：{error}"))?;
     if let Some(settings) = value.get("settings").filter(|value| !value.is_null()) {
-        let parsed: crate::model::Settings = serde_json::from_value(settings.clone())
+        let mut parsed: crate::model::Settings = serde_json::from_value(settings.clone())
             .map_err(|error| format!("同步设置格式错误：{error}"))?;
+        // A display is paired with this machine, so its bridge never follows
+        // the settings that come down from another one.
+        if let Ok(local) = serde_json::from_value::<crate::model::Settings>(read_json_value(
+            &app_home.join("settings.json"),
+        )) {
+            parsed.display = local.display;
+        }
         crate::util::write_json(&app_home.join("settings.json"), &parsed)
             .map_err(|error| format!("无法写入同步设置：{error}"))?;
     }

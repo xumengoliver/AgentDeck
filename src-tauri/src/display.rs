@@ -1,0 +1,1245 @@
+//! Status feed for a hardware display on the LAN.
+//!
+//! The local gateway is loopback-only and unauthenticated, so the display gets
+//! a listener of its own: one read-only endpoint, a bearer token, and no
+//! socket at all until the feed is enabled in the settings.
+
+use crate::model::*;
+use crate::state::{AppState, SharedState};
+use crate::util;
+use axum::extract::State as AxumState;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use base64::Engine;
+use chrono::{DateTime, Local, Utc};
+use rand::RngCore;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use tokio::net::{TcpListener, UdpSocket};
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// UDP port a screen broadcasts its discovery probe to. Fixed, so changing the
+/// feed port does not leave a screen that has not paired yet with nowhere to
+/// ask.
+pub const DISCOVERY_PORT: u16 = 47824;
+
+/// What a screen broadcasts when it comes up, and what the app answers.
+const DISCOVERY_REQUEST: &str = "AGD1 DISCOVER";
+const DISCOVERY_OFFER: &str = "AGD1 OFFER";
+const DISCOVERY_MAX: usize = 128;
+
+/// Caps keep every poll small enough for an ESP8266 to parse in RAM.
+const MAX_AGENTS: usize = 8;
+const MAX_QUOTA_ITEMS: usize = 12;
+const MAX_APPROVALS: usize = 3;
+/// Share of a quota window already used that turns its bar amber, then red.
+/// Mirrors the thresholds in `src/lib/quotaAlerts.ts`.
+const QUOTA_WARN_PCT: f32 = 85.0;
+const QUOTA_DANGER_PCT: f32 = 95.0;
+/// Cash left in a pay-as-you-go account that turns its row amber, then red.
+const LOW_BALANCE_CNY: f64 = 20.0;
+const CRITICAL_BALANCE_CNY: f64 = 5.0;
+const LOW_BALANCE_USD: f64 = 3.0;
+const CRITICAL_BALANCE_USD: f64 = 1.0;
+/// Row alert levels: nothing to flag, running low, about to run out.
+const LEVEL_NORMAL: u8 = 0;
+const LEVEL_WARN: u8 = 1;
+const LEVEL_DANGER: u8 = 2;
+
+/// Everything a display needs for one frame. Single-letter keys keep a poll
+/// down to a few kilobytes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DisplayState {
+    /// Changes whenever the page configuration does.
+    pub rev: u32,
+    /// Server clock, seconds since the Unix epoch.
+    pub now: i64,
+    /// Local offset from UTC in minutes, daylight saving included.
+    pub tz: i32,
+    pub cfg: DisplayConfig,
+    pub summary: DisplaySummary,
+    /// Unfinished sessions, most urgent first.
+    pub agents: Vec<DisplayAgent>,
+    /// Balances and quota windows, most urgent first.
+    pub quota: Vec<DisplayQuota>,
+    /// Pending approvals, riskiest first.
+    pub approvals: Vec<DisplayApproval>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DisplayConfig {
+    pub pages: Vec<DisplayPage>,
+    /// Seconds each page stays on screen.
+    pub interval: u32,
+    /// Show only this page instead of rotating through `pages`.
+    pub pinned: Option<DisplayPage>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct DisplaySummary {
+    pub working: u32,
+    pub approval: u32,
+    pub waiting: u32,
+    pub error: u32,
+    pub paused: u32,
+    /// Completed share of every todo across all sessions, in percent.
+    pub progress: u32,
+    /// Total tokens, spelled the way the console spells them (e.g. `2.3M`).
+    pub tokens_text: String,
+    /// Total cost in USD, spelled the way the console spells it.
+    pub cost_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DisplayAgent {
+    pub n: String,
+    /// Project the session works in.
+    pub p: String,
+    pub s: AgentStatus,
+    /// What the session is on right now: the in-progress todo, else the
+    /// latest activity line.
+    pub t: String,
+    /// Progress in percent.
+    pub g: u32,
+    pub sub: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DisplayQuota {
+    /// Label, e.g. `DeepSeek · 主账号`.
+    pub l: String,
+    /// Value text, e.g. `¥12.34` or `62%`.
+    pub v: String,
+    /// Used share in percent when the item can be drawn as a bar.
+    pub u: Option<f32>,
+    /// When the window resets, milliseconds since the Unix epoch.
+    pub r: Option<i64>,
+    /// 0 normal, 1 running low, 2 about to run out.
+    pub level: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DisplayApproval {
+    /// Tool that is waiting, e.g. `Bash`.
+    pub t: String,
+    /// Project the request comes from.
+    pub p: String,
+    /// Command or arguments, flattened to one line.
+    pub c: String,
+    /// When the request arrived, seconds since the Unix epoch.
+    pub a: i64,
+    pub r: ApprovalRisk,
+}
+
+/// Answers one poll of the feed. The app projects its live state; a test can
+/// hand back a fixed frame.
+pub trait Feed: Send + Sync + 'static {
+    /// The frame for a request that carried `token`, or `None` when the
+    /// request is not allowed to see one.
+    fn frame_for<'a>(&'a self, token: Option<&'a str>) -> BoxFuture<'a, Option<DisplayState>>;
+}
+
+pub struct SharedFeed(pub SharedState);
+
+impl Feed for SharedFeed {
+    fn frame_for<'a>(&'a self, token: Option<&'a str>) -> BoxFuture<'a, Option<DisplayState>> {
+        Box::pin(async move {
+            let mut inner = self.0.inner.lock().await;
+            let display = &inner.settings.display;
+            if !display.enabled || token.is_none_or(|token| !token_matches(&display.token, token)) {
+                return None;
+            }
+            // Polls piggyback on the scanner's own emits instead of pushing a
+            // snapshot per request; the "last poll" the UI shows is at most
+            // one scan old.
+            inner.display_last_poll = Some(util::iso_now());
+            Some(build_state(&inner, Utc::now()))
+        })
+    }
+}
+
+/// Keep the LAN listener in step with the display settings. Waking on every
+/// reload lets enabling, disabling and re-porting the feed apply without an
+/// app restart.
+pub async fn run(shared: SharedState) {
+    let mut reload = shared.display_reload.subscribe();
+    loop {
+        let (enabled, port) = {
+            let inner = shared.inner.lock().await;
+            (inner.settings.display.enabled, inner.settings.display.port)
+        };
+        if !enabled {
+            set_running(&shared, false, None).await;
+            if reload.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
+        let discovery_socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)).await {
+            Ok(socket) => Some(socket),
+            Err(error) => {
+                tracing::warn!("display discovery port {DISCOVERY_PORT} unavailable: {error}");
+                None
+            }
+        };
+        match TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => {
+                tracing::info!("AgentDeck display feed listening on 0.0.0.0:{port}");
+                set_running(&shared, true, None).await;
+                let feed: Arc<dyn Feed> = Arc::new(SharedFeed(shared.clone()));
+                let discovery_state = shared.clone();
+                let discovery = async move {
+                    let Some(socket) = discovery_socket else {
+                        std::future::pending::<()>().await;
+                        return;
+                    };
+                    if let Err(error) = serve_discovery(socket, discovery_state).await {
+                        tracing::warn!("display discovery stopped: {error}");
+                    }
+                    // The feed keeps running on TCP; a second failure should not
+                    // take the status endpoint down with it.
+                    std::future::pending::<()>().await;
+                };
+                tokio::select! {
+                    result = serve(listener, feed) => {
+                        let error = result
+                            .err()
+                            .map(|error| format!("监视屏状态端点停止：{error}"));
+                        set_running(&shared, false, error).await;
+                        // The socket is gone; wait for the next settings change
+                        // before trying again so a broken bind cannot spin.
+                        if reload.changed().await.is_err() {
+                            return;
+                        }
+                    }
+                    _ = discovery => {}
+                    // Settings changed; drop the listener and re-evaluate.
+                    _ = reload.changed() => {}
+                }
+            }
+            Err(error) => {
+                tracing::error!("failed to bind display feed on 0.0.0.0:{port}: {error}");
+                set_running(
+                    &shared,
+                    false,
+                    Some(format!("监视屏端口 {port} 无法监听：{error}")),
+                )
+                .await;
+                if reload.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Serve the feed on `listener` until the listener is dropped.
+pub async fn serve(listener: TcpListener, feed: Arc<dyn Feed>) -> std::io::Result<()> {
+    let router = Router::new()
+        .route("/device/state", get(device_state))
+        .with_state(feed);
+    axum::serve(listener, router).await
+}
+
+/// Answer a screen's broadcast while the feed is on. The reply is unicast, so
+/// only the screen that asked learns the address, the port and the token.
+async fn serve_discovery(socket: UdpSocket, shared: SharedState) -> std::io::Result<()> {
+    let mut buffer = [0u8; DISCOVERY_MAX];
+    loop {
+        let (length, peer) = socket.recv_from(&mut buffer).await?;
+        let (enabled, port, token) = {
+            let inner = shared.inner.lock().await;
+            (
+                inner.settings.display.enabled,
+                inner.settings.display.port,
+                inner.settings.display.token.clone(),
+            )
+        };
+        if !enabled {
+            continue;
+        }
+        let Some(reply) = discovery_reply(&buffer[..length], lan_ip().as_deref(), port, &token)
+        else {
+            continue;
+        };
+        match socket.send_to(reply.as_bytes(), peer).await {
+            Ok(_) => tracing::info!("display discovery answered {peer}"),
+            Err(error) => tracing::warn!("display discovery reply to {peer} failed: {error}"),
+        }
+    }
+}
+
+/// The reply to a screen's discovery probe, or `None` for anything else, a
+/// feed with no token yet, or a machine with no LAN address. The token rides
+/// along so a screen never has to be given it by hand.
+pub fn discovery_reply(
+    request: &[u8],
+    lan_ip: Option<&str>,
+    port: u16,
+    token: &str,
+) -> Option<String> {
+    let request = std::str::from_utf8(request).ok()?;
+    let request =
+        request.trim_end_matches(|c: char| c == '\r' || c == '\n' || c == '\0' || c == ' ');
+    let rest = request.strip_prefix(DISCOVERY_REQUEST)?;
+    if !rest.is_empty() && !rest.starts_with(' ') {
+        return None;
+    }
+    let lan_ip = lan_ip?;
+    if port == 0 || token.is_empty() || token.len() > 32 || token.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(format!("{DISCOVERY_OFFER} {lan_ip} {port} {token}\n"))
+}
+
+async fn set_running(shared: &SharedState, running: bool, error: Option<String>) {
+    {
+        let mut inner = shared.inner.lock().await;
+        inner.display_running = running;
+        inner.display_error = error;
+    }
+    shared.emit_snapshot().await;
+}
+
+async fn device_state(AxumState(feed): AxumState<Arc<dyn Feed>>, headers: HeaderMap) -> Response {
+    let token = bearer_token(&headers);
+    match feed.frame_for(token.as_deref()).await {
+        Some(state) => Json(state).into_response(),
+        None => (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "error": "invalid token" })),
+        )
+            .into_response(),
+    }
+}
+
+/// 16-character URL-safe token carrying 96 random bits.
+pub fn new_token() -> String {
+    let mut bytes = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// The token of an `Authorization: Bearer <token>` header. RFC 7235 makes the
+/// scheme case-insensitive.
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .trim()
+        .split_once(' ')
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim().to_string())
+}
+
+/// Both tokens are hashed before the comparison so the time taken does not
+/// depend on where they differ.
+fn token_matches(expected: &str, provided: &str) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (left, right) in Sha256::digest(expected.as_bytes())
+        .iter()
+        .zip(Sha256::digest(provided.as_bytes()))
+    {
+        difference |= left ^ right;
+    }
+    difference == 0
+}
+
+/// Address this machine reaches the LAN with. Connecting a UDP socket picks
+/// the outbound route without sending a packet; machines without a default
+/// route yield `None` and the UI asks for the address by hand.
+pub fn lan_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+/// Project the in-memory state onto what a display draws.
+pub fn build_state(inner: &AppState, now: DateTime<Utc>) -> DisplayState {
+    let display = &inner.settings.display;
+    DisplayState {
+        rev: config_rev(display),
+        now: now.timestamp(),
+        tz: Local::now().offset().local_minus_utc() / 60,
+        cfg: DisplayConfig {
+            pages: display.pages.clone(),
+            interval: display.interval_secs,
+            pinned: display.pinned,
+        },
+        summary: summarize(&inner.agents),
+        agents: unfinished_agents(&inner.agents),
+        quota: quota_items(inner, now.timestamp_millis()),
+        approvals: pending_approvals(inner),
+    }
+}
+
+/// FNV-1a over the page configuration, so a display can tell whether the
+/// layout it holds is still the one the client wants.
+fn config_rev(display: &DisplaySettings) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    let mut feed = |text: &str| {
+        for byte in text.as_bytes() {
+            hash ^= *byte as u32;
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+    };
+    for page in &display.pages {
+        feed(page.id());
+    }
+    feed(&display.interval_secs.to_string());
+    feed(display.pinned.map(DisplayPage::id).unwrap_or("-"));
+    hash
+}
+
+fn is_unfinished(status: AgentStatus) -> bool {
+    !matches!(status, AgentStatus::Idle | AgentStatus::Offline)
+}
+
+fn summarize(agents: &[Agent]) -> DisplaySummary {
+    let mut summary = DisplaySummary::default();
+    let mut done = 0usize;
+    let mut total = 0usize;
+    let mut tokens = 0u64;
+    let mut cost = 0.0;
+    for agent in agents {
+        match agent.status {
+            AgentStatus::Working => summary.working += 1,
+            AgentStatus::Approval => summary.approval += 1,
+            AgentStatus::Waiting => summary.waiting += 1,
+            AgentStatus::Error => summary.error += 1,
+            AgentStatus::Paused => summary.paused += 1,
+            _ => {}
+        }
+        done += agent
+            .todos
+            .iter()
+            .filter(|todo| todo.status == TodoStatus::Completed)
+            .count();
+        total += agent.todos.len();
+        tokens = tokens.saturating_add(agent.tokens.total);
+        cost += agent.cost_usd.unwrap_or(0.0);
+    }
+    if total > 0 {
+        summary.progress = ((done as f64 / total as f64) * 100.0).round() as u32;
+    }
+    summary.tokens_text = compact_number(tokens);
+    summary.cost_text = money("USD", cost);
+    summary
+}
+
+/// Mirrors `compactNumber` in `src/lib/format.ts`.
+fn compact_number(value: u64) -> String {
+    if value >= 10_000_000 {
+        format!("{}M", value / 1_000_000)
+    } else if value >= 1_000_000 {
+        format!("{:.1}M", value as f64 / 1_000_000.0)
+    } else if value >= 100_000 {
+        format!("{}K", value / 1_000)
+    } else if value >= 1_000 {
+        format!("{:.1}K", value as f64 / 1_000.0)
+    } else {
+        value.to_string()
+    }
+}
+
+/// Unfinished sessions in snapshot order (urgent statuses first). A subagent
+/// is only listed on its own while no listed parent covers it.
+fn unfinished_agents(agents: &[Agent]) -> Vec<DisplayAgent> {
+    let unfinished: Vec<&Agent> = agents
+        .iter()
+        .filter(|agent| is_unfinished(agent.status))
+        .collect();
+    let roots: HashSet<&str> = unfinished
+        .iter()
+        .filter(|agent| !agent.is_subagent)
+        .map(|agent| agent.id.as_str())
+        .collect();
+    unfinished
+        .into_iter()
+        .filter(|agent| {
+            !agent.is_subagent
+                || agent
+                    .parent_id
+                    .as_deref()
+                    .is_none_or(|parent| !roots.contains(parent))
+        })
+        .take(MAX_AGENTS)
+        .map(|agent| DisplayAgent {
+            n: util::truncate_chars(&agent.name, 24),
+            p: util::truncate_chars(&agent.project, 24),
+            s: agent.status,
+            t: current_task(agent),
+            g: agent.progress_pct.min(100),
+            sub: agent.is_subagent,
+        })
+        .collect()
+}
+
+fn current_task(agent: &Agent) -> String {
+    let text = agent
+        .todos
+        .iter()
+        .find(|todo| todo.status == TodoStatus::InProgress)
+        .map(|todo| todo.text.as_str())
+        .unwrap_or(agent.activity.as_str());
+    util::one_line(&util::truncate_chars(text, 48))
+}
+
+/// Mirrors `src/lib/quotaAlerts.ts`.
+fn percent_level(used_pct: f32) -> u8 {
+    if used_pct >= QUOTA_DANGER_PCT {
+        LEVEL_DANGER
+    } else if used_pct >= QUOTA_WARN_PCT {
+        LEVEL_WARN
+    } else {
+        LEVEL_NORMAL
+    }
+}
+
+fn balance_level(currency: &str, total: f64) -> u8 {
+    let (low, critical) = if currency == "USD" {
+        (LOW_BALANCE_USD, CRITICAL_BALANCE_USD)
+    } else {
+        (LOW_BALANCE_CNY, CRITICAL_BALANCE_CNY)
+    };
+    if total <= critical {
+        LEVEL_DANGER
+    } else if total <= low {
+        LEVEL_WARN
+    } else {
+        LEVEL_NORMAL
+    }
+}
+
+/// Mirrors `money` in `src/lib/format.ts` for the two currencies pools use.
+fn money(currency: &str, value: f64) -> String {
+    let symbol = match currency {
+        "USD" => "$",
+        "CNY" => "¥",
+        other => return format!("{other} {value:.2}"),
+    };
+    if value == 0.0 {
+        format!("{symbol}0.00")
+    } else if value < 1.0 {
+        format!("{symbol}{value:.3}")
+    } else {
+        format!("{symbol}{value:.2}")
+    }
+}
+
+fn epoch_millis(iso: Option<&str>) -> Option<i64> {
+    iso.and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|at| at.timestamp_millis())
+}
+
+fn push_percent(items: &mut Vec<DisplayQuota>, label: String, quota: &QuotaWindow) {
+    let used = quota.used_pct.clamp(0.0, 100.0);
+    items.push(DisplayQuota {
+        l: label,
+        v: format!("{}%", used.round() as u32),
+        u: Some(used),
+        r: epoch_millis(quota.resets_at.as_deref()),
+        level: percent_level(used),
+    });
+}
+
+/// Sessions of one provider share a subscription, so only the most recently
+/// updated session of each provider contributes its windows.
+fn is_five_hour(quota: &QuotaWindow) -> bool {
+    if quota.kind != QuotaKind::Session {
+        return false;
+    }
+    let text = format!("{} {}", quota.id, quota.label).to_lowercase();
+    [
+        "5h",
+        "5 小时",
+        "5小时",
+        "five_hour",
+        "five hour",
+        "fivehour",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+fn quota_items(inner: &AppState, now_ms: i64) -> Vec<DisplayQuota> {
+    let mut items: Vec<DisplayQuota> = Vec::new();
+
+    for account in inner.deepseek_pool.snapshot("", now_ms).accounts {
+        let Some(balance) = account.balances.first() else {
+            continue;
+        };
+        if !account.enabled || !account.has_key {
+            continue;
+        }
+        items.push(DisplayQuota {
+            l: format!("DeepSeek · {}", util::truncate_chars(&account.label, 16)),
+            v: money(&balance.currency, balance.total),
+            u: None,
+            r: None,
+            level: balance_level(&balance.currency, balance.total),
+        });
+    }
+
+    for provider in inner.provider_pools.snapshot("", now_ms).providers {
+        for account in provider.accounts {
+            let Some(balance) = account.balance.filter(|_| account.has_key) else {
+                continue;
+            };
+            items.push(DisplayQuota {
+                l: format!(
+                    "{} · {}",
+                    provider.title,
+                    util::truncate_chars(&account.label, 16)
+                ),
+                v: money(&balance.currency, balance.total),
+                u: None,
+                r: None,
+                level: balance_level(&balance.currency, balance.total),
+            });
+        }
+    }
+
+    // Balances an adapter attaches to every session of an account, such as
+    // the DeepSeek Harness one.
+    let mut seen: HashSet<(ProviderId, String, String)> = HashSet::new();
+    for agent in &inner.agents {
+        for quota in &agent.quota {
+            if quota.kind != QuotaKind::Balance {
+                continue;
+            }
+            let detail = util::one_line(quota.detail.as_deref().unwrap_or(""));
+            if !seen.insert((agent.provider, quota.id.clone(), detail.clone())) {
+                continue;
+            }
+            items.push(DisplayQuota {
+                l: format!("{} · {}", agent.provider.display_name(), quota.label),
+                v: detail,
+                u: None,
+                r: None,
+                level: LEVEL_NORMAL,
+            });
+        }
+    }
+
+    for account in inner.zcode_pool.snapshot("", now_ms).accounts {
+        if !account.enabled || !account.has_key {
+            continue;
+        }
+        for (suffix, used, resets) in [
+            (
+                "5 小时",
+                account.quota.five_hour_used_pct,
+                account.quota.five_hour_resets_at.as_deref(),
+            ),
+            (
+                "本周",
+                account.quota.weekly_used_pct,
+                account.quota.weekly_resets_at.as_deref(),
+            ),
+        ] {
+            if let Some(used) = used {
+                let quota = QuotaWindow {
+                    id: String::new(),
+                    label: String::new(),
+                    used_pct: used,
+                    resets_at: resets.map(str::to_string),
+                    detail: None,
+                    kind: QuotaKind::Session,
+                };
+                push_percent(
+                    &mut items,
+                    format!("{} · {suffix}", util::truncate_chars(&account.label, 16)),
+                    &quota,
+                );
+            }
+        }
+    }
+
+    let mut latest: Vec<(ProviderId, &Agent)> = Vec::new();
+    for agent in &inner.agents {
+        if !agent.quota.iter().any(is_five_hour) {
+            continue;
+        }
+        match latest
+            .iter_mut()
+            .find(|(provider, _)| *provider == agent.provider)
+        {
+            Some(entry) => {
+                if agent.updated_at > entry.1.updated_at {
+                    entry.1 = agent;
+                }
+            }
+            None => latest.push((agent.provider, agent)),
+        }
+    }
+    for (provider, agent) in latest {
+        for quota in &agent.quota {
+            if is_five_hour(quota) {
+                push_percent(
+                    &mut items,
+                    format!("{} · 5 小时", provider.display_name()),
+                    quota,
+                );
+            } else if quota.kind == QuotaKind::Weekly {
+                push_percent(
+                    &mut items,
+                    format!("{} · 本周", provider.display_name()),
+                    quota,
+                );
+            }
+        }
+    }
+
+    // Stable, so items keep their category order within the same alert level.
+    items.sort_by_key(|item| u8::MAX - item.level);
+    items.truncate(MAX_QUOTA_ITEMS);
+    items
+}
+
+fn pending_approvals(inner: &AppState) -> Vec<DisplayApproval> {
+    let mut pending: Vec<&Approval> = inner
+        .approvals
+        .iter()
+        .filter(|approval| approval.status == ApprovalStatus::Pending)
+        .collect();
+    let risk_weight = |risk: ApprovalRisk| match risk {
+        ApprovalRisk::High => 0,
+        ApprovalRisk::Medium => 1,
+        ApprovalRisk::Low => 2,
+    };
+    pending.sort_by_key(|approval| {
+        (
+            risk_weight(approval.risk),
+            DateTime::parse_from_rfc3339(&approval.created_at)
+                .map(|at| at.timestamp())
+                .unwrap_or(0),
+        )
+    });
+    pending
+        .into_iter()
+        .take(MAX_APPROVALS)
+        .map(|approval| {
+            let project = inner
+                .agents
+                .iter()
+                .find(|agent| agent.id == approval.agent_id)
+                .map(|agent| agent.project.clone())
+                .unwrap_or_else(|| util::project_name(&approval.cwd));
+            DisplayApproval {
+                t: util::truncate_chars(&approval.tool, 16),
+                p: util::truncate_chars(&project, 16),
+                c: util::one_line(&util::truncate_chars(&approval.command, 80)),
+                a: DateTime::parse_from_rfc3339(&approval.created_at)
+                    .map(|at| at.timestamp())
+                    .unwrap_or(0),
+                r: approval.risk,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deepseek_pool::{DeepseekBalance, DeepseekBalanceState, DeepseekPool};
+    use crate::provider_pool::{AccountBalance, ProviderAccount, ProviderConfig, ProviderPools};
+    use std::path::PathBuf;
+
+    fn temp_app_home(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("agentdeck-display-{tag}-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn agent(id: &str, status: AgentStatus, updated_minutes_ago: i64) -> Agent {
+        Agent {
+            id: id.to_string(),
+            provider: ProviderId::Claude,
+            session_id: id.to_string(),
+            name: id.to_string(),
+            status,
+            activity: String::new(),
+            project: "demo".to_string(),
+            project_path: "/tmp/demo".to_string(),
+            model: String::new(),
+            started_at: util::iso_from_seconds(1_700_000_000),
+            updated_at: util::iso_from(Utc::now() - chrono::Duration::minutes(updated_minutes_ago)),
+            tokens: TokenUsage::default(),
+            context: ContextUsage::default(),
+            cost_usd: None,
+            quota: Vec::new(),
+            todos: Vec::new(),
+            progress_pct: 0,
+            tool_calls: 0,
+            last_tool: None,
+            last_result: None,
+            pid: None,
+            source: AgentSource::Live,
+            capabilities: AgentCapabilities::default(),
+            muted: false,
+            error: None,
+            transcript_path: None,
+            resume_command: None,
+            parent_id: None,
+            is_subagent: false,
+        }
+    }
+
+    fn todo(id: &str, status: TodoStatus) -> Todo {
+        Todo {
+            id: id.to_string(),
+            text: format!("任务 {id}"),
+            status,
+        }
+    }
+
+    fn five_hour(used: f32) -> QuotaWindow {
+        let mut quota = QuotaWindow::new("5h", "5 小时窗口", used, QuotaKind::Session);
+        quota.resets_at = Some(util::iso_from_millis(1_700_000_000_000));
+        quota
+    }
+
+    fn bearer(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        headers
+    }
+
+    #[test]
+    fn token_is_sixteen_url_safe_characters() {
+        let token = new_token();
+        assert_eq!(token.len(), 16);
+        assert!(token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert_ne!(token, new_token());
+    }
+
+    #[test]
+    fn discovery_answers_a_well_formed_probe_and_nothing_else() {
+        let reply = |request: &[u8]| {
+            discovery_reply(request, Some("192.168.1.20"), 47824, "k3Jd9QzXm0PqLwVe")
+        };
+        assert_eq!(
+            reply(b"AGD1 DISCOVER AgentDeck-1A2B\n").as_deref(),
+            Some("AGD1 OFFER 192.168.1.20 47824 k3Jd9QzXm0PqLwVe\n")
+        );
+        assert_eq!(
+            reply(b"AGD1 DISCOVER\n").as_deref(),
+            Some("AGD1 OFFER 192.168.1.20 47824 k3Jd9QzXm0PqLwVe\n")
+        );
+        // A longer word is not the probe, and neither is anything else.
+        assert!(reply(b"AGD1 DISCOVERY").is_none());
+        assert!(reply(b"GET /device/state HTTP/1.1").is_none());
+        // No LAN address, no port, or no token: a reply would be useless.
+        assert!(discovery_reply(b"AGD1 DISCOVER x", None, 47824, "t").is_none());
+        assert!(discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 0, "t").is_none());
+        assert!(discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 47824, "").is_none());
+        assert!(
+            discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 47824, "two words").is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_protocol_round_trips_over_udp() {
+        let server = UdpSocket::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = server.local_addr().unwrap();
+        let answer = tokio::spawn(async move {
+            let mut buffer = [0u8; DISCOVERY_MAX];
+            let (length, peer) = server.recv_from(&mut buffer).await.unwrap();
+            let reply = discovery_reply(
+                &buffer[..length],
+                Some("192.168.1.20"),
+                47824,
+                "k3Jd9QzXm0PqLwVe",
+            )
+            .unwrap();
+            server.send_to(reply.as_bytes(), peer).await.unwrap();
+        });
+
+        let client = UdpSocket::bind(("127.0.0.1", 0)).await.unwrap();
+        client
+            .send_to(b"AGD1 DISCOVER AgentDeck-1A2B\n", address)
+            .await
+            .unwrap();
+        let mut buffer = [0u8; DISCOVERY_MAX];
+        let (length, _) = client.recv_from(&mut buffer).await.unwrap();
+        assert_eq!(
+            std::str::from_utf8(&buffer[..length]).unwrap(),
+            "AGD1 OFFER 192.168.1.20 47824 k3Jd9QzXm0PqLwVe\n"
+        );
+        answer.await.unwrap();
+    }
+
+    #[test]
+    fn token_check_requires_the_exact_bearer_token() {
+        let expected = "k3Jd9QzXm0PqLwVe";
+        let token = |headers: &HeaderMap| {
+            token_matches(expected, bearer_token(headers).as_deref().unwrap_or(""))
+        };
+        assert!(token(&bearer(expected)));
+        assert!(token(&bearer("  k3Jd9QzXm0PqLwVe  ")));
+        // RFC 7235: the scheme is case-insensitive.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            "bearer k3Jd9QzXm0PqLwVe".parse().unwrap(),
+        );
+        assert!(token(&headers));
+        assert!(!token(&bearer("k3Jd9QzXm0PqLwVf")));
+        assert!(!token(&HeaderMap::new()));
+        headers.insert(header::AUTHORIZATION, "Basic a2V5".parse().unwrap());
+        assert!(bearer_token(&headers).is_none());
+        assert!(!token_matches("", ""));
+    }
+
+    /// A feed with one fixed frame, standing in for the app's live state.
+    struct FixedFeed;
+
+    impl Feed for FixedFeed {
+        fn frame_for<'a>(&'a self, token: Option<&'a str>) -> BoxFuture<'a, Option<DisplayState>> {
+            Box::pin(async move {
+                (token == Some("k3Jd9QzXm0PqLwVe")).then(|| DisplayState {
+                    rev: 7,
+                    now: 1_700_000_000,
+                    tz: 480,
+                    cfg: DisplayConfig {
+                        pages: vec![DisplayPage::Balance, DisplayPage::Clock],
+                        interval: 5,
+                        pinned: None,
+                    },
+                    summary: DisplaySummary::default(),
+                    agents: Vec::new(),
+                    quota: Vec::new(),
+                    approvals: Vec::new(),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_listener_answers_real_requests_only_with_the_right_token() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, Arc::new(FixedFeed)));
+        let http = reqwest::Client::new();
+        let url = format!("http://{address}/device/state");
+
+        let allowed = http
+            .get(&url)
+            .bearer_auth("k3Jd9QzXm0PqLwVe")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(allowed.status(), StatusCode::OK);
+        let frame = allowed.json::<serde_json::Value>().await.unwrap();
+        assert_eq!(frame["rev"], 7);
+        assert_eq!(frame["cfg"]["pages"][1], "clock");
+
+        let denied = http.get(&url).send().await.unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let wrong = http.get(&url).bearer_auth("nope").send().await.unwrap();
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+
+        // Nothing else is reachable: the feed is this one endpoint.
+        let other = http
+            .get(format!("http://{address}/api/v1/state"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(other.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn summary_counts_statuses_and_completed_todos() {
+        let mut a = agent("a", AgentStatus::Working, 0);
+        a.todos = vec![
+            todo("1", TodoStatus::Completed),
+            todo("2", TodoStatus::Completed),
+        ];
+        a.tokens = TokenUsage::new(100, 50, 0);
+        a.cost_usd = Some(0.25);
+        let mut b = agent("b", AgentStatus::Approval, 0);
+        b.todos = vec![todo("1", TodoStatus::Pending)];
+        let c = agent("c", AgentStatus::Idle, 0);
+        let summary = summarize(&[a, b, c]);
+        assert_eq!((summary.working, summary.approval), (1, 1));
+        assert_eq!(summary.progress, 67);
+        assert_eq!(summary.tokens_text, "150");
+        assert_eq!(summary.cost_text, "$0.250");
+        assert_eq!(summarize(&[]).progress, 0);
+        assert_eq!(compact_number(2_345_678), "2.3M");
+        assert_eq!(compact_number(23_456_789), "23M");
+        assert_eq!(compact_number(123_456), "123K");
+        assert_eq!(compact_number(1_234), "1.2K");
+        assert_eq!(compact_number(999), "999");
+        assert_eq!(summarize(&[]).cost_text, "$0.00");
+    }
+
+    #[test]
+    fn unfinished_sessions_collapse_subagents_under_listed_parents() {
+        let mut parent = agent("parent", AgentStatus::Working, 0);
+        parent.todos = vec![
+            todo("1", TodoStatus::Completed),
+            todo("2", TodoStatus::InProgress),
+            todo("3", TodoStatus::Pending),
+        ];
+        parent.activity = "调用工具 Bash".to_string();
+        // Real sessions reach the feed only after the scanner normalized them.
+        parent.normalize();
+        let mut child = agent("child", AgentStatus::Working, 0);
+        child.parent_id = Some("parent".to_string());
+        child.is_subagent = true;
+        let mut orphan = agent("orphan", AgentStatus::Waiting, 0);
+        orphan.parent_id = Some("gone".to_string());
+        orphan.is_subagent = true;
+        orphan.activity = "等待输入".to_string();
+        let done = agent("done", AgentStatus::Idle, 0);
+
+        let agents = unfinished_agents(&[parent, child, orphan, done]);
+        assert_eq!(agents.len(), 2);
+        assert_eq!(agents[0].n, "parent");
+        assert_eq!(agents[0].t, "任务 2");
+        assert_eq!(agents[0].g, 33);
+        assert!(!agents[0].sub);
+        assert_eq!(agents[1].n, "orphan");
+        assert_eq!(agents[1].t, "等待输入");
+        assert!(agents[1].sub);
+    }
+
+    #[test]
+    fn config_revision_tracks_pages_interval_and_pinned_page() {
+        let base = DisplaySettings::default();
+        assert_eq!(config_rev(&base), config_rev(&DisplaySettings::default()));
+
+        let mut rotated = base.clone();
+        rotated.pages.rotate_left(1);
+        assert_ne!(config_rev(&base), config_rev(&rotated));
+
+        let mut slower = base.clone();
+        slower.interval_secs += 1;
+        assert_ne!(config_rev(&base), config_rev(&slower));
+
+        let mut pinned = base.clone();
+        pinned.pinned = Some(DisplayPage::Balance);
+        assert_ne!(config_rev(&base), config_rev(&pinned));
+    }
+
+    #[test]
+    fn payload_merges_balances_and_shared_subscription_quotas() {
+        let temp = temp_app_home("payload");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+
+        let mut fresh = agent("fresh", AgentStatus::Working, 0);
+        fresh.quota = vec![
+            five_hour(40.0),
+            QuotaWindow::new("7d", "本周额度", 96.0, QuotaKind::Weekly),
+        ];
+        let mut stale = agent("stale", AgentStatus::Working, 30);
+        stale.quota = vec![five_hour(99.0)];
+        let mut harness = agent("harness", AgentStatus::Working, 0);
+        harness.provider = ProviderId::Dsh;
+        harness.quota = vec![QuotaWindow {
+            id: "dsh-balance".to_string(),
+            label: "账户余额".to_string(),
+            used_pct: 0.0,
+            resets_at: None,
+            detail: Some("¥12.34 · 赠金 ¥5.00".to_string()),
+            kind: QuotaKind::Balance,
+        }];
+        state.agents = vec![fresh, stale, harness];
+
+        let mut deepseek = DeepseekPool::default();
+        deepseek.config = crate::deepseek_pool::DeepseekPoolConfig {
+            enabled: true,
+            accounts: vec![crate::deepseek_pool::DeepseekAccount {
+                id: "low".to_string(),
+                label: "主账号".to_string(),
+                api_key: "sk-test".to_string(),
+                base_url: String::new(),
+                low_balance_threshold: 20.0,
+                enabled: true,
+            }],
+            ..Default::default()
+        };
+        state.deepseek_pool = deepseek;
+        state.deepseek_pool.apply_balance(
+            "low",
+            DeepseekBalanceState {
+                available: true,
+                balances: vec![DeepseekBalance {
+                    currency: "CNY".into(),
+                    total: 12.5,
+                    ..Default::default()
+                }],
+                updated_at: Some(util::iso_now()),
+                ..Default::default()
+            },
+        );
+        let mut providers = ProviderPools::default();
+        providers.config = crate::provider_pool::ProviderPoolsConfig {
+            providers: [(
+                "kimi".to_string(),
+                ProviderConfig {
+                    enabled: true,
+                    accounts: vec![ProviderAccount {
+                        id: "kimi-main".to_string(),
+                        label: "Kimi 主号".to_string(),
+                        api_key: "sk-test".to_string(),
+                        base_url: String::new(),
+                        enabled: true,
+                    }],
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+        };
+        state.provider_pools = providers;
+        state.provider_pools.apply_balance(
+            "kimi-main",
+            AccountBalance {
+                currency: "CNY".into(),
+                total: 88.0,
+                error: None,
+                updated_at: Some(util::iso_now()),
+            },
+        );
+
+        let mut approval = Approval {
+            id: "ap-1".to_string(),
+            agent_id: "fresh".to_string(),
+            provider: ProviderId::Claude,
+            session_id: "fresh".to_string(),
+            tool: "Bash".to_string(),
+            command: "rm -rf\n  ./build".to_string(),
+            reason: None,
+            risk: ApprovalRisk::High,
+            cwd: "/tmp/demo".to_string(),
+            created_at: util::iso_from_seconds(1_700_000_000),
+            expires_at: None,
+            status: ApprovalStatus::Pending,
+        };
+        state.approvals = vec![approval.clone(), {
+            approval.id = "ap-2".to_string();
+            approval.status = ApprovalStatus::Denied;
+            approval
+        }];
+
+        let payload = build_state(&state, Utc::now());
+
+        // Urgent rows first: the exhausted weekly window, then the low balance.
+        let labels: Vec<&str> = payload.quota.iter().map(|item| item.l.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Claude Code · 本周",
+                "DeepSeek · 主账号",
+                "Kimi / Moonshot · Kimi 主号",
+                "DeepSeek Harness · 账户余额",
+                "Claude Code · 5 小时",
+            ]
+        );
+        assert_eq!(payload.quota[0].level, LEVEL_DANGER);
+        assert_eq!(payload.quota[1].level, LEVEL_WARN);
+        assert_eq!(payload.quota[1].v, "¥12.50");
+        assert_eq!(payload.quota[2].v, "¥88.00");
+        assert_eq!(payload.quota[3].v, "¥12.34 · 赠金 ¥5.00");
+        assert_eq!(payload.quota[4].v, "40%");
+        assert_eq!(payload.quota[4].r, Some(1_700_000_000_000));
+
+        assert_eq!(payload.approvals.len(), 1);
+        assert_eq!(payload.approvals[0].c, "rm -rf ./build");
+        assert_eq!(payload.approvals[0].a, 1_700_000_000);
+
+        // Serializing with the short keys is what the firmware depends on.
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["agents"][0]["s"], "working");
+        assert_eq!(json["cfg"]["pages"][0], "overview");
+        assert_eq!(json["cfg"]["pinned"], serde_json::Value::Null);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn quota_items_are_capped() {
+        let temp = temp_app_home("cap");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        let providers = [
+            ProviderId::Claude,
+            ProviderId::Codex,
+            ProviderId::Dsh,
+            ProviderId::Opencode,
+            ProviderId::Gemini,
+            ProviderId::Zcode,
+            ProviderId::Cursor,
+            ProviderId::Generic,
+        ];
+        // One subscription per provider, two windows each: sixteen rows.
+        state.agents = providers
+            .iter()
+            .enumerate()
+            .map(|(index, provider)| {
+                let mut item = agent(
+                    &format!("agent-{index}"),
+                    AgentStatus::Working,
+                    index as i64,
+                );
+                item.provider = *provider;
+                item.quota = vec![
+                    five_hour(10.0),
+                    QuotaWindow::new("7d", "本周额度", 10.0, QuotaKind::Weekly),
+                ];
+                item
+            })
+            .collect();
+        assert_eq!(quota_items(&state, 0).len(), MAX_QUOTA_ITEMS);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn approvals_put_the_riskiest_request_first() {
+        let temp = temp_app_home("approvals");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        let mut approval = Approval {
+            id: "low".to_string(),
+            agent_id: String::new(),
+            provider: ProviderId::Claude,
+            session_id: String::new(),
+            tool: "Read".to_string(),
+            command: "cat .env".to_string(),
+            reason: None,
+            risk: ApprovalRisk::Low,
+            cwd: "/tmp/demo".to_string(),
+            created_at: util::iso_from_seconds(1_700_000_000),
+            expires_at: None,
+            status: ApprovalStatus::Pending,
+        };
+        state.approvals = vec![approval.clone(), {
+            approval.id = "high".to_string();
+            approval.risk = ApprovalRisk::High;
+            approval
+        }];
+        let pending = pending_approvals(&state);
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].t, "Read");
+        assert_eq!(pending[0].p, "demo");
+        assert_eq!(pending[0].r, ApprovalRisk::High);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+}

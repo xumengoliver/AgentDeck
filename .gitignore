@@ -82,6 +82,11 @@ src-tauri/icons/ios/
 *.profdata
 
 # ---------------------------------------------------------------
+# Arduino IDE build output (firmware/AgentDeckDisplay/build)
+# ---------------------------------------------------------------
+firmware/*/build/
+
+# ---------------------------------------------------------------
 # Local release artifacts (published releases live on GitHub)
 # ---------------------------------------------------------------
 release/

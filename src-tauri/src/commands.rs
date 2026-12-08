@@ -211,10 +211,14 @@ pub async fn github_logout(
 #[tauri::command]
 pub async fn save_settings(
     state: State<'_, SharedState>,
-    settings: Settings,
+    mut settings: Settings,
 ) -> Result<ControlResult, String> {
     if settings.port < 1024 {
         return Ok(ControlResult::err("端口必须大于 1023"));
+    }
+    settings.display.sanitize();
+    if settings.display.enabled && settings.display.token.is_empty() {
+        settings.display.token = crate::display::new_token();
     }
     let old_port = {
         let inner = state.inner.lock().await;
@@ -249,6 +253,8 @@ pub async fn save_settings(
             let _ = crate::windows::apply_widget_visible(&app_for_call, enabled);
         });
     }
+    // The display feed re-reads enable, port and token from the saved state.
+    state.display_reload.send_modify(|_| ());
     state.emit_snapshot().await;
     if let Some(warning) = autostart_warning {
         return Ok(ControlResult::ok(format!("设置已保存；{warning}")));

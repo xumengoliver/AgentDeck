@@ -745,7 +745,23 @@ export const demoSnapshot: DashboardSnapshot = {
     demoMode: true,
     retentionDays: 30,
     widgetEnabled: true,
-    readOnly: false
+    readOnly: false,
+    display: {
+      enabled: false,
+      port: 47824,
+      token: "",
+      pages: ["overview", "progress", "balance", "tasks", "approvals", "clock"],
+      intervalSecs: 5,
+      pinned: null
+    }
+  },
+  displayStatus: {
+    enabled: false,
+    running: false,
+    port: 47824,
+    lanIp: null,
+    error: null,
+    lastPollAt: null
   },
   server: {
     running: true,

@@ -470,6 +470,122 @@ fn default_true() -> bool {
     true
 }
 
+/// Pages a paired status display can show; the wire name is the lowercase id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayPage {
+    Overview,
+    Progress,
+    Balance,
+    Tasks,
+    Approvals,
+    Clock,
+}
+
+impl DisplayPage {
+    pub const ALL: [DisplayPage; 6] = [
+        DisplayPage::Overview,
+        DisplayPage::Progress,
+        DisplayPage::Balance,
+        DisplayPage::Tasks,
+        DisplayPage::Approvals,
+        DisplayPage::Clock,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "总览",
+            Self::Progress => "进度",
+            Self::Balance => "余额",
+            Self::Tasks => "任务",
+            Self::Approvals => "审批",
+            Self::Clock => "时钟",
+        }
+    }
+
+    /// The lowercase name a display receives on the wire.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Progress => "progress",
+            Self::Balance => "balance",
+            Self::Tasks => "tasks",
+            Self::Approvals => "approvals",
+            Self::Clock => "clock",
+        }
+    }
+}
+
+pub const DISPLAY_DEFAULT_PORT: u16 = 47824;
+
+/// Bridge to a hardware status display on the LAN. Nothing listens until the
+/// user enables the feed; a screen discovers the feed and is handed the token
+/// over UDP, so no address or token is typed in by hand.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplaySettings {
+    pub enabled: bool,
+    pub port: u16,
+    /// Bearer token a display sends with every poll.
+    pub token: String,
+    /// Pages in rotation order.
+    pub pages: Vec<DisplayPage>,
+    /// Seconds each page stays on screen.
+    pub interval_secs: u32,
+    /// Show only this page instead of rotating through `pages`.
+    pub pinned: Option<DisplayPage>,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: DISPLAY_DEFAULT_PORT,
+            token: String::new(),
+            pages: DisplayPage::ALL.to_vec(),
+            interval_secs: 5,
+            pinned: None,
+        }
+    }
+}
+
+impl DisplaySettings {
+    /// The page order a display should rotate through, without duplicates.
+    pub fn normalize_pages(pages: &[DisplayPage]) -> Vec<DisplayPage> {
+        let mut out: Vec<DisplayPage> = Vec::with_capacity(pages.len());
+        for page in pages {
+            if !out.contains(page) {
+                out.push(*page);
+            }
+        }
+        out
+    }
+
+    /// Clamp whatever a settings file or a client may have sent.
+    pub fn sanitize(&mut self) {
+        self.token = self.token.trim().to_string();
+        if self.port < 1024 {
+            self.port = DISPLAY_DEFAULT_PORT;
+        }
+        self.interval_secs = self.interval_secs.clamp(2, 3600);
+        self.pages = Self::normalize_pages(&self.pages);
+    }
+}
+
+/// Runtime state of the display bridge, reported next to the settings so the
+/// UI can show the address to pair with and whether a device is polling.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub port: u16,
+    /// LAN address a display should connect to, present once the feed runs.
+    pub lan_ip: Option<String>,
+    pub error: Option<String>,
+    pub last_poll_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -491,6 +607,10 @@ pub struct Settings {
     /// Legacy v0.5.3 setting, migrated into `widget_enabled` on load.
     #[serde(default, skip_serializing)]
     pub tray_only: bool,
+    /// Hardware status display; settings files from before it existed load the
+    /// disabled default.
+    #[serde(default)]
+    pub display: DisplaySettings,
 }
 
 impl Default for Settings {
@@ -508,6 +628,7 @@ impl Default for Settings {
             widget_enabled: true,
             read_only: false,
             tray_only: false,
+            display: DisplaySettings::default(),
         }
     }
 }
@@ -535,6 +656,8 @@ pub struct DashboardSnapshot {
     pub deepseek_pool: crate::deepseek_pool::DeepseekPoolSnapshot,
     pub provider_pools: crate::provider_pool::ProviderPoolsSnapshot,
     pub sync: crate::sync::SyncSnapshot,
+    #[serde(default)]
+    pub display_status: DisplayStatus,
     pub updated_at: String,
     pub demo: bool,
 }
@@ -652,4 +775,49 @@ pub struct HookOverlay {
     pub tokens: Option<TokenUsage>,
     pub updated_at: Option<String>,
     pub extra: HashMap<String, serde_json::Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_pages_round_trip_through_their_wire_names() {
+        for page in DisplayPage::ALL {
+            let json = serde_json::to_string(&page).unwrap();
+            assert_eq!(json, format!("\"{}\"", page.id()));
+            assert_eq!(serde_json::from_str::<DisplayPage>(&json).unwrap(), page);
+        }
+    }
+
+    #[test]
+    fn display_settings_dedupe_pages_and_clamp_port_and_interval() {
+        let mut display = DisplaySettings {
+            port: 80,
+            interval_secs: 0,
+            pages: vec![
+                DisplayPage::Balance,
+                DisplayPage::Tasks,
+                DisplayPage::Balance,
+            ],
+            ..DisplaySettings::default()
+        };
+        display.sanitize();
+        assert_eq!(display.port, DISPLAY_DEFAULT_PORT);
+        assert_eq!(display.interval_secs, 2);
+        assert_eq!(
+            display.pages,
+            vec![DisplayPage::Balance, DisplayPage::Tasks]
+        );
+    }
+
+    #[test]
+    fn settings_files_without_display_section_stay_disabled() {
+        let mut json = serde_json::to_value(Settings::default()).unwrap();
+        json.as_object_mut().unwrap().remove("display");
+        let settings: Settings = serde_json::from_value(json).unwrap();
+        assert!(!settings.display.enabled);
+        assert_eq!(settings.display.pages.len(), DisplayPage::ALL.len());
+        assert!(settings.display.token.is_empty());
+    }
 }

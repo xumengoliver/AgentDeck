@@ -14,3 +14,8 @@ AgentDeck displays product marks to identify the local agent or provider a sessi
 | Generic | `src/assets/providers/generic.svg` | AgentDeck project brand (`assets/logo.svg`) | AgentDeck, MIT |
 
 The Simple Icons SVGs are provided by the Simple Icons project (CC0); the marks themselves remain the property of their owners. If you are a rights holder and want a mark changed or removed, please open an issue in this repository.
+
+## Firmware
+
+- `firmware/libraries/TFT_eSPI` is a minimal copy of [TFT_eSPI](https://github.com/Bodmer/TFT_eSPI) by Bodmer, used under its FreeBSD licence (see `firmware/libraries/TFT_eSPI/license.txt`). It is vendored so the NodeMCU sketch uses the same ST7789 initialisation as the reference firmware.
+- The pixel font in `firmware/AgentDeckDisplay/pixelfont_data.*` is generated from Fusion Pixel Font under the SIL Open Font License 1.1; the licence text is in `firmware/licenses/`.
