@@ -11,7 +11,9 @@ export default defineConfig({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    watch: { ignored: ["**/src-tauri/**"] },
+    // Arduino/CMake object files come and go under firmware build dirs; watching
+    // them makes the dev server crash with EBUSY while a firmware preview builds.
+    watch: { ignored: ["**/src-tauri/**", "**/firmware/**/build/**"] },
     proxy: {
       "/agentdeck-api": {
         target: "http://127.0.0.1:47823",

@@ -1,11 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { DashboardSnapshot } from "../types";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { DeckSettings, DisplayDevice, DashboardSnapshot } from "../types";
 import { demoSnapshot } from "../demo/demoSnapshot";
+import { deck } from "../lib/deckClient";
 import { Settings } from "./Settings";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const noop = () => undefined;
 
@@ -14,8 +18,14 @@ const snapshotWith = (overrides: Partial<DashboardSnapshot> = {}): DashboardSnap
   ...overrides
 });
 
-const renderSettings = (overrides: Partial<DashboardSnapshot> = {}) => {
-  const onSave = vi.fn<(settings: DashboardSnapshot["settings"]) => Promise<void>>();
+interface RenderOptions {
+  onRefresh?: () => Promise<void>;
+  onSave?: (settings: DeckSettings) => Promise<void>;
+}
+
+const renderSettings = (overrides: Partial<DashboardSnapshot> = {}, options: RenderOptions = {}) => {
+  const onSave = vi.fn<(settings: DeckSettings) => Promise<void>>(options.onSave);
+  const onRefresh = vi.fn<() => Promise<void>>(options.onRefresh ?? (async () => undefined));
   render(
     <Settings
       snapshot={snapshotWith(overrides)}
@@ -23,163 +33,287 @@ const renderSettings = (overrides: Partial<DashboardSnapshot> = {}) => {
       onOpenPath={noop}
       onClearEvents={noop}
       onToast={noop}
-      onRefresh={async () => undefined}
+      onRefresh={onRefresh}
     />
   );
-  return { onSave };
+  return { onSave, onRefresh };
+};
+
+const displayCard = () => document.getElementById("settings-display") as HTMLElement;
+
+const openDisplayDialog = () => {
+  fireEvent.click(screen.getByRole("button", { name: "配置监视屏" }));
+  return screen.getByRole("dialog", { name: "外接监视屏" });
 };
 
 // A page row starts with its own label; matching by substring would also hit
 // the descriptions of other rows.
-const pageRow = (label: string) =>
-  screen.getByRole("listitem", {
+const pageRow = (dialog: HTMLElement, label: string) =>
+  within(dialog).getByRole("listitem", {
     name: (_name, element) => (element.textContent ?? "").startsWith(label)
   });
 const portInput = () => screen.queryByRole("spinbutton", { name: "监视屏端口" });
 
+/** A paired screen plus the feed state that has seen it poll. */
+const connectedDisplay = () => {
+  const now = new Date().toISOString();
+  const device: DisplayDevice = {
+    id: "dev-1",
+    name: "AgentDeck-1A2B",
+    ip: "192.168.1.42",
+    pairedAt: now,
+    lastPollAt: now
+  };
+  return {
+    settings: {
+      ...demoSnapshot.settings,
+      display: {
+        ...demoSnapshot.settings.display!,
+        enabled: true,
+        devices: [device]
+      }
+    },
+    displayStatus: {
+      enabled: true,
+      running: true,
+      port: 47824,
+      lanIp: "192.168.1.20",
+      error: null,
+      lastPollAt: now,
+      devices: [device],
+      pairingOpensInSecs: null
+    }
+  };
+};
+
 describe("Settings hardware display section", () => {
-  it("keeps the section usable when the gateway sends no display settings", () => {
-    const settings = { ...demoSnapshot.settings };
-    delete settings.display;
-    renderSettings({ settings });
-    expect(screen.getByRole("switch", { name: "显示总览页面" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "显示时钟页面" })).toBeTruthy();
+  it("summarizes the display on a compact card without opening the dialog", () => {
+    renderSettings();
+    const card = displayCard();
+
+    expect(card).toBeTruthy();
+    expect(within(card).getByRole("heading", { name: "外接监视屏" })).toBeTruthy();
+    expect(within(card).getByText("状态推送未启用")).toBeTruthy();
+    expect(within(card).getByText("已配对 0 块屏幕 · 6 个页面 · 每 5 秒切换")).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "配置监视屏" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("reveals the feed controls and explains automatic pairing once enabled", () => {
+  it("opens a dialog inside the focus trap and returns focus to the opener", async () => {
     renderSettings();
+    const opener = screen.getByRole("button", { name: "配置监视屏" });
+    opener.focus();
+    fireEvent.click(opener);
+
+    const dialog = screen.getByRole("dialog", { name: "外接监视屏" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("shows the setup path up front, with the success condition once enabled", () => {
+    renderSettings();
+    const dialog = openDisplayDialog();
+
+    expect(within(dialog).getByText("状态推送未启用")).toBeTruthy();
+    expect(
+      within(dialog).getByText(/先打开上面的开关并保存，再按下面三步连接屏幕/)
+    ).toBeTruthy();
+    // The three steps are readable before enabling, so the flow is clear up front.
+    expect(within(dialog).getByText("AgentDeck-XXXX")).toBeTruthy();
+    expect(within(dialog).getByText("192.168.4.1")).toBeTruthy();
+    expect(within(dialog).queryByText(/就配置完成了/)).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("switch", { name: "启用状态推送" }));
+
+    expect(within(dialog).getByRole("status").textContent).toContain("保存设置后生效");
+    expect(within(dialog).getByText(/就配置完成了/)).toBeTruthy();
+    expect(within(dialog).getByText(/UDP 47824/)).toBeTruthy();
+  });
+
+  it("reveals the port once enabled and saves display.enabled", async () => {
+    const { onSave } = renderSettings();
+    const dialog = openDisplayDialog();
     expect(portInput()).toBeNull();
 
-    fireEvent.click(screen.getByRole("switch", { name: "启用状态推送" }));
-
+    fireEvent.click(within(dialog).getByRole("switch", { name: "启用状态推送" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "展开" }));
     expect(portInput()).toBeTruthy();
-    expect(screen.getByText(/自动找到这台电脑/)).toBeTruthy();
-    expect(screen.getByText(/192\.168\.4\.1/)).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("保存设置后生效");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存并关闭" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].display?.enabled).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("shows the local address and the last poll while a screen is connected", () => {
-    renderSettings({
-      settings: {
-        ...demoSnapshot.settings,
-        display: {
-          ...demoSnapshot.settings.display!,
-          enabled: true,
-          devices: [
-            {
-              id: "dev-1",
-              name: "AgentDeck-1A2B",
-              ip: "192.168.1.42",
-              pairedAt: new Date(Date.now() - 60_000).toISOString(),
-              lastPollAt: new Date().toISOString()
-            }
-          ]
-        }
-      },
-      displayStatus: {
-        enabled: true,
-        running: true,
-        port: 47824,
-        lanIp: "192.168.1.20",
-        error: null,
-        lastPollAt: new Date().toISOString(),
-        devices: [
-          {
-            id: "dev-1",
-            name: "AgentDeck-1A2B",
-            ip: "192.168.1.42",
-            pairedAt: new Date(Date.now() - 60_000).toISOString(),
-            lastPollAt: new Date().toISOString()
-          }
-        ],
-        pairingOpensInSecs: null
-      }
-    });
-    expect(screen.getByText("http://192.168.1.20:47824")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("刚刚");
-  });
-
-  it("lists the paired screens with their address and last poll", () => {
-    renderSettings({
-      settings: {
-        ...demoSnapshot.settings,
-        display: {
-          ...demoSnapshot.settings.display!,
-          enabled: true,
-          devices: [
-            {
-              id: "dev-1",
-              name: "AgentDeck-1A2B",
-              ip: "192.168.1.42",
-              pairedAt: new Date().toISOString(),
-              lastPollAt: new Date().toISOString()
-            }
-          ]
-        }
-      },
-      displayStatus: {
-        enabled: true,
-        running: true,
-        port: 47824,
-        lanIp: "192.168.1.20",
-        devices: [
-          {
-            id: "dev-1",
-            name: "AgentDeck-1A2B",
-            ip: "192.168.1.42",
-            pairedAt: new Date().toISOString(),
-            lastPollAt: new Date().toISOString()
-          }
-        ],
-        pairingOpensInSecs: null
-      }
-    });
-    expect(screen.getByText("AgentDeck-1A2B")).toBeTruthy();
-    expect(screen.getByText(/192\.168\.1\.42/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /解除配对/ })).toBeTruthy();
-  });
-
-  it("offers the pairing window and explains the automatic-pairing switch", () => {
-    renderSettings({
+  it("saves a changed monitor port", async () => {
+    const { onSave } = renderSettings({
       settings: {
         ...demoSnapshot.settings,
         display: { ...demoSnapshot.settings.display!, enabled: true }
       }
     });
-    expect(screen.getByRole("button", { name: /开放配对/ })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "允许新屏幕自动配对" })).toBeTruthy();
-    expect(screen.getByText(/还没有屏幕配对过/)).toBeTruthy();
+    const dialog = openDisplayDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "展开" }));
+
+    fireEvent.change(portInput()!, { target: { value: "47830" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存并关闭" }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].display?.port).toBe(47830);
   });
 
   it("reorders the rotation and saves the new page order", async () => {
     const { onSave } = renderSettings();
-    expect(within(pageRow("总览")).getByText("1")).toBeTruthy();
+    const dialog = openDisplayDialog();
+    expect(within(pageRow(dialog, "总览")).getByText("1")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "上移进度页面" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "上移进度页面" }));
 
-    expect(within(pageRow("进度")).getByText("1")).toBeTruthy();
-    expect(within(pageRow("总览")).getByText("2")).toBeTruthy();
+    expect(within(pageRow(dialog, "进度")).getByText("1")).toBeTruthy();
+    expect(within(pageRow(dialog, "总览")).getByText("2")).toBeTruthy();
     expect(onSave).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
-    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "保存并关闭" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     const saved = onSave.mock.calls[0][0].display;
     expect(saved?.pages.slice(0, 3)).toEqual(["progress", "overview", "balance"]);
   });
 
-  it("drops a page from the rotation and returns to it when pinned", () => {
+  it("discards draft edits when cancelled", async () => {
     const { onSave } = renderSettings();
-    fireEvent.click(screen.getByRole("switch", { name: "显示时钟页面" }));
-    fireEvent.change(screen.getByLabelText("显示方式"), { target: { value: "balance" } });
-    expect(screen.queryByLabelText("每页停留时间")).toBeNull();
+    let dialog = openDisplayDialog();
 
-    fireEvent.click(screen.getByRole("switch", { name: "显示余额页面" }));
-    expect(screen.getByLabelText("显示方式")).toHaveProperty("value", "");
-    expect(screen.getByLabelText("每页停留时间")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "上移进度页面" }));
+    fireEvent.click(within(dialog).getByRole("switch", { name: "启用状态推送" }));
+    expect(within(dialog).getByText("状态推送已启用")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onSave).not.toHaveBeenCalled();
+
+    dialog = openDisplayDialog();
+    expect(within(pageRow(dialog, "总览")).getByText("1")).toBeTruthy();
+    expect(within(dialog).getByText("状态推送未启用")).toBeTruthy();
+  });
+
+  it("shows the local address and the last poll of a connected screen", () => {
+    const connected = connectedDisplay();
+    renderSettings(connected);
+    const dialog = openDisplayDialog();
+
+    expect(within(dialog).getByText("http://192.168.1.20:47824")).toBeTruthy();
+    expect(within(dialog).getByRole("status").textContent).toContain("刚刚");
+  });
+
+  it("revokes a paired screen through the gateway", async () => {
+    const connected = connectedDisplay();
+    const forget = vi
+      .spyOn(deck, "forgetDisplayDevice")
+      .mockResolvedValue({ ok: true, message: "已解除配对" });
+    const { onRefresh } = renderSettings(connected);
+    const dialog = openDisplayDialog();
+
+    expect(within(dialog).getByText("AgentDeck-1A2B")).toBeTruthy();
+    expect(within(dialog).getByText(/192\.168\.1\.42/)).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /解除配对/ }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "解除配对" }));
+
+    await waitFor(() => expect(forget).toHaveBeenCalledWith("dev-1"));
+    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+  });
+
+  it("returns to rotation when the pinned page is disabled", () => {
+    renderSettings();
+    const dialog = openDisplayDialog();
+
+    fireEvent.click(within(dialog).getByRole("switch", { name: "显示时钟页面" }));
+    fireEvent.change(within(dialog).getByLabelText("显示方式"), { target: { value: "balance" } });
+    expect(within(dialog).queryByLabelText("每页停留时间")).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("switch", { name: "显示余额页面" }));
+    expect((within(dialog).getByLabelText("显示方式") as HTMLSelectElement).value).toBe("");
+    expect(within(dialog).getByLabelText("每页停留时间")).toBeTruthy();
+  });
+
+  it("keeps the card and dialog usable when the gateway sends no display settings", async () => {
+    const settings = { ...demoSnapshot.settings };
+    delete settings.display;
+    const { onSave } = renderSettings({ settings });
+
+    expect(within(displayCard()).getByText(/已配对 0 块屏幕 · 6 个页面/)).toBeTruthy();
+    const dialog = openDisplayDialog();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "启用状态推送" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存并关闭" }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     const saved = onSave.mock.calls[0][0].display;
-    expect(saved?.pages).not.toContain("clock");
-    expect(saved?.pinned).toBeNull();
+    expect(saved).toMatchObject({ enabled: true, port: 47824 });
+    expect(saved?.pages).toHaveLength(6);
+  });
+
+  it("disables every mutating control in read-only mode", () => {
+    renderSettings({ settings: { ...demoSnapshot.settings, readOnly: true } });
+    const dialog = openDisplayDialog();
+
+    const enable = within(dialog).getByRole("switch", { name: "启用状态推送" }) as HTMLButtonElement;
+    expect(enable.disabled).toBe(true);
+    expect(enable.getAttribute("title")).toBe("只读模式下不能修改监视屏设置");
+    const clock = within(dialog).getByRole("switch", { name: "显示时钟页面" }) as HTMLButtonElement;
+    expect(clock.disabled).toBe(true);
+    const save = screen.getByRole("button", { name: "保存并关闭" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(within(dialog).getByText(/只读模式下不能修改监视屏设置/)).toBeTruthy();
+  });
+
+  it("locks the footer while a save is in flight", async () => {
+    let finish!: () => void;
+    renderSettings(
+      {},
+      {
+        onSave: () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          })
+      }
+    );
+    const dialog = openDisplayDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存并关闭" }));
+
+    expect((within(dialog).getByRole("button", { name: "取消" }) as HTMLButtonElement).disabled).toBe(true);
+    const saving = within(dialog).getByRole("button", { name: "保存中…" }) as HTMLButtonElement;
+    expect(saving.disabled).toBe(true);
+
+    finish();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps the draft and the page form untouched when a save is rejected", async () => {
+    const { onSave } = renderSettings(
+      {},
+      { onSave: () => Promise.reject(new Error("保存失败")) }
+    );
+    const dialog = openDisplayDialog();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "启用状态推送" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存并关闭" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+
+    // The dialog stays open with the draft, and the page form behind still
+    // reports the saved (disabled) state.
+    expect(within(dialog).getByText("状态推送已启用")).toBeTruthy();
+    expect(within(displayCard()).getByText("状态推送未启用")).toBeTruthy();
+    await waitFor(() =>
+      expect((within(dialog).getByRole("button", { name: "取消" }) as HTMLButtonElement).disabled).toBe(
+        false
+      )
+    );
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(within(displayCard()).getByText("状态推送未启用")).toBeTruthy();
   });
 });
