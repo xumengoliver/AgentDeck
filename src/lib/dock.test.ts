@@ -43,10 +43,14 @@ describe("the docked widget's position", () => {
     expect(x).toBe(Math.round((workArea.width - topBar.width) / 2));
   });
 
-  it("keeps a small inset for the expanded panel's rounded corners", () => {
-    const panel = { width: 325, height: 450 };
-    const { x } = dockWindowPosition(workArea, panel, "right", 8);
-    expect(x + panel.width).toBe(workArea.width - 8);
+  it("keeps the expanded panel flush too, so hovering adds no gap", () => {
+    const panel = { width: 260, height: 360 };
+    const right = dockWindowPosition(workArea, panel, "right");
+    expect(right.x + panel.width).toBe(workArea.width);
+    const left = dockWindowPosition(workArea, panel, "left");
+    expect(left.x).toBe(0);
+    const top = dockWindowPosition(workArea, { width: 240, height: 24 }, "top");
+    expect(top.y).toBe(0);
   });
 
   it("centers against the work area, not the taskbar", () => {

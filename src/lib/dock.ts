@@ -22,21 +22,19 @@ export function dockSideForBounds(
 
 /**
  * Position a docked widget inside a monitor's work area (physical pixels).
- * A collapsed rail sits flush on the edge; `inset` leaves room for the
- * expanded panel's rounded corners.
+ * The widget always sits flush on its edge, collapsed or expanded.
  */
 export function dockWindowPosition(
   area: DockBounds,
   size: { width: number; height: number },
-  side: DockSide,
-  inset = 0
+  side: DockSide
 ): { x: number; y: number } {
   const centeredY = area.y + Math.round((area.height - size.height) / 2);
   if (side === "left") {
-    return { x: area.x + inset, y: centeredY };
+    return { x: area.x, y: centeredY };
   }
   if (side === "top") {
-    return { x: area.x + Math.round((area.width - size.width) / 2), y: area.y + inset };
+    return { x: area.x + Math.round((area.width - size.width) / 2), y: area.y };
   }
-  return { x: area.x + area.width - size.width - inset, y: centeredY };
+  return { x: area.x + area.width - size.width, y: centeredY };
 }

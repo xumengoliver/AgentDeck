@@ -90,9 +90,9 @@ async function applyWindowLayout(expanded: boolean, side: DockSide): Promise<voi
     const scale = await win.scaleFactor();
     const width = Math.round(logical.width * scale);
     const height = Math.round(logical.height * scale);
-    // The collapsed rail sits flush on the screen edge; the expanded panel
-    // keeps a small inset so its rounded corners are not cut by the edge.
-    const inset = expanded ? Math.round(6 * scale) : 0;
+    // Both the collapsed rail and the expanded panel sit flush on the screen
+    // edge: the panel's rounded corners are part of its own drawing, so an
+    // inset would only show as a gap that the rail does not have.
     const { x, y } = dockWindowPosition(
       {
         x: monitor.workArea.position.x,
@@ -101,8 +101,7 @@ async function applyWindowLayout(expanded: boolean, side: DockSide): Promise<voi
         height: monitor.workArea.size.height
       },
       { width, height },
-      side,
-      inset
+      side
     );
     await win.setPosition(new PhysicalPosition(x, y));
   } catch {
