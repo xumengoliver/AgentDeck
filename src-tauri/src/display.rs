@@ -19,6 +19,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use tokio::net::{TcpListener, UdpSocket};
@@ -141,26 +142,48 @@ pub struct DisplayApproval {
 /// Answers one poll of the feed. The app projects its live state; a test can
 /// hand back a fixed frame.
 pub trait Feed: Send + Sync + 'static {
-    /// The frame for a request that carried `token`, or `None` when the
-    /// request is not allowed to see one.
-    fn frame_for<'a>(&'a self, token: Option<&'a str>) -> BoxFuture<'a, Option<DisplayState>>;
+    /// The frame for a request that carried `token` from `peer`, or `None` when
+    /// the request is not allowed to see one.
+    fn frame_for<'a>(
+        &'a self,
+        token: Option<&'a str>,
+        peer: Option<IpAddr>,
+    ) -> BoxFuture<'a, Option<DisplayState>>;
 }
 
 pub struct SharedFeed(pub SharedState);
 
 impl Feed for SharedFeed {
-    fn frame_for<'a>(&'a self, token: Option<&'a str>) -> BoxFuture<'a, Option<DisplayState>> {
+    fn frame_for<'a>(
+        &'a self,
+        token: Option<&'a str>,
+        peer: Option<IpAddr>,
+    ) -> BoxFuture<'a, Option<DisplayState>> {
         Box::pin(async move {
             let mut inner = self.0.inner.lock().await;
-            let display = &inner.settings.display;
-            if !display.enabled || token.is_none_or(|token| !token_matches(&display.token, token)) {
+            let Some(token) = token else { return None };
+            if !inner.settings.display.enabled {
                 return None;
+            }
+            let now = Utc::now();
+            let device = inner
+                .settings
+                .display
+                .devices
+                .iter_mut()
+                .find(|device| token_matches(&device.token, token));
+            let Some(device) = device else { return None };
+            // Record which screen polled and from where, so the settings page
+            // can list the paired screens and their last contact.
+            device.last_poll_at = Some(now);
+            if let Some(peer) = peer {
+                device.ip = peer.to_string();
             }
             // Polls piggyback on the scanner's own emits instead of pushing a
             // snapshot per request; the "last poll" the UI shows is at most
             // one scan old.
             inner.display_last_poll = Some(util::iso_now());
-            Some(build_state(&inner, Utc::now()))
+            Some(build_state(&inner, now))
         })
     }
 }
@@ -245,58 +268,182 @@ pub async fn serve(listener: TcpListener, feed: Arc<dyn Feed>) -> std::io::Resul
     let router = Router::new()
         .route("/device/state", get(device_state))
         .with_state(feed);
-    axum::serve(listener, router).await
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
 }
 
 /// Answer a screen's broadcast while the feed is on. The reply is unicast, so
-/// only the screen that asked learns the address, the port and the token.
+/// only the screen that asked learns the address, the port and a token: the one
+/// its own device record holds, or a fresh one when the pairing rules allow a
+/// screen that has never paired here.
 async fn serve_discovery(socket: UdpSocket, shared: SharedState) -> std::io::Result<()> {
     let mut buffer = [0u8; DISCOVERY_MAX];
     loop {
         let (length, peer) = socket.recv_from(&mut buffer).await?;
-        let (enabled, port, token) = {
-            let inner = shared.inner.lock().await;
-            (
-                inner.settings.display.enabled,
-                inner.settings.display.port,
-                inner.settings.display.token.clone(),
-            )
-        };
-        if !enabled {
+        let probe = &buffer[..length];
+        let Some(name) = discovery_device_name(probe) else {
             continue;
+        };
+        let mut paired_now = false;
+        let reply = {
+            let mut inner = shared.inner.lock().await;
+            if !inner.settings.display.enabled {
+                None
+            } else {
+                let port = inner.settings.display.port;
+                let allowed = inner.settings.display.devices.is_empty()
+                    || inner.settings.display.auto_pair
+                    || inner
+                        .display_pairing_until
+                        .is_some_and(|until| until > std::time::Instant::now());
+                match token_for_probe(&mut inner, &name, peer.ip(), allowed) {
+                    Some((token, created)) => {
+                        paired_now = created;
+                        let reply = discovery_reply(
+                            probe,
+                            lan_ip().as_deref(),
+                            port,
+                            &token,
+                            Some(&host_label()),
+                        );
+                        if let Some(reply) = &reply {
+                            tracing::info!("display discovery answered {peer} as {name:?}");
+                            Some(reply.clone())
+                        } else {
+                            None
+                        }
+                    }
+                    None => None,
+                }
+            }
+        };
+        if paired_now {
+            shared.emit_snapshot().await;
         }
-        let Some(reply) = discovery_reply(&buffer[..length], lan_ip().as_deref(), port, &token)
-        else {
-            continue;
-        };
-        match socket.send_to(reply.as_bytes(), peer).await {
-            Ok(_) => tracing::info!("display discovery answered {peer}"),
-            Err(error) => tracing::warn!("display discovery reply to {peer} failed: {error}"),
+        let Some(reply) = reply else { continue };
+        if let Err(error) = socket.send_to(reply.as_bytes(), peer).await {
+            tracing::warn!("display discovery reply to {peer} failed: {error}");
         }
     }
 }
 
+/// The token a probing screen should receive, pairing it first when `allowed`.
+/// The second value is true when a device record was created, so the caller can
+/// persist the settings and refresh the UI.
+fn token_for_probe(
+    inner: &mut AppState,
+    name: &str,
+    peer: IpAddr,
+    allowed: bool,
+) -> Option<(String, bool)> {
+    // A screen that paired before probes carried its name: adopt it once, so
+    // upgrading does not need the screen to be set up again.
+    let adopted = {
+        let display = &mut inner.settings.display;
+        display
+            .devices
+            .iter_mut()
+            .find(|device| device.name.is_empty())
+            .map(|device| {
+                device.name = name.to_string();
+                device.ip = peer.to_string();
+                device.token.clone()
+            })
+    };
+    if let Some(token) = adopted {
+        if let Err(error) = inner.save_settings() {
+            tracing::warn!("could not save the adopted display device: {error}");
+        }
+        return Some((token, false));
+    }
+
+    let paired = inner
+        .settings
+        .display
+        .devices
+        .iter()
+        .find(|device| device.name == name)
+        .map(|device| device.token.clone());
+    if let Some(token) = paired {
+        return Some((token, false));
+    }
+
+    if !allowed {
+        tracing::info!("display discovery from {peer} ignored: {name:?} is not paired");
+        return None;
+    }
+
+    let device = DisplayDevice::new(new_token(), name.to_string(), peer.to_string(), new_token());
+    let token = device.token.clone();
+    inner.settings.display.devices.push(device);
+    if let Err(error) = inner.save_settings() {
+        tracing::warn!("could not save the newly paired display device: {error}");
+    }
+    tracing::info!("display {name:?} at {peer} paired");
+    Some((token, true))
+}
+
+/// The computer name a screen can show in its picker, when several AgentDeck
+/// copies answer its probe.
+pub fn host_label() -> String {
+    let name = sysinfo::System::host_name().unwrap_or_default();
+    let cleaned: String = name
+        .chars()
+        .filter(|c| c.is_ascii_graphic())
+        .take(40)
+        .collect();
+    if cleaned.is_empty() {
+        "AgentDeck".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// The name a screen sent with its discovery probe, empty when it sent none.
+/// `None` means the packet is not a probe at all.
+pub fn discovery_device_name(request: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(request).ok()?;
+    let text = text.trim_end_matches(|c: char| c == '\r' || c == '\n' || c == '\0' || c == ' ');
+    let rest = text.strip_prefix(DISCOVERY_REQUEST)?;
+    if !rest.is_empty() && !rest.starts_with(' ') {
+        return None;
+    }
+    let name = rest.trim();
+    if name.len() > 32 || !name.chars().all(|c| c.is_ascii_graphic()) {
+        return None;
+    }
+    Some(name.to_string())
+}
+
 /// The reply to a screen's discovery probe, or `None` for anything else, a
 /// feed with no token yet, or a machine with no LAN address. The token rides
-/// along so a screen never has to be given it by hand.
+/// along so a screen never has to be given it by hand; the optional label lets
+/// a screen that hears several AgentDeck copies tell them apart.
 pub fn discovery_reply(
     request: &[u8],
     lan_ip: Option<&str>,
     port: u16,
     token: &str,
+    label: Option<&str>,
 ) -> Option<String> {
-    let request = std::str::from_utf8(request).ok()?;
-    let request =
-        request.trim_end_matches(|c: char| c == '\r' || c == '\n' || c == '\0' || c == ' ');
-    let rest = request.strip_prefix(DISCOVERY_REQUEST)?;
-    if !rest.is_empty() && !rest.starts_with(' ') {
-        return None;
-    }
+    discovery_device_name(request)?;
     let lan_ip = lan_ip?;
     if port == 0 || token.is_empty() || token.len() > 32 || token.chars().any(char::is_whitespace) {
         return None;
     }
-    Some(format!("{DISCOVERY_OFFER} {lan_ip} {port} {token}\n"))
+    let mut reply = format!("{DISCOVERY_OFFER} {lan_ip} {port} {token}");
+    if let Some(label) = label {
+        let label = label.trim();
+        if !label.is_empty() && label.len() <= 48 && !label.chars().any(char::is_whitespace) {
+            reply.push(' ');
+            reply.push_str(label);
+        }
+    }
+    reply.push('\n');
+    Some(reply)
 }
 
 async fn set_running(shared: &SharedState, running: bool, error: Option<String>) {
@@ -308,9 +455,13 @@ async fn set_running(shared: &SharedState, running: bool, error: Option<String>)
     shared.emit_snapshot().await;
 }
 
-async fn device_state(AxumState(feed): AxumState<Arc<dyn Feed>>, headers: HeaderMap) -> Response {
+async fn device_state(
+    AxumState(feed): AxumState<Arc<dyn Feed>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
     let token = bearer_token(&headers);
-    match feed.frame_for(token.as_deref()).await {
+    match feed.frame_for(token.as_deref(), Some(peer.ip())).await {
         Some(state) => Json(state).into_response(),
         None => (
             StatusCode::UNAUTHORIZED,
@@ -834,7 +985,13 @@ mod tests {
     #[test]
     fn discovery_answers_a_well_formed_probe_and_nothing_else() {
         let reply = |request: &[u8]| {
-            discovery_reply(request, Some("192.168.1.20"), 47824, "k3Jd9QzXm0PqLwVe")
+            discovery_reply(
+                request,
+                Some("192.168.1.20"),
+                47824,
+                "k3Jd9QzXm0PqLwVe",
+                None,
+            )
         };
         assert_eq!(
             reply(b"AGD1 DISCOVER AgentDeck-1A2B\n").as_deref(),
@@ -844,16 +1001,52 @@ mod tests {
             reply(b"AGD1 DISCOVER\n").as_deref(),
             Some("AGD1 OFFER 192.168.1.20 47824 k3Jd9QzXm0PqLwVe\n")
         );
+        // The computer's name rides along so a screen that hears several
+        // AgentDeck copies can show a choice.
+        assert_eq!(
+            discovery_reply(
+                b"AGD1 DISCOVER AgentDeck-1A2B\n",
+                Some("192.168.1.20"),
+                47824,
+                "k3Jd9QzXm0PqLwVe",
+                Some("olivers-mac"),
+            )
+            .as_deref(),
+            Some("AGD1 OFFER 192.168.1.20 47824 k3Jd9QzXm0PqLwVe olivers-mac\n")
+        );
         // A longer word is not the probe, and neither is anything else.
         assert!(reply(b"AGD1 DISCOVERY").is_none());
         assert!(reply(b"GET /device/state HTTP/1.1").is_none());
         // No LAN address, no port, or no token: a reply would be useless.
-        assert!(discovery_reply(b"AGD1 DISCOVER x", None, 47824, "t").is_none());
-        assert!(discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 0, "t").is_none());
-        assert!(discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 47824, "").is_none());
+        assert!(discovery_reply(b"AGD1 DISCOVER x", None, 47824, "t", None).is_none());
+        assert!(discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 0, "t", None).is_none());
         assert!(
-            discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 47824, "two words").is_none()
+            discovery_reply(b"AGD1 DISCOVER x", Some("192.168.1.20"), 47824, "", None).is_none()
         );
+        assert!(discovery_reply(
+            b"AGD1 DISCOVER x",
+            Some("192.168.1.20"),
+            47824,
+            "two words",
+            None
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn reads_the_screen_name_out_of_a_probe() {
+        assert_eq!(
+            discovery_device_name(b"AGD1 DISCOVER AgentDeck-1A2B\n").as_deref(),
+            Some("AgentDeck-1A2B")
+        );
+        assert_eq!(
+            discovery_device_name(b"AGD1 DISCOVER\n").as_deref(),
+            Some("")
+        );
+        assert_eq!(discovery_device_name(b"AGD1 DISCOVERY"), None);
+        assert_eq!(discovery_device_name(b"GET / HTTP/1.1"), None);
+        // A name that would break the one-line reply is not a name.
+        assert_eq!(discovery_device_name(b"AGD1 DISCOVER two words"), None);
     }
 
     #[tokio::test]
@@ -868,6 +1061,7 @@ mod tests {
                 Some("192.168.1.20"),
                 47824,
                 "k3Jd9QzXm0PqLwVe",
+                None,
             )
             .unwrap();
             server.send_to(reply.as_bytes(), peer).await.unwrap();
@@ -913,7 +1107,11 @@ mod tests {
     struct FixedFeed;
 
     impl Feed for FixedFeed {
-        fn frame_for<'a>(&'a self, token: Option<&'a str>) -> BoxFuture<'a, Option<DisplayState>> {
+        fn frame_for<'a>(
+            &'a self,
+            token: Option<&'a str>,
+            _peer: Option<std::net::IpAddr>,
+        ) -> BoxFuture<'a, Option<DisplayState>> {
             Box::pin(async move {
                 (token == Some("k3Jd9QzXm0PqLwVe")).then(|| DisplayState {
                     rev: 7,

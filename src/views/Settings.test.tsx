@@ -62,7 +62,19 @@ describe("Settings hardware display section", () => {
     renderSettings({
       settings: {
         ...demoSnapshot.settings,
-        display: { ...demoSnapshot.settings.display!, enabled: true, token: "k3Jd9QzXm0PqLwVe" }
+        display: {
+          ...demoSnapshot.settings.display!,
+          enabled: true,
+          devices: [
+            {
+              id: "dev-1",
+              name: "AgentDeck-1A2B",
+              ip: "192.168.1.42",
+              pairedAt: new Date(Date.now() - 60_000).toISOString(),
+              lastPollAt: new Date().toISOString()
+            }
+          ]
+        }
       },
       displayStatus: {
         enabled: true,
@@ -70,11 +82,73 @@ describe("Settings hardware display section", () => {
         port: 47824,
         lanIp: "192.168.1.20",
         error: null,
-        lastPollAt: new Date().toISOString()
+        lastPollAt: new Date().toISOString(),
+        devices: [
+          {
+            id: "dev-1",
+            name: "AgentDeck-1A2B",
+            ip: "192.168.1.42",
+            pairedAt: new Date(Date.now() - 60_000).toISOString(),
+            lastPollAt: new Date().toISOString()
+          }
+        ],
+        pairingOpensInSecs: null
       }
     });
     expect(screen.getByText("http://192.168.1.20:47824")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("刚刚");
+  });
+
+  it("lists the paired screens with their address and last poll", () => {
+    renderSettings({
+      settings: {
+        ...demoSnapshot.settings,
+        display: {
+          ...demoSnapshot.settings.display!,
+          enabled: true,
+          devices: [
+            {
+              id: "dev-1",
+              name: "AgentDeck-1A2B",
+              ip: "192.168.1.42",
+              pairedAt: new Date().toISOString(),
+              lastPollAt: new Date().toISOString()
+            }
+          ]
+        }
+      },
+      displayStatus: {
+        enabled: true,
+        running: true,
+        port: 47824,
+        lanIp: "192.168.1.20",
+        devices: [
+          {
+            id: "dev-1",
+            name: "AgentDeck-1A2B",
+            ip: "192.168.1.42",
+            pairedAt: new Date().toISOString(),
+            lastPollAt: new Date().toISOString()
+          }
+        ],
+        pairingOpensInSecs: null
+      }
+    });
+    expect(screen.getByText("AgentDeck-1A2B")).toBeTruthy();
+    expect(screen.getByText(/192\.168\.1\.42/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /解除配对/ })).toBeTruthy();
+  });
+
+  it("offers the pairing window and explains the automatic-pairing switch", () => {
+    renderSettings({
+      settings: {
+        ...demoSnapshot.settings,
+        display: { ...demoSnapshot.settings.display!, enabled: true }
+      }
+    });
+    expect(screen.getByRole("button", { name: /开放配对/ })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "允许新屏幕自动配对" })).toBeTruthy();
+    expect(screen.getByText(/还没有屏幕配对过/)).toBeTruthy();
   });
 
   it("reorders the rotation and saves the new page order", async () => {

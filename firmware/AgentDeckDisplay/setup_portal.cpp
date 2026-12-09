@@ -81,6 +81,7 @@ void SetupPortal::startServer() {
     server_.on("/", [this]() { showForm(nullptr); });
     server_.on("/rescan", [this]() { handleScan(); });
     server_.on("/save", HTTP_POST, [this]() { handleSave(); });
+    server_.on("/pick", HTTP_POST, [this]() { handlePick(); });
     server_.onNotFound([this]() { handleNotFound(); });
     registered_ = true;
   }
@@ -123,6 +124,41 @@ void SetupPortal::step() {
   if (!running_) return;
   if (captive_) dns_.processNextRequest();
   server_.handleClient();
+}
+
+void SetupPortal::setOffers(const Offer* offers, size_t count) {
+  if (offers == nullptr) count = 0;
+  if (count > kMaxOffers) count = kMaxOffers;
+  offerCount_ = static_cast<uint8_t>(count);
+  for (size_t i = 0; i < count; ++i) offers_[i] = offers[i];
+  choice_ = -1;
+  hasChoice_ = false;
+}
+
+bool SetupPortal::takeChoice(DeviceConfig* config) {
+  if (!hasChoice_ || choice_ < 0 || choice_ >= static_cast<int8_t>(offerCount_)) return false;
+  DeviceConfig next = current_;
+  applyOffer(offers_[choice_], &next);
+  *config = next;
+  hasChoice_ = false;
+  choice_ = -1;
+  return true;
+}
+
+void SetupPortal::handlePick() {
+  const String& index = server_.arg("index");
+  if (index.length() == 0) {
+    showForm("请选择一台电脑。");
+    return;
+  }
+  const long picked = index.toInt();
+  if (picked < 0 || picked >= static_cast<long>(offerCount_)) {
+    showForm("选中的电脑已经不在列表里，请重新扫描。");
+    return;
+  }
+  choice_ = static_cast<int8_t>(picked);
+  hasChoice_ = true;
+  server_.send(200, "text/html; charset=utf-8", kSaved);
 }
 
 bool SetupPortal::takeSetup(DeviceConfig* config) {
@@ -189,7 +225,31 @@ void SetupPortal::showForm(const char* error) {
 
   page += "<p>保存后，屏幕会自动在局域网里找到电脑上的 AgentDeck，"
           "不需要填写地址或令牌。</p>";
-  page += "<button type=\"submit\">保存并连接</button></form></body></html>";
+  page += "<button type=\"submit\">保存并连接</button></form>";
+
+  // More than one AgentDeck answered: let the user say which computer this
+  // screen belongs to instead of binding to whoever replied first.
+  if (offerCount_ > 0) {
+    page += "<h2 style=\"font-size:1rem;margin:2rem 0 .4rem\">发现 ";
+    page += String(static_cast<unsigned>(offerCount_));
+    page += " 台电脑</h2><p>选择要连接的 AgentDeck：</p>";
+    page += "<form method=\"post\" action=\"/pick\">";
+    for (uint8_t i = 0; i < offerCount_; ++i) {
+      const Offer& offer = offers_[i];
+      String name = offer.label[0] != '\0' ? String(offer.label) : String("AgentDeck");
+      page += "<label style=\"display:flex;gap:.5rem;align-items:center;margin:.5rem 0;"
+              "font-size:.95rem;color:#e6edf3\"><input type=\"radio\" name=\"index\" "
+              "value=\"";
+      page += String(static_cast<unsigned>(i));
+      page += "\" style=\"width:auto;margin:0\" required>";
+      page += escaped(name);
+      page += " · ";
+      page += escaped(String(offer.host));
+      page += "</label>";
+    }
+    page += "<button type=\"submit\">连接到这台</button></form>";
+  }
+  page += "</body></html>";
   server_.send(200, "text/html; charset=utf-8", page);
 }
 

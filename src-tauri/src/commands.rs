@@ -208,6 +208,76 @@ pub async fn github_logout(
     result
 }
 
+/// Open a window during which a screen that has never paired is accepted. With
+/// several AgentDeck copies on one LAN, only the copy whose window is open
+/// answers a new screen, so the pairing is deliberate instead of a race.
+#[tauri::command]
+pub async fn display_open_pairing(
+    state: State<'_, SharedState>,
+    seconds: Option<u64>,
+) -> Result<ControlResult, String> {
+    let secs = seconds.unwrap_or(120).clamp(30, 600);
+    {
+        let mut inner = state.inner.lock().await;
+        if !inner.settings.display.enabled {
+            return Ok(ControlResult::err("先打开「启用状态推送」再配对屏幕"));
+        }
+        inner.display_pairing_until =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(secs));
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(format!(
+        "已开放配对 {secs} 秒：新屏幕在这段时间里会连到这台电脑"
+    )))
+}
+
+/// Forget one paired screen. Its token stops working, so the screen is refused
+/// on its next poll and has to pair again.
+#[tauri::command]
+pub async fn display_forget_device(
+    state: State<'_, SharedState>,
+    device_id: String,
+) -> Result<ControlResult, String> {
+    {
+        let mut inner = state.inner.lock().await;
+        let before = inner.settings.display.devices.len();
+        inner
+            .settings
+            .display
+            .devices
+            .retain(|device| device.id != device_id);
+        if inner.settings.display.devices.len() == before {
+            return Ok(ControlResult::err("没有找到这台屏幕"));
+        }
+        if let Err(error) = inner.save_settings() {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok(
+        "已解除配对：这台屏幕下次轮询会被拒绝，需要重新配对",
+    ))
+}
+
+/// Forget every paired screen.
+#[tauri::command]
+pub async fn display_forget_all_devices(
+    state: State<'_, SharedState>,
+) -> Result<ControlResult, String> {
+    {
+        let mut inner = state.inner.lock().await;
+        if inner.settings.display.devices.is_empty() {
+            return Ok(ControlResult::ok("没有已配对的屏幕"));
+        }
+        inner.settings.display.devices.clear();
+        if let Err(error) = inner.save_settings() {
+            return Ok(ControlResult::err(error));
+        }
+    }
+    state.emit_snapshot().await;
+    Ok(ControlResult::ok("已解除全部配对"))
+}
+
 #[tauri::command]
 pub async fn save_settings(
     state: State<'_, SharedState>,
@@ -217,8 +287,11 @@ pub async fn save_settings(
         return Ok(ControlResult::err("端口必须大于 1023"));
     }
     settings.display.sanitize();
-    if settings.display.enabled && settings.display.token.is_empty() {
-        settings.display.token = crate::display::new_token();
+    // Screens are paired and revoked through their own commands; the settings
+    // form edits the feed, not the device list, so it must not drop records.
+    {
+        let inner = state.inner.lock().await;
+        settings.display.devices = inner.settings.display.devices.clone();
     }
     let old_port = {
         let inner = state.inner.lock().await;

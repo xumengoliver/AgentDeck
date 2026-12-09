@@ -68,14 +68,18 @@ constexpr uint32_t kAnimationMs = 250;
 // Searching this long without an answer opens the setup page again, so the
 // WiFi can be put right without a power cycle.
 constexpr uint32_t kSearchLimitMs = 5 * 60 * 1000;
+// A screen that heard several AgentDeck copies leaves the choice page open
+// this long; after that it searches again.
+constexpr uint32_t kChoosingLimitMs = 5 * 60 * 1000;
 
 // Scanlines per band. Thirty bands make the panel, and one takes 3.75 KB,
 // which is RAM the radio is happier with than this is.
 constexpr int kBandRows = 8;
 
-// Joining the stored network; serving the setup page on an access point; or
-// on the network and polling.
-enum class Mode { Joining, Setup, Live };
+// Joining the stored network; serving the setup page on an access point; on
+// the network with several AgentDeck copies to choose from; or on the network
+// and polling.
+enum class Mode { Joining, Setup, Choosing, Live };
 
 // What the screen shows while it is on the network.
 enum class View { WifiLost, Unauthorized, Waiting, Unreachable, NoPages, Pages };
@@ -105,6 +109,8 @@ uint32_t lostSinceMs = 0;
 // on screen.
 uint32_t lastDiscoveryMs = 0;
 bool searchingShown = false;
+// How many computers answered the last discovery round entered.
+uint8_t choosingCount = 0;
 
 // What is on screen, to tell whether it needs drawing again.
 bool shown = false;
@@ -152,6 +158,19 @@ void enterSetup() {
   // The list of networks can wait until the screen has told the user what to
   // do; scanning here delays the form, not the instructions.
   portal.scanNow();
+}
+
+// Several copies of AgentDeck answered: keep them on the device's own page so
+// the user picks one instead of the screen binding to whichever replied first.
+void enterChoosing(const deck::Offer* offers, size_t count) {
+  mode = Mode::Choosing;
+  modeSinceMs = millis();
+  choosingCount = static_cast<uint8_t>(count > deck::kMaxOffers ? deck::kMaxOffers : count);
+  portal.beginLan(config);
+  portal.setOffers(offers, choosingCount);
+  char url[48];
+  snprintf(url, sizeof(url), "http://%s", WiFi.localIP().toString().c_str());
+  show([&](Canvas& canvas) { notices::drawChoose(canvas, choosingCount, url); });
 }
 
 void enterLive() {
@@ -270,6 +289,24 @@ void refreshLive(bool online) {
   shownAddress = address;
 }
 
+void stepChoosing() {
+  portal.step();
+
+  DeviceConfig chosen;
+  if (portal.takeChoice(&chosen)) {
+    saveConfig(chosen);
+    portal.end();
+    enterLive();
+    return;
+  }
+  if (millis() - modeSinceMs >= kChoosingLimitMs) {
+    portal.end();
+    enterJoining();
+    return;
+  }
+  delay(10);
+}
+
 void stepJoining() {
   if (WiFi.status() == WL_CONNECTED) {
     if (deck::isConfigured(config)) {
@@ -279,10 +316,18 @@ void stepJoining() {
     // The network is joined but no feed address is stored yet: ask for one.
     if (millis() - lastDiscoveryMs >= kDiscoveryRetryMs) {
       lastDiscoveryMs = millis();
-      DeviceConfig found = config;
-      if (deck::discoverAgentDeck(apSsid, &found, kDiscoveryTimeoutMs)) {
+      deck::Offer offers[deck::kMaxOffers];
+      const size_t count =
+          deck::discoverAgentDecks(apSsid, offers, deck::kMaxOffers, kDiscoveryTimeoutMs);
+      if (count == 1) {
+        DeviceConfig found = config;
+        deck::applyOffer(offers[0], &found);
         saveConfig(found);
         enterLive();
+        return;
+      }
+      if (count > 1) {
+        enterChoosing(offers, count);
         return;
       }
     }
@@ -352,12 +397,22 @@ void stepLive() {
     const uint32_t retry = refused ? kDiscoveryRetryMs : kRediscoveryRetryMs;
     if (millis() - lastDiscoveryMs >= retry) {
       lastDiscoveryMs = millis();
-      DeviceConfig found = config;
-      if (deck::discoverAgentDeck(apSsid, &found, kDiscoveryTimeoutMs)) {
+      portal.end();
+      deck::Offer offers[deck::kMaxOffers];
+      const size_t count =
+          deck::discoverAgentDecks(apSsid, offers, deck::kMaxOffers, kDiscoveryTimeoutMs);
+      if (count == 1) {
+        DeviceConfig found = config;
+        deck::applyOffer(offers[0], &found);
         saveConfig(found);
         enterLive();
         return;
       }
+      if (count > 1) {
+        enterChoosing(offers, count);
+        return;
+      }
+      portal.beginLan(config);
     }
   }
 
@@ -419,6 +474,9 @@ void loop() {
       break;
     case Mode::Setup:
       stepSetup();
+      break;
+    case Mode::Choosing:
+      stepChoosing();
       break;
     case Mode::Live:
       stepLive();

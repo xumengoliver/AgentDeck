@@ -5349,6 +5349,98 @@ button.display-value:hover svg {
   font-size: 11px;
 }
 
+/* Paired hardware screens: one row per screen, revoked individually. */
+.display-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+
+.display-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.display-device {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.02));
+}
+
+.display-device.is-empty {
+  justify-content: center;
+  color: var(--faint);
+  font-size: 11px;
+  border-style: dashed;
+}
+
+.display-device-mark {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.display-device-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.display-device-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.display-device-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--faint);
+}
+
+.display-device .button {
+  flex: 0 0 auto;
+  height: 26px;
+  font-size: 11px;
+}
+
+.display-pairing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.display-pairing-actions .button {
+  height: 28px;
+  font-size: 11px;
+}
+
+.display-pairing-actions .button:disabled {
+  opacity: 0.55;
+}
+
 .display-feed-status {
   display: flex;
   align-items: center;

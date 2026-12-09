@@ -3,9 +3,10 @@ import {
   defaultDisplaySettings,
   displayAddress,
   formatPollAge,
-  generateDisplayToken,
   moveDisplayPage,
+  displayDeviceActivity,
   normalizeDisplaySettings,
+  sortedDisplayDevices,
   toggleDisplayPage
 } from "./display";
 
@@ -46,11 +47,28 @@ describe("display settings", () => {
     expect(moveDisplayPage(base, "clock", 1)).toBe(base);
   });
 
-  it("generates 16-character URL-safe tokens that differ from each other", () => {
-    const token = generateDisplayToken();
-    expect(token).toHaveLength(16);
-    expect(token).toMatch(/^[A-Za-z0-9_-]{16}$/);
-    expect(token).not.toBe(generateDisplayToken());
+  it("labels how recently a paired screen polled", () => {
+    const base = { id: "a", name: "AgentDeck-1A2B", ip: "192.168.1.7", pairedAt: "2026-01-01T00:00:00Z" };
+    const now = Date.parse("2026-01-01T12:00:00Z");
+    expect(displayDeviceActivity({ ...base, lastPollAt: null }, now)).toBe("等待第一次轮询");
+    expect(displayDeviceActivity({ ...base, lastPollAt: "2026-01-01T11:59:40Z" }, now)).toBe(
+      "20 秒前轮询"
+    );
+    expect(displayDeviceActivity({ ...base, lastPollAt: "2026-01-01T11:30:00Z" }, now)).toBe(
+      "30 分钟前轮询"
+    );
+    expect(displayDeviceActivity({ ...base, lastPollAt: "2026-01-01T06:00:00Z" }, now)).toBe(
+      "6 小时前轮询"
+    );
+  });
+
+  it("sorts paired screens by their latest poll", () => {
+    const devices = [
+      { id: "a", name: "a", ip: "", pairedAt: "", lastPollAt: "2026-01-01T10:00:00Z" },
+      { id: "b", name: "b", ip: "", pairedAt: "", lastPollAt: "2026-01-01T12:00:00Z" },
+      { id: "c", name: "c", ip: "", pairedAt: "", lastPollAt: null }
+    ];
+    expect(sortedDisplayDevices(devices).map((device) => device.id)).toEqual(["b", "a", "c"]);
   });
 
   it("only names an address while the feed is running on a known LAN address", () => {

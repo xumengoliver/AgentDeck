@@ -9,6 +9,7 @@
 #include <ESP8266WebServer.h>
 
 #include "config_store.h"
+#include "offers.h"
 
 namespace deck {
 
@@ -35,12 +36,21 @@ class SetupPortal {
   // Move a complete setup that came in into `config`. False when none did.
   bool takeSetup(DeviceConfig* config);
 
+  // Offers collected from the LAN. The page then lists them, so a screen that
+  // heard several copies of AgentDeck can be pointed at the right one.
+  void setOffers(const Offer* offers, size_t count);
+
+  // A choice made on the page, copied into `config` over its WiFi settings.
+  // False when nothing was picked.
+  bool takeChoice(DeviceConfig* config);
+
  private:
   void startServer();
   void showForm(const char* error);
   void scanNetworks();
   void handleScan();
   void handleSave();
+  void handlePick();
   void handleNotFound();
 
   ESP8266WebServer server_{80};
@@ -54,6 +64,10 @@ class SetupPortal {
   bool running_ = false;
   bool captive_ = false;
   bool hasSetup_ = false;
+  Offer offers_[kMaxOffers]{};
+  uint8_t offerCount_ = 0;
+  int8_t choice_ = -1;
+  bool hasChoice_ = false;
 };
 
 }  // namespace deck

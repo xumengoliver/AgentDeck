@@ -1,4 +1,4 @@
-import type { DisplayPage, DisplaySettings, DisplayStatus } from "../types";
+import type { DisplayDevice, DisplayPage, DisplaySettings, DisplayStatus } from "../types";
 
 export interface DisplayPageInfo {
   id: DisplayPage;
@@ -30,7 +30,8 @@ export function defaultDisplaySettings(): DisplaySettings {
   return {
     enabled: false,
     port: DISPLAY_DEFAULT_PORT,
-    token: "",
+    devices: [],
+    autoPair: false,
     pages: DISPLAY_PAGE_CATALOG.map((page) => page.id),
     intervalSecs: DISPLAY_DEFAULT_INTERVAL,
     pinned: null
@@ -45,6 +46,7 @@ export function normalizeDisplaySettings(
   value?: Partial<DisplaySettings> | null
 ): DisplaySettings {
   const merged: DisplaySettings = { ...defaultDisplaySettings(), ...(value ?? {}) };
+  if (!Array.isArray(merged.devices)) merged.devices = [];
   const known = new Set<string>(DISPLAY_PAGE_CATALOG.map((page) => page.id));
   const pages = merged.pages.filter(
     (id, index) => known.has(id) && merged.pages.indexOf(id) === index
@@ -78,15 +80,6 @@ export function moveDisplayPage(
   return { ...settings, pages };
 }
 
-/** 16-character URL-safe token carrying 96 random bits, in the backend's format. */
-export function generateDisplayToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(12));
-  let binary = "";
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_");
-}
 
 /** LAN address of the status feed, `host:port`; null while the feed is down or its address is unknown. */
 export function displayAddress(status?: DisplayStatus | null): string | null {
@@ -105,4 +98,30 @@ export function formatPollAge(iso?: string | null, now = Date.now()): string | n
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} 分钟前`;
   return `${Math.floor(minutes / 60)} 小时前`;
+}
+
+/** "3 秒前" style label for the last poll of a paired screen. */
+export function displayDeviceActivity(
+  device: DisplayDevice,
+  now = Date.now()
+): string {
+  if (!device.lastPollAt) return "等待第一次轮询";
+  const stamp = Date.parse(device.lastPollAt);
+  if (Number.isNaN(stamp)) return "轮询时间未知";
+  const seconds = Math.max(0, Math.round((now - stamp) / 1000));
+  if (seconds < 60) return `${seconds} 秒前轮询`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟前轮询`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} 小时前轮询`;
+  return `${Math.round(hours / 24)} 天前轮询`;
+}
+
+/** Screens the feed has heard from recently, newest first. */
+export function sortedDisplayDevices(devices: DisplayDevice[] | undefined): DisplayDevice[] {
+  return [...(devices ?? [])].sort((left, right) => {
+    const at = left.lastPollAt ? Date.parse(left.lastPollAt) : 0;
+    const bt = right.lastPollAt ? Date.parse(right.lastPollAt) : 0;
+    return bt - at;
+  });
 }

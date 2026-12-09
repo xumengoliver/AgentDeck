@@ -1,7 +1,8 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.10.10";
+pub const APP_VERSION: &str = "0.10.11";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -518,15 +519,64 @@ impl DisplayPage {
 
 pub const DISPLAY_DEFAULT_PORT: u16 = 47824;
 
+/// One hardware screen paired with this copy of AgentDeck.
+///
+/// Every screen gets its own bearer token: revoking one screen then leaves the
+/// others working, and a screen that moves to another computer cannot take the
+/// tokens of its siblings with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayDevice {
+    pub id: String,
+    /// Name the screen sends with its discovery probe. Empty for a screen that
+    /// paired before per-screen pairing existed; the next probe fills it in.
+    #[serde(default)]
+    pub name: String,
+    /// Last address the screen polled from.
+    #[serde(default)]
+    pub ip: String,
+    /// Bearer token this one screen sends with every poll.
+    pub token: String,
+    /// Stored in UTC; the UI formats it in the local zone.
+    pub paired_at: DateTime<Utc>,
+    #[serde(default)]
+    pub last_poll_at: Option<DateTime<Utc>>,
+}
+
+impl DisplayDevice {
+    /// A screen seen for the first time, or an older single-token pairing being
+    /// adopted into a device record.
+    pub fn new(id: String, name: String, ip: String, token: String) -> Self {
+        Self {
+            id,
+            name,
+            ip,
+            token,
+            paired_at: Utc::now(),
+            last_poll_at: None,
+        }
+    }
+}
+
 /// Bridge to a hardware status display on the LAN. Nothing listens until the
-/// user enables the feed; a screen discovers the feed and is handed the token
+/// user enables the feed; a screen discovers the feed and is handed a token
 /// over UDP, so no address or token is typed in by hand.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DisplaySettings {
     pub enabled: bool,
     pub port: u16,
-    /// Bearer token a display sends with every poll.
+    /// Screens allowed to read the feed, one per device.
+    #[serde(default)]
+    pub devices: Vec<DisplayDevice>,
+    /// Pair a screen that has never been seen without opening the pairing
+    /// window first. Off by default so a second AgentDeck on the same LAN does
+    /// not grab a screen that was meant for this one.
+    #[serde(default)]
+    pub auto_pair: bool,
+    /// Single token from before per-screen pairing; migrated into `devices`
+    /// and never written back.
+    #[serde(default, skip_serializing)]
     pub token: String,
     /// Pages in rotation order.
     pub pages: Vec<DisplayPage>,
@@ -541,6 +591,8 @@ impl Default for DisplaySettings {
         Self {
             enabled: false,
             port: DISPLAY_DEFAULT_PORT,
+            devices: Vec::new(),
+            auto_pair: false,
             token: String::new(),
             pages: DisplayPage::ALL.to_vec(),
             interval_secs: 5,
@@ -569,11 +621,54 @@ impl DisplaySettings {
         }
         self.interval_secs = self.interval_secs.clamp(2, 3600);
         self.pages = Self::normalize_pages(&self.pages);
+        let mut seen: Vec<String> = Vec::new();
+        self.devices.retain_mut(|device| {
+            device.token = device.token.trim().to_string();
+            device.name = device.name.trim().to_string();
+            device.ip = device.ip.trim().to_string();
+            if device.token.is_empty() || seen.contains(&device.token) {
+                return false;
+            }
+            seen.push(device.token.clone());
+            true
+        });
+    }
+
+    /// A screen record by the name it probes with, if it has paired before.
+    pub fn device_mut_by_name(&mut self, name: &str) -> Option<&mut DisplayDevice> {
+        self.devices
+            .iter_mut()
+            .find(|device| !name.is_empty() && device.name == name)
+    }
+
+    /// Adopt the single token screens used before per-screen pairing as one
+    /// unnamed device, so a screen that already paired keeps working across the
+    /// upgrade. Returns whether anything changed.
+    pub fn adopt_legacy_token(&mut self, id: String) -> bool {
+        if !self.devices.is_empty() || self.token.is_empty() {
+            return false;
+        }
+        let token = std::mem::take(&mut self.token);
+        self.devices
+            .push(DisplayDevice::new(id, String::new(), String::new(), token));
+        true
     }
 }
 
+/// One paired screen as the settings page lists it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayDeviceStatus {
+    pub id: String,
+    pub name: String,
+    pub ip: String,
+    pub paired_at: String,
+    pub last_poll_at: Option<String>,
+}
+
 /// Runtime state of the display bridge, reported next to the settings so the
-/// UI can show the address to pair with and whether a device is polling.
+/// UI can show the address to pair with, the paired screens and whether one is
+/// polling.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DisplayStatus {
@@ -584,6 +679,10 @@ pub struct DisplayStatus {
     pub lan_ip: Option<String>,
     pub error: Option<String>,
     pub last_poll_at: Option<String>,
+    /// Screens allowed to read the feed.
+    pub devices: Vec<DisplayDeviceStatus>,
+    /// Seconds left on the pairing window, when the user opened one.
+    pub pairing_opens_in_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -837,6 +936,44 @@ mod tests {
             display.pages,
             vec![DisplayPage::Balance, DisplayPage::Tasks]
         );
+    }
+
+    #[test]
+    fn a_single_legacy_token_becomes_one_unnamed_device() {
+        let mut display = DisplaySettings {
+            enabled: true,
+            token: "k3Jd9QzXm0PqLwVe".to_string(),
+            ..DisplaySettings::default()
+        };
+        assert!(display.adopt_legacy_token("legacy".to_string()));
+        assert!(display.token.is_empty());
+        assert_eq!(display.devices.len(), 1);
+        assert_eq!(display.devices[0].token, "k3Jd9QzXm0PqLwVe");
+        assert!(display.devices[0].name.is_empty());
+        // Running it again changes nothing.
+        assert!(!display.adopt_legacy_token("second".to_string()));
+        assert_eq!(display.devices.len(), 1);
+    }
+
+    #[test]
+    fn sanitize_drops_duplicate_and_empty_device_tokens() {
+        let mut display = DisplaySettings::default();
+        display.devices = vec![
+            DisplayDevice::new(
+                "a".into(),
+                " screen-a ".into(),
+                " 192.168.1.7 ".into(),
+                " one ".into(),
+            ),
+            DisplayDevice::new("b".into(), "screen-b".into(), String::new(), "one".into()),
+            DisplayDevice::new("c".into(), "screen-c".into(), String::new(), "   ".into()),
+            DisplayDevice::new("d".into(), "screen-d".into(), String::new(), "two".into()),
+        ];
+        display.sanitize();
+        let tokens: Vec<&str> = display.devices.iter().map(|d| d.token.as_str()).collect();
+        assert_eq!(tokens, vec!["one", "two"]);
+        assert_eq!(display.devices[0].name, "screen-a");
+        assert_eq!(display.devices[0].ip, "192.168.1.7");
     }
 
     #[test]

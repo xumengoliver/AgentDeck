@@ -156,11 +156,25 @@ export interface Integration {
 
 export type DisplayPage = "overview" | "progress" | "balance" | "tasks" | "approvals" | "clock";
 
+/** One hardware screen paired with this AgentDeck. */
+export interface DisplayDevice {
+  id: string;
+  /** Name the screen sends with its discovery probe. */
+  name: string;
+  /** Last address the screen polled from. */
+  ip: string;
+  /** Stored in UTC; formatted locally. */
+  pairedAt: string;
+  lastPollAt: string | null;
+}
+
 export interface DisplaySettings {
   enabled: boolean;
   port: number;
-  /** Bearer token a hardware screen sends with every poll. */
-  token: string;
+  /** Screens allowed to read the feed, one token each. */
+  devices: DisplayDevice[];
+  /** Answer a screen that has never paired without opening the pairing window. */
+  autoPair: boolean;
   /** Pages in rotation order. */
   pages: DisplayPage[];
   /** Seconds each page stays on screen. */
@@ -177,6 +191,8 @@ export interface DisplayStatus {
   lanIp?: string | null;
   error?: string | null;
   lastPollAt?: string | null;
+  devices?: DisplayDevice[];
+  pairingOpensInSecs?: number | null;
 }
 
 export interface DeckSettings {

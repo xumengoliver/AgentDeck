@@ -564,6 +564,32 @@ class DeckClient {
     return invoke<ControlResult>("open_dashboard");
   }
 
+  /** Open a window during which a never-seen screen may pair with this app. */
+  async openDisplayPairing(seconds = 120): Promise<ControlResult> {
+    if (this.httpLive || this.demo || !isTauriRuntime()) {
+      return { ok: true, message: "浏览器预览里没有硬件端点，配对只在桌面 App 中生效" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("display_open_pairing", { seconds });
+  }
+
+  /** Forget one paired screen; its token stops working at once. */
+  async forgetDisplayDevice(deviceId: string): Promise<ControlResult> {
+    if (this.httpLive || this.demo || !isTauriRuntime()) {
+      return { ok: false, message: "浏览器预览里没有硬件端点，配对只在桌面 App 中生效" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("display_forget_device", { deviceId });
+  }
+
+  async forgetAllDisplayDevices(): Promise<ControlResult> {
+    if (this.httpLive || this.demo || !isTauriRuntime()) {
+      return { ok: true, message: "浏览器预览里没有硬件端点，配对只在桌面 App 中生效" };
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ControlResult>("display_forget_all_devices");
+  }
+
   async openQuotaWidget(): Promise<ControlResult> {
     if (this.httpLive || this.demo || !isTauriRuntime()) {
       const params = new URLSearchParams(window.location.search);

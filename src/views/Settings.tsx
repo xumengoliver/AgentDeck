@@ -17,10 +17,17 @@ import {
   Timer,
   ShieldCheck,
   Sparkles,
+  Unplug,
   Volume2
 } from "lucide-react";
 import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { DashboardSnapshot, DeckSettings, DisplaySettings, UpdateInfo } from "../types";
+import type {
+  DashboardSnapshot,
+  DeckSettings,
+  DisplayDevice,
+  DisplaySettings,
+  UpdateInfo
+} from "../types";
 import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
@@ -28,10 +35,11 @@ import {
   DISPLAY_INTERVAL_OPTIONS,
   DISPLAY_PAGE_CATALOG,
   displayAddress,
+  displayDeviceActivity,
   formatPollAge,
-  generateDisplayToken,
   moveDisplayPage,
   normalizeDisplaySettings,
+  sortedDisplayDevices,
   toggleDisplayPage
 } from "../lib/display";
 import { CLEAR_EVENTS_CONFIRM } from "../lib/confirmCopy";
@@ -333,6 +341,76 @@ export function Settings({
   const displayFeed = snapshot.displayStatus;
   const displayHost = displayAddress(displayFeed);
   const displayUrl = displayHost ? `http://${displayHost}` : "";
+  // Paired screens are not part of the form: the list changes as screens poll,
+  // and revoking one applies immediately instead of on save.
+  const devices = sortedDisplayDevices(displayFeed?.devices ?? display.devices);
+  const [pairingLeft, setPairingLeft] = useState(displayFeed?.pairingOpensInSecs ?? 0);
+  const [deviceBusy, setDeviceBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPairingLeft(displayFeed?.pairingOpensInSecs ?? 0);
+  }, [displayFeed?.pairingOpensInSecs]);
+
+  useEffect(() => {
+    if (pairingLeft <= 0) return;
+    const timer = window.setInterval(() => {
+      setPairingLeft((left) => Math.max(0, left - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pairingLeft > 0]);
+
+  const openDisplayPairing = async () => {
+    setDeviceBusy("pairing");
+    try {
+      const result = await deck.openDisplayPairing(120);
+      onToast(result.message);
+      await onRefresh();
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDeviceBusy(null);
+    }
+  };
+
+  const forgetDisplayDevice = async (device: DisplayDevice) => {
+    const name = device.name || "这块屏幕";
+    const confirmed = await confirm({
+      title: `解除与「${name}」的配对？`,
+      message: "它的配对令牌会立即失效，屏幕下次轮询会被拒绝，需要重新配对。",
+      confirmLabel: "解除配对"
+    });
+    if (!confirmed) return;
+    setDeviceBusy(device.id);
+    try {
+      const result = await deck.forgetDisplayDevice(device.id);
+      onToast(result.message);
+      await onRefresh();
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDeviceBusy(null);
+    }
+  };
+
+  const forgetAllDisplayDevices = async () => {
+    const confirmed = await confirm({
+      title: "解除全部屏幕配对？",
+      message: "所有屏幕的令牌都会失效，它们会回到「正在查找 AgentDeck」，需要重新配对。",
+      confirmLabel: "全部解除"
+    });
+    if (!confirmed) return;
+    setDeviceBusy("all");
+    try {
+      const result = await deck.forgetAllDisplayDevices();
+      onToast(result.message);
+      await onRefresh();
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDeviceBusy(null);
+    }
+  };
+
   const displayPollAge = formatPollAge(displayFeed?.lastPollAt);
   let displayFeedText = "状态端点启动中…";
   let displayFeedLive = false;
@@ -601,13 +679,7 @@ export function Settings({
             >
               <Toggle
                 checked={display.enabled}
-                onChange={(checked) =>
-                  patchDisplay({
-                    ...display,
-                    enabled: checked,
-                    token: checked && !display.token ? generateDisplayToken() : display.token
-                  })
-                }
+                onChange={(checked) => patchDisplay({ ...display, enabled: checked })}
               />
             </SettingRow>
             {display.enabled && (
@@ -649,16 +721,76 @@ export function Settings({
                     <span>本机地址</span>
                     <span className="display-value">{displayUrl || "启动后识别"}</span>
                   </div>
-                  <div className="display-pairing-row">
-                    <span>配对</span>
-                    <button
-                      type="button"
-                      className="button button-quiet"
-                      title="重置配对令牌；已配对的屏幕会在下次发现时自动更新"
-                      onClick={() => patchDisplay({ ...display, token: generateDisplayToken() })}
+                  <div className="display-devices">
+                    <div className="display-block-head">
+                      <span className="setting-title">已配对的屏幕 · {devices.length}</span>
+                      <p className="setting-description">
+                        每块屏幕一个配对令牌，解除配对只影响这一块。局域网里有多台电脑时，只有点开配对窗口的那台会接收新屏幕。
+                      </p>
+                    </div>
+                    <ul className="display-device-list">
+                      {devices.map((device) => (
+                        <li key={device.id} className="display-device">
+                          <span className="display-device-mark">
+                            <Tablet size={13} />
+                          </span>
+                          <span className="display-device-main">
+                            <span className="display-device-name">
+                              {device.name || "未命名屏幕"}
+                            </span>
+                            <span className="display-device-meta">
+                              {device.ip || "地址未知"} · {displayDeviceActivity(device)}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            className="button button-quiet"
+                            disabled={deviceBusy !== null || readOnly}
+                            title={readOnly ? "只读模式下不能解除配对" : undefined}
+                            onClick={() => void forgetDisplayDevice(device)}
+                          >
+                            <Unplug size={13} /> 解除配对
+                          </button>
+                        </li>
+                      ))}
+                      {devices.length === 0 && (
+                        <li className="display-device is-empty">
+                          还没有屏幕配对过，屏幕连上后会出现在这里
+                        </li>
+                      )}
+                    </ul>
+                    <div className="display-pairing-actions">
+                      <button
+                        type="button"
+                        className="button button-quiet"
+                        disabled={deviceBusy !== null || pairingLeft > 0 || readOnly}
+                        title="只有在这台电脑上点开配对窗口，没配对过的屏幕才会连上来"
+                        onClick={() => void openDisplayPairing()}
+                      >
+                        <RefreshCw size={13} />{" "}
+                        {pairingLeft > 0 ? `配对窗口 ${pairingLeft}s` : "开放配对 2 分钟"}
+                      </button>
+                      {devices.length > 0 && (
+                        <button
+                          type="button"
+                          className="button button-quiet"
+                          disabled={deviceBusy !== null || readOnly}
+                          onClick={() => void forgetAllDisplayDevices()}
+                        >
+                          <Unplug size={13} /> 全部解除
+                        </button>
+                      )}
+                    </div>
+                    <SettingRow
+                      title="允许新屏幕自动配对"
+                      description="关闭时，只有点「开放配对」后的 2 分钟内，没配对过的屏幕才能连上这台电脑；局域网里有多台 AgentDeck 时保持关闭，屏幕就不会连错机器。"
                     >
-                      <RefreshCw size={13} /> 重置配对
-                    </button>
+                      <Toggle
+                        aria-label="允许新屏幕自动配对"
+                        checked={display.autoPair}
+                        onChange={(checked) => patchDisplay({ ...display, autoPair: checked })}
+                      />
+                    </SettingRow>
                   </div>
                   <p
                     className={cn(

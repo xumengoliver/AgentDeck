@@ -19,27 +19,9 @@ constexpr uint16_t kLocalPort = 47825;
 constexpr size_t kProbeMax = 64;
 constexpr size_t kReplyMax = 128;
 constexpr uint32_t kProbeIntervalMs = 900;
-
-// A dotted quad, four decimal parts of 0-255.
-bool isIPv4(const char* text) {
-  int parts = 0;
-  for (;;) {
-    if (*text < '0' || *text > '9') return false;
-    unsigned value = 0;
-    while (*text >= '0' && *text <= '9') {
-      value = value * 10 + static_cast<unsigned>(*text - '0');
-      if (value > 255) return false;
-      ++text;
-    }
-    ++parts;
-    if (*text == '.') {
-      if (parts == 4) return false;
-      ++text;
-      continue;
-    }
-    return *text == '\0' && parts == 4;
-  }
-}
+// Once something answered, wait this long for the other copies of AgentDeck on
+// the network before deciding whether the user has a choice to make.
+constexpr uint32_t kSettleMs = 800;
 
 void sendProbe(WiFiUDP& udp, const char* deviceName) {
   char probe[kProbeMax];
@@ -60,34 +42,26 @@ void sendProbe(WiFiUDP& udp, const char* deviceName) {
   }
 }
 
-// `AGD1 OFFER <address> <port> <token>`, with the token AgentDeck generated.
-bool parseOffer(const char* line, DeviceConfig* config) {
-  char host[sizeof(config->host)] = {0};
-  char token[sizeof(config->token)] = {0};
-  unsigned port = 0;
-  if (sscanf(line, "AGD1 OFFER %63s %u %32s", host, &port, token) != 3) return false;
-  if (!isIPv4(host) || port == 0 || port > 65535 || token[0] == '\0') return false;
-  strncpy(config->host, host, sizeof(config->host) - 1);
-  config->host[sizeof(config->host) - 1] = '\0';
-  config->port = static_cast<uint16_t>(port);
-  strncpy(config->token, token, sizeof(config->token) - 1);
-  config->token[sizeof(config->token) - 1] = '\0';
-  return true;
-}
-
 }  // namespace
 
-bool discoverAgentDeck(const char* deviceName, DeviceConfig* config, uint32_t timeoutMs) {
+size_t discoverAgentDecks(const char* deviceName, Offer* offers, size_t maxOffers,
+                          uint32_t timeoutMs) {
+  if (offers == nullptr || maxOffers == 0) return 0;
   WiFiUDP udp;
-  if (!udp.begin(kLocalPort)) return false;
+  if (!udp.begin(kLocalPort)) return 0;
 
+  size_t count = 0;
   const uint32_t started = millis();
   uint32_t probedAt = 0;
-  bool found = false;
+  uint32_t firstAnswerAt = 0;
   while (millis() - started < timeoutMs) {
-    if (probedAt == 0 || millis() - probedAt >= kProbeIntervalMs) {
+    const uint32_t now = millis();
+    // After the first answer, give the rest of the LAN a moment to reply, so a
+    // second AgentDeck is not missed and silently ignored.
+    if (firstAnswerAt != 0 && now - firstAnswerAt >= kSettleMs) break;
+    if (probedAt == 0 || now - probedAt >= kProbeIntervalMs) {
       sendProbe(udp, deviceName);
-      probedAt = millis();
+      probedAt = now;
     }
     const int size = udp.parsePacket();
     if (size <= 0) {
@@ -98,13 +72,15 @@ bool discoverAgentDeck(const char* deviceName, DeviceConfig* config, uint32_t ti
     const int length = udp.read(reply, sizeof(reply) - 1);
     if (length <= 0) continue;
     reply[length] = '\0';
-    if (parseOffer(reply, config)) {
-      found = true;
-      break;
-    }
+    Offer offer{};
+    if (!parseOffer(reply, &offer)) continue;
+    const size_t before = count;
+    count = rememberOffer(offers, count, maxOffers, offer);
+    if (count != before && firstAnswerAt == 0) firstAnswerAt = now;
+    if (count >= maxOffers) break;
   }
   udp.stop();
-  return found;
+  return count;
 }
 
 }  // namespace deck

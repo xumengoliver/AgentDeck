@@ -749,7 +749,8 @@ export const demoSnapshot: DashboardSnapshot = {
     display: {
       enabled: false,
       port: 47824,
-      token: "",
+      devices: [],
+      autoPair: false,
       pages: ["overview", "progress", "balance", "tasks", "approvals", "clock"],
       intervalSecs: 5,
       pinned: null
@@ -761,13 +762,15 @@ export const demoSnapshot: DashboardSnapshot = {
     port: 47824,
     lanIp: null,
     error: null,
-    lastPollAt: null
+    lastPollAt: null,
+    devices: [],
+    pairingOpensInSecs: null
   },
   server: {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.10.10",
+    version: "0.10.11",
     uptimeSec: 5_423
   },
   zcodePool: {

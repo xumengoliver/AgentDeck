@@ -17,6 +17,7 @@
 #include <string>
 
 #include "config_store.h"
+#include "offers.h"
 #include "deckjson.h"
 #include "notices.h"
 #include "pages.h"
@@ -412,6 +413,58 @@ void configTests() {
   }
 }
 
+// A screen on a LAN with several copies of AgentDeck keeps every answer and
+// lets the user pick one.
+void offerTests() {
+  deck::Offer offer{};
+  expect(deck::parseOffer("AGD1 OFFER 192.168.1.20 47824 k3Jd9QzXm0PqLwVe\n", &offer),
+         "an offer parses");
+  expect(strcmp(offer.host, "192.168.1.20") == 0 && offer.port == 47824 &&
+             strcmp(offer.token, "k3Jd9QzXm0PqLwVe") == 0 && offer.label[0] == '\0',
+         "an offer carries host, port and token");
+
+  expect(deck::parseOffer("AGD1 OFFER 192.168.1.20 47824 k3Jd9QzXm0PqLwVe olivers-mac", &offer) &&
+             strcmp(offer.label, "olivers-mac") == 0,
+         "an offer carries the computer name when sent");
+
+  deck::Offer bad{};
+  const char* const refused[] = {
+      "AGD1 DISCOVER AgentDeck-1A2B",
+      "AGD1 OFFER",
+      "AGD1 OFFER 192.168.1.20 47824",
+      "AGD1 OFFER 192.168.1 47824 token",
+      "AGD1 OFFER 192.168.1.20 0 token",
+      "AGD1 OFFER 192.168.1.20 70000 token",
+      "GET /device/state HTTP/1.1"};
+  for (const char* line : refused) {
+    expect(!deck::parseOffer(line, &bad), "a malformed offer is refused");
+  }
+
+  // Two computers answering the same round become two entries; a repeat from
+  // one of them updates it instead of adding another.
+  deck::Offer offers[deck::kMaxOffers]{};
+  size_t count = 0;
+  expect(deck::parseOffer("AGD1 OFFER 192.168.1.20 47824 tok-a mac-a", &offer), "offer a");
+  count = deck::rememberOffer(offers, count, deck::kMaxOffers, offer);
+  expect(deck::parseOffer("AGD1 OFFER 192.168.1.21 47824 tok-b mac-b", &offer), "offer b");
+  count = deck::rememberOffer(offers, count, deck::kMaxOffers, offer);
+  expect(count == 2 && strcmp(offers[1].host, "192.168.1.21") == 0, "two computers are kept");
+  expect(deck::parseOffer("AGD1 OFFER 192.168.1.20 47825 tok-c mac-c", &offer), "offer a again");
+  count = deck::rememberOffer(offers, count, deck::kMaxOffers, offer);
+  expect(count == 2 && offers[0].port == 47825 && strcmp(offers[0].token, "tok-c") == 0,
+         "a repeat from the same computer refreshes its entry");
+
+  deck::DeviceConfig config{};
+  strcpy(config.ssid, "home");
+  strcpy(config.password, "hunter2");
+  deck::applyOffer(offers[1], &config);
+  expect(strcmp(config.host, "192.168.1.21") == 0 && config.port == 47824 &&
+             strcmp(config.token, "tok-b") == 0,
+         "a picked offer becomes the stored address");
+  expect(strcmp(config.ssid, "home") == 0 && strcmp(config.password, "hunter2") == 0,
+         "picking a computer leaves the WiFi settings alone");
+}
+
 // The page on screen follows the layout, the dwell time and nothing else.
 void rotationTests() {
   deck::DeckState state;
@@ -518,6 +571,7 @@ int main(int argc, char** argv) {
   textTests();
   feedTests();
   configTests();
+  offerTests();
   rotationTests();
   printf("sizeof DeckState: %u, DeviceConfig: %u, config record: %u\n",
          static_cast<unsigned>(sizeof(deck::DeckState)),
@@ -596,6 +650,10 @@ int main(int argc, char** argv) {
 
   notices::drawSetup(screen, "AgentDeck-1A2B");
   snprintf(path, sizeof(path), "%s/state_setup.ppm", outDir);
+  expect(screen.writePpm(path), path);
+
+  notices::drawChoose(screen, 2, "http://192.168.1.23");
+  snprintf(path, sizeof(path), "%s/state_choose.ppm", outDir);
   expect(screen.writePpm(path), path);
 
   notices::drawUnreachable(screen, "http://192.168.1.23");

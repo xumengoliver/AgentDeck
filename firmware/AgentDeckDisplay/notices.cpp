@@ -42,6 +42,13 @@ void drawSearching(deck::Canvas& canvas) {
   pages::drawNotice(canvas, "正在查找 AgentDeck", lines, kText);
 }
 
+void drawChoose(deck::Canvas& canvas, uint8_t count, const char* settingsUrl) {
+  char found[64];
+  snprintf(found, sizeof(found), "发现 %u 台电脑装有 AgentDeck", static_cast<unsigned>(count));
+  const char* const lines[] = {found, "用手机打开下面的地址", settingsUrl, "选一台连接", nullptr};
+  pages::drawNotice(canvas, "请选择连接的电脑", lines, kAccent);
+}
+
 void drawSaved(deck::Canvas& canvas) {
   const char* const lines[] = {"正在重新连接", nullptr};
   pages::drawNotice(canvas, "设置已保存", lines, kAccent);
@@ -57,7 +64,7 @@ void drawUnreachable(deck::Canvas& canvas, const char* settingsUrl) {
 void drawUnauthorized(deck::Canvas& canvas, const char* settingsUrl) {
   char line[80];
   snprintf(line, sizeof(line), "修改设置：%s", settingsUrl);
-  const char* const lines[] = {"在 AgentDeck 设置里复制新的令牌", "再到下面的地址更新", line, nullptr};
+  const char* const lines[] = {"这台屏幕可能已被解除配对", "在 AgentDeck 设置里重新配对", line, nullptr};
   pages::drawNotice(canvas, "令牌无效", lines, kAccent);
 }
 

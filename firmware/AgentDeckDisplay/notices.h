@@ -22,6 +22,10 @@ void drawWaiting(deck::Canvas& canvas);
 // On the network, broadcasting for AgentDeck before the address is known.
 void drawSearching(deck::Canvas& canvas);
 
+// Several computers answered the probe; `settingsUrl` is the page where one of
+// them is picked.
+void drawChoose(deck::Canvas& canvas, uint8_t count, const char* settingsUrl);
+
 // The settings just changed and are about to be used.
 void drawSaved(deck::Canvas& canvas);
 

@@ -26,8 +26,8 @@ from pathlib import Path
 
 SIDE = 240
 PAGES = ["overview", "progress", "balance", "tasks", "approvals", "clock"]
-EXTRAS = ["stale", "pinned", "joining", "waiting", "setup", "unreachable", "unauthorized",
-          "no_pages", "wifi_lost", "saved"]
+EXTRAS = ["stale", "pinned", "joining", "waiting", "setup", "choose", "unreachable",
+          "unauthorized", "no_pages", "wifi_lost", "saved"]
 
 
 def build(cxx: list[str], sources: list[Path], includes: list[Path], defines: list[str],
@@ -99,7 +99,8 @@ def main() -> int:
 
     sources = [here / "preview_main.cpp", sketch / "text.cpp", sketch / "pixelfont.cpp",
                sketch / "pixelfont_data.cpp", sketch / "pages.cpp", sketch / "notices.cpp",
-               sketch / "deckjson.cpp", sketch / "rotation.cpp", sketch / "config_store.cpp"]
+               sketch / "deckjson.cpp", sketch / "rotation.cpp", sketch / "config_store.cpp",
+               sketch / "offers.cpp"]
 
     cxx = args.cxx.split()
     executable = output / ("preview.exe" if os.name == "nt" else "preview")

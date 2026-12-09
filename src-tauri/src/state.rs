@@ -53,6 +53,9 @@ pub struct AppState {
     pub display_running: bool,
     pub display_error: Option<String>,
     pub display_last_poll: Option<String>,
+    /// Until when a screen that has never paired may be accepted. Runtime only:
+    /// restarting the app closes the window.
+    pub display_pairing_until: Option<std::time::Instant>,
 }
 
 impl AppCtx {
@@ -345,6 +348,7 @@ impl AppState {
             display_running: false,
             display_error: None,
             display_last_poll: None,
+            display_pairing_until: None,
         }
     }
 
@@ -406,6 +410,26 @@ impl AppState {
             },
             error: self.display_error.clone(),
             last_poll_at: self.display_last_poll.clone(),
+            devices: display
+                .devices
+                .iter()
+                .map(|device| DisplayDeviceStatus {
+                    id: device.id.clone(),
+                    name: device.name.clone(),
+                    ip: device.ip.clone(),
+                    paired_at: device
+                        .paired_at
+                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                    last_poll_at: device
+                        .last_poll_at
+                        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                })
+                .collect(),
+            pairing_opens_in_secs: self.display_pairing_until.and_then(|until| {
+                until
+                    .checked_duration_since(std::time::Instant::now())
+                    .map(|left| left.as_secs().max(1))
+            }),
         }
     }
 
@@ -913,8 +937,10 @@ pub fn load_settings(app_home: &PathBuf) -> Settings {
         settings.retention_days = 30;
     }
     settings.display.sanitize();
-    if settings.display.enabled && settings.display.token.is_empty() {
-        settings.display.token = crate::display::new_token();
+    if settings
+        .display
+        .adopt_legacy_token(crate::display::new_token())
+    {
         let _ = util::write_json(&path, &settings);
     }
     if settings.tray_only {

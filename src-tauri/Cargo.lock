@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "agentdeck"
-version = "0.10.10"
+version = "0.10.11"
 dependencies = [
  "anyhow",
  "argon2",
