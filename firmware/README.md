@@ -4,7 +4,7 @@
 
 ![六个页面与各类提示界面，由主机侧渲染](screens.png)
 
-> **状态**：已在 NodeMCU 上烧录点亮：配网引导、文字页面、动态 HUD 和自动发现都跑通。屏幕方向、反色和 SPI 速度分别由 `board.h` 与 TFT_eSPI 的 `User_Setup.h` 控制，见[屏幕不对时](#屏幕不对时)。
+> **状态**：已在 NodeMCU 上烧录点亮：配网引导、六个状态页面和自动发现都跑通。屏幕方向、反色和 SPI 速度分别由 `board.h` 与 TFT_eSPI 的 `User_Setup.h` 控制，见[屏幕不对时](#屏幕不对时)。
 
 ## 它怎么工作
 
@@ -21,6 +21,7 @@ AgentDeck（电脑）                              监视屏
 - **多台电脑时由你选。** 局域网里有几台电脑开着 AgentDeck，就会收到几份回应；只有一份时直接配对，多于一份时屏幕提示「请选择连接的电脑」，并给出自己的地址，用手机打开后从列表里点一台，屏幕记住这台。
 - **显示什么由 AgentDeck 决定。** 每一帧里都带着当前的显示配置（页面、顺序、每页停留时长、固定显示的页面），屏幕照着显示。在设置里改完并保存，下一次轮询就生效，不用碰设备。
 - **列表页只留重点。** 进度、任务、余额在顶部显示总数，下面只放前 3 项最需要看的（最紧急、最新或最告警的），其余用 `+N` 提示，避免 240×240 上堆满文字。
+- **一屏只看一件事。** 整个界面只用随附的一种 12px 像素字体，按 12 / 24 / 48 / 60 四档字号排版：12px 写正文和标签，24px 写重点，48px 只给总览和审批页的大数字，60px 只给时钟。背景接近纯黑，列表页最多三行内容，四种状态颜色只出现在 3px 色条、数字或状态词上；没有网格、圆环、扫描线和飘动动画。页头和页脚各一条 1px 细线，页头左侧是页面名、右侧是时间，页脚是轮播圆点、断线提示和 `+N`。界面没有动画，只在数据、页面或分钟变化时重绘。
 - **屏幕只是读。** 端点只有一个，请求必须带自动领取的配对令牌；设备上存的只有 WiFi 和这一组地址、令牌。
 - **显示不了时说明原因。** 找不到 AgentDeck、等待第一帧、AgentDeck 没有响应、没有勾选任何页面、WiFi 断开，各有对应的界面，并把能改设置的地址写在屏幕上。
 
@@ -28,7 +29,7 @@ AgentDeck（电脑）                              监视屏
 
 1. 安装 [Arduino IDE 2](https://www.arduino.cc/en/software)。
 2. 在首选项的「其他开发板管理器地址」里填 `https://arduino.esp8266.com/stable/package_esp8266com_index.json`，然后在开发板管理器里安装 **esp8266**。验证过的版本是 3.1.2。
-3. 把 `firmware/libraries/TFT_eSPI` 整个目录复制到 Arduino 的 `libraries` 目录（通常是 `文档/Arduino/libraries`）。用 `arduino-cli` 时改为加 `--libraries firmware/libraries`。
+3. 把 `firmware/libraries/TFT_eSPI` 整个目录复制到 Arduino 的 `libraries` 目录（通常是 `文档/Arduino/libraries`）。如果之前从库管理器装过 `TFT_eSPI`，先把它删掉或移走——IDE 会优先用那一份，而它的默认 `User_Setup.h` 是 ILI9341 驱动，烧录后屏幕不亮。用 `arduino-cli` 时改为加 `--libraries firmware/libraries`。
 4. 打开 `firmware/AgentDeckDisplay/AgentDeckDisplay.ino`。
 5. 在「工具 → 开发板」里选 **NodeMCU 1.0 (ESP-12E Module)**，其余选项保持默认（CPU 80 MHz、Flash 4MB）。
 6. 插上 USB，选好端口，点「上传」。
@@ -37,7 +38,7 @@ AgentDeck（电脑）                              监视屏
 
 编译时报 `fatal error: ESP8266WiFi.h: No such file or directory`，是开发板选成了 ESP32 / ESP32-C3：这块固件只支持 ESP8266，回到第 4 步选 **NodeMCU 1.0 (ESP-12E Module)** 再上传。
 
-占用（核心 3.1.2，默认选项）：闪存 585 KB / 1019 KB，RAM 里的全局变量 47 KB / 80 KB。
+占用（核心 3.1.2，默认选项）：闪存 588 KB / 1 MB（56%），RAM 里的全局变量 49 KB / 80 KB（60%）。
 
 ## 配对
 
@@ -87,6 +88,7 @@ AgentDeck（电脑）                              监视屏
 | 画面转了 90° | `board.h` 的 `kRotation` 改成 `1` 或 `3` |
 | 画面错开一条，首尾相接 | 先试 `kRotation` 0–3；仍错开时核对 `User_Setup.h` 的 `TFT_WIDTH` / `TFT_HEIGHT` 是否为 240 |
 | 有噪点或条纹 | `User_Setup.h` 的 `SPI_FREQUENCY` 改成 `15000000` |
+| 烧录后整屏黑，但热点或串口正常 | Arduino IDE 用了库管理器安装的 TFT_eSPI（默认 ILI9341、默认引脚）；删掉它，改用随附的 `firmware/libraries/TFT_eSPI` 后重新编译 |
 | 完全不亮，但热点能搜到 | 先确认背光是低电平有效（GPIO5 拉低），再核对上表引脚 |
 | 开机一直黑屏，热点也搜不到 | 固件没有正常启动，重新上电并检查串口 115200 的输出 |
 

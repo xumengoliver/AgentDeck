@@ -5,6 +5,14 @@
 
 #include "board.h"
 
+// The panel only lights up with the bundled TFT_eSPI setup (ST7789_2). A copy
+// installed from the Arduino library manager defaults to ILI9341, compiles
+// fine, and leaves the screen black, so fail loudly instead of uploading a
+// build that cannot work.
+#if !defined(ST7789_2_DRIVER)
+#error "AgentDeckDisplay needs firmware/libraries/TFT_eSPI (ST7789_2_DRIVER). Remove the TFT_eSPI installed from the library manager and copy the bundled one into Arduino's libraries folder."
+#endif
+
 namespace deck {
 
 namespace {

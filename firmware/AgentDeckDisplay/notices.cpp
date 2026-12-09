@@ -10,13 +10,13 @@ namespace {
 
 using pages::palette::kAccent;
 using pages::palette::kApproval;
-using pages::palette::kText;
+using pages::palette::kSoft;
 
 }  // namespace
 
 void drawJoining(deck::Canvas& canvas, const char* ssid) {
   const char* const lines[] = {ssid, nullptr};
-  pages::drawNotice(canvas, "连接 WiFi", lines, kText);
+  pages::drawNotice(canvas, "连接 WiFi", lines, kSoft);
 }
 
 void drawSetup(deck::Canvas& canvas, const char* apSsid) {
@@ -34,12 +34,12 @@ void drawWifiLost(deck::Canvas& canvas, const char* ssid) {
 
 void drawWaiting(deck::Canvas& canvas) {
   const char* const lines[] = {nullptr};
-  pages::drawNotice(canvas, "正在连接 AgentDeck", lines, kText);
+  pages::drawNotice(canvas, "正在连接 AgentDeck", lines, kSoft);
 }
 
 void drawSearching(deck::Canvas& canvas) {
   const char* const lines[] = {"请确认电脑上的 AgentDeck 已启动", "并与本屏幕在同一局域网", nullptr};
-  pages::drawNotice(canvas, "正在查找 AgentDeck", lines, kText);
+  pages::drawNotice(canvas, "正在查找 AgentDeck", lines, kSoft);
 }
 
 void drawChoose(deck::Canvas& canvas, uint8_t count, const char* settingsUrl) {
