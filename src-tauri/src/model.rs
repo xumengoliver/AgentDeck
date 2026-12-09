@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.10.7";
+pub const APP_VERSION: &str = "0.10.10";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -780,6 +780,34 @@ pub struct HookOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The gateway reports `APP_VERSION` to the UI and to `/api/health`, and the
+    /// updater compares it with the published release. 0.10.9 shipped with this
+    /// constant still on 0.10.7 while the manifests said 0.10.9, so the app
+    /// claimed to be a version it was not; keep every source in lockstep.
+    #[test]
+    fn app_version_matches_every_manifest() {
+        let tauri = include_str!("../tauri.conf.json");
+        assert!(
+            tauri.contains(&format!("\"version\": \"{APP_VERSION}\"")),
+            "tauri.conf.json does not carry {APP_VERSION}"
+        );
+        let cargo = include_str!("../Cargo.toml");
+        assert!(
+            cargo.contains(&format!("version = \"{APP_VERSION}\"")),
+            "Cargo.toml does not carry {APP_VERSION}"
+        );
+        let package = include_str!("../../package.json");
+        assert!(
+            package.contains(&format!("\"version\": \"{APP_VERSION}\"")),
+            "package.json does not carry {APP_VERSION}"
+        );
+        let demo = include_str!("../../src/demo/demoSnapshot.ts");
+        assert!(
+            demo.contains(&format!("version: \"{APP_VERSION}\"")),
+            "the demo snapshot does not carry {APP_VERSION}"
+        );
+    }
 
     #[test]
     fn display_pages_round_trip_through_their_wire_names() {

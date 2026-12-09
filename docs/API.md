@@ -22,7 +22,7 @@ GET /api/health
 {
   "ok": true,
   "app": "AgentDeck",
-  "version": "0.10.7",
+  "version": "0.10.10",
   "running": true,
   "port": 47823,
   "approvalsPending": 0,
@@ -109,7 +109,7 @@ GET /api/v1/state
     "running": true,
     "host": "127.0.0.1",
     "port": 47823,
-    "version": "0.10.7",
+    "version": "0.10.10",
     "uptimeSec": 342
   },
   "zcodePool": {
