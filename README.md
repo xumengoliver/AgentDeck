@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck 指挥中心：总览面板、Agent 列表、审批队列与最近事件" width="100%">
 
-<p align="center"><em>v0.10.11 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
+<p align="center"><em>v0.10.12 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -166,7 +166,7 @@ AgentDeck 的目标是把这些信息收进一个本地控制台：**只读发�
 ### 本地设置
 
 - 审批模式：逐项审批 / 自动批准 / 关闭审批
-- 开机自启（登录项；设置页和托盘右键菜单都能切换）、原生系统通知
+- 开机自启（macOS 用系统「登录项 → 登录时打开」注册 AgentDeck 本身，名称和图标正常；设置页和托盘右键菜单都能切换）、原生系统通知
 - 网关端口、只读模式、数据目录、悬浮小组件入口
 - 外接监视屏：启用开关、端口、自动配对、显示哪些页面以及顺序
 - 快捷键与版本信息

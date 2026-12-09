@@ -38,7 +38,7 @@ AgentDeck 管理主窗口、Agent 浮窗、菜单栏图标、按需出现的限�
 - 拖动 header 停靠：拖到左/右边缘收起为竖向 rail，拖到顶部收起为横向顶栏；位置保存在前端 localStorage，启动和从控制台返回时恢复。
 - 左右/顶部尺寸与停靠坐标由前端 `applyWindowLayout` 按显示器工作区计算：收起时完全贴边，展开时留 6px 圆角间距；硬件/快捷键可以通过 `POST /api/v1/ui/dock/{left|right|top}` 直接切换。
 - Windows 控制台使用深色沉浸式标题栏，并通过 DWM 的 caption/text/border 颜色匹配控制台的 `#06080c` / `#e9eef7` / `#1d2634`；Windows 10 只支持深色模式，颜色参数会被忽略。
-- 开机自启使用 `tauri-plugin-autostart` 的 macOS LaunchAgent（其他桌面平台对应系统登录项）；设置保存在本地并在开关变化时同步系统登录项。入口有 设置 → 通用 和托盘右键菜单两处：托盘菜单项带勾选状态，点一下立即生效，登录项更新失败时保持原来的状态。
+- 开机自启：macOS 13 及以上用 `SMAppService.mainApp` 注册**应用本身**，系统会把它列在 设置 → 通用 → 登录项 → 登录时打开（名称和图标来自 App 包）；macOS 12 及更早回退到 `tauri-plugin-autostart` 的 LaunchAgent，Windows / Linux 用插件对应的系统机制。旧版本写的 `~/Library/LaunchAgents/agentdeck.plist` 会在启动时删除并 `launchctl bootout`，否则它会一直以「agentdeck」的小写名字留在 后台 App 活动 里。设置保存在本地并在开关变化时同步系统登录项，入口有 设置 → 通用 和托盘右键菜单两处；托盘菜单项带勾选状态，点一下立即生效，登录项更新失败时保持原来的状态。注册后如果系统要求批准，保存设置会提示去「登录项」里允许一次。
 - 原生通知使用 `tauri-plugin-notification`；批准/拒绝动作注册为 notification action，点击后通过内存中的 notification→approval 映射回传决策。
 
 ## 分层

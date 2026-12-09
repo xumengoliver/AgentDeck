@@ -1,5 +1,6 @@
 mod adapter;
 mod adapters;
+mod autostart;
 mod commands;
 mod control;
 mod deepseek_pool;
@@ -38,7 +39,11 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
-            let widget_enabled = state::load_settings(&util::app_home()).widget_enabled;
+            let settings = state::load_settings(&util::app_home());
+            let widget_enabled = settings.widget_enabled;
+            // Older versions registered a LaunchAgent named after the binary;
+            // move it to a proper login item for the app itself.
+            autostart::reconcile(app.handle(), settings.launch_at_login);
             let context: SharedState = Arc::new(AppCtx::new(app.handle().clone()));
             app.manage(context.clone());
 

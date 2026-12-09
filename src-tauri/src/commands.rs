@@ -3,7 +3,6 @@ use crate::model::*;
 use crate::state::SharedState;
 use crate::util;
 use tauri::{Manager, State};
-use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 
 async fn read_only(state: &State<'_, SharedState>) -> bool {
     state.inner.lock().await.settings.read_only
@@ -307,8 +306,9 @@ pub async fn save_settings(
     };
     let mut autostart_warning: Option<String> = None;
     if settings.launch_at_login != previous_launch {
-        if let Err(error) = apply_autostart(&state.app, settings.launch_at_login) {
-            autostart_warning = Some(error);
+        match apply_autostart(&state.app, settings.launch_at_login) {
+            Ok(warning) => autostart_warning = warning,
+            Err(error) => autostart_warning = Some(error),
         }
     }
     {
@@ -343,14 +343,10 @@ pub async fn save_settings(
 }
 
 /// Bring the system login item in line with the "launch at login" setting.
-fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let autolaunch = app.autolaunch();
-    if enabled {
-        autolaunch.enable()
-    } else {
-        autolaunch.disable()
-    }
-    .map_err(|error| format!("开机自启更新失败：{error}"))
+/// The message, when there is one, is something the user still has to confirm
+/// in the system settings.
+fn apply_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<Option<String>, String> {
+    crate::autostart::apply(app, enabled)
 }
 
 /// Flip "launch at login" from the tray menu and save it right away. The
@@ -360,7 +356,9 @@ pub async fn toggle_launch_at_login(state: SharedState) -> Result<bool, String> 
         let inner = state.inner.lock().await;
         !inner.settings.launch_at_login
     };
-    apply_autostart(&state.app, enabled)?;
+    if let Some(warning) = apply_autostart(&state.app, enabled)? {
+        tracing::info!("{warning}");
+    }
     {
         let mut inner = state.inner.lock().await;
         inner.settings.launch_at_login = enabled;

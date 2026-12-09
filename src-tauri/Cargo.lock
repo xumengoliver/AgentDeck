@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "agentdeck"
-version = "0.10.11"
+version = "0.10.12"
 dependencies = [
  "anyhow",
  "argon2",
@@ -30,6 +30,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "futures-util",
+ "objc2",
  "open",
  "rand 0.8.8",
  "reqwest",
