@@ -22,7 +22,7 @@ GET /api/health
 {
   "ok": true,
   "app": "AgentDeck",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "running": true,
   "port": 47823,
   "approvalsPending": 0,
@@ -109,7 +109,7 @@ GET /api/v1/state
     "running": true,
     "host": "127.0.0.1",
     "port": 47823,
-    "version": "0.11.1",
+    "version": "0.11.2",
     "uptimeSec": 342
   },
   "zcodePool": {
@@ -500,7 +500,7 @@ Authorization: Bearer <配对令牌>
 | `approvals[]` | 待审批的请求，风险高的在前，最多 3 条。`t` 工具（16 字内）、`p` 项目（16 字内）、`c` 命令（80 字内，压成一行）、`a` 到达时间（Unix 秒）、`r` 风险 |
 | `weather` | 可选，当前天气。没配置城市或还没有缓存到读数时整个字段不出现（不是 `null`）。`c` 城市显示名（UTF-8，24 字内）、`t` 当前气温 °C（四舍五入后的 i16）、`w` WMO 天气代码（u8） |
 
-天气来自 [Open-Meteo](https://open-meteo.com/)（先按城市名地理编码，再读当前气温和天气代码），不需要 API Key。在设置 → **外接监视屏** 的「天气城市」里填城市名（例如 `上海`）后才会显示；留空则不请求、帧里也没有 `weather` 字段。城市名只保存在本机 `settings.json` 的 `display` 配置里，不参与 GitHub 同步。读数缓存 10 分钟，之后由后台任务刷新；网络失败时最多每 2 分钟重试一次，失败期间帧里没有 `weather` 字段，但其余字段照常返回——轮询本身不做网络请求，也不会因为天气接口失败而失败。
+天气来自 [Open-Meteo](https://open-meteo.com/)（先按城市名地理编码，再读当前气温和天气代码），不需要 API Key；Open-Meteo 查不到的县/镇名会用 [Photon](https://photon.komoot.io/)（Komoot 的 OpenStreetMap 地理编码服务）再查一次坐标（例如 `武义`）。在设置 → **外接监视屏** 的「天气城市」里填城市名（例如 `上海`、`武义`）后才会显示；留空则不请求、帧里也没有 `weather` 字段。城市名只保存在本机 `settings.json` 的 `display` 配置里，不参与 GitHub 同步；查询天气时会把城市名发给这两个公共服务。读数缓存 10 分钟，之后由后台任务刷新；网络失败时最多每 2 分钟重试一次，失败期间帧里没有 `weather` 字段，但其余字段照常返回——轮询本身不做网络请求，也不会因为天气接口失败而失败。
 
 配置随每一帧下发，所以在设置页保存之后，屏幕在下一次轮询时就按新配置显示，不需要重新配对。
 

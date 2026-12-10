@@ -16,8 +16,11 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 const GEOCODE_URL: &str = "https://geocoding-api.open-meteo.com/v1/search";
+/// Open-Meteo's geocoder only indexes larger places; county and town names
+/// such as 武义 often return nothing, so a miss falls through to Photon.
+const PHOTON_URL: &str = "https://photon.komoot.io/api/";
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
-/// Identifies AgentDeck to the public API.
+/// Identifies AgentDeck to the public APIs.
 const USER_AGENT: &str = "AgentDeck-weather";
 /// A successful reading is reused for this long before a background refresh.
 const SUCCESS_TTL: Duration = Duration::from_secs(10 * 60);
@@ -121,8 +124,20 @@ async fn fetch(client: &reqwest::Client, city: &str) -> Result<DisplayWeather, S
     })
 }
 
-/// Resolve a city name to the first geocoding hit.
+/// Resolve a city name to coordinates. Open-Meteo handles cities well; when it
+/// has no hit, ask Photon (Komoot) so smaller Chinese places (county, town)
+/// still work.
 async fn geocode(client: &reqwest::Client, city: &str) -> Result<Place, String> {
+    match geocode_open_meteo(client, city).await {
+        Ok(place) => Ok(place),
+        Err(primary) => geocode_photon(client, city)
+            .await
+            .map_err(|fallback| format!("{primary}; Photon fallback failed: {fallback}")),
+    }
+}
+
+/// The Open-Meteo geocoder: good coverage for cities and global names.
+async fn geocode_open_meteo(client: &reqwest::Client, city: &str) -> Result<Place, String> {
     // Built by hand: this build of reqwest does not enable its optional `query`
     // feature, and `Url` percent-encodes the city name for us.
     let mut url = reqwest::Url::parse(GEOCODE_URL).expect("the geocoding URL is static");
@@ -147,6 +162,31 @@ async fn geocode(client: &reqwest::Client, city: &str) -> Result<Place, String> 
         .await
         .map_err(|error| format!("geocoding response is not JSON: {error}"))?;
     parse_geocode(&value).ok_or_else(|| format!("no place named {city:?}"))
+}
+
+/// Photon fallback for places Open-Meteo does not index. It is a plain HTTPS
+/// endpoint, so it works where Nominatim is blocked or too slow.
+async fn geocode_photon(client: &reqwest::Client, city: &str) -> Result<Place, String> {
+    let mut url = reqwest::Url::parse(PHOTON_URL).expect("the Photon URL is static");
+    url.query_pairs_mut()
+        .append_pair("q", city)
+        .append_pair("limit", "1");
+    let response = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| format!("Photon request failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("Photon returned {}", response.status().as_u16()));
+    }
+    let value: Value = response
+        .json()
+        .await
+        .map_err(|error| format!("Photon response is not JSON: {error}"))?;
+    parse_photon(&value).ok_or_else(|| format!("Photon has no place named {city:?}"))
 }
 
 /// Read the current temperature and weather code for a place.
@@ -199,6 +239,34 @@ pub fn parse_geocode(value: &Value) -> Option<Place> {
     if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
         return None;
     }
+    Some(Place {
+        name: util::truncate_chars(name, MAX_CITY_CHARS),
+        latitude,
+        longitude,
+    })
+}
+
+/// The first Photon hit as a place. Coordinates are `[longitude, latitude]`
+/// under `geometry`; the short label lives in `properties.name` (or `city`,
+/// `county`, `state` for features that have no name of their own).
+pub fn parse_photon(value: &Value) -> Option<Place> {
+    let feature = value.get("features")?.as_array()?.first()?;
+    let coordinates = feature.get("geometry")?.get("coordinates")?.as_array()?;
+    let longitude = coordinates.first()?.as_f64()?;
+    let latitude = coordinates.get(1)?.as_f64()?;
+    if !latitude.is_finite()
+        || !longitude.is_finite()
+        || !(-90.0..=90.0).contains(&latitude)
+        || !(-180.0..=180.0).contains(&longitude)
+    {
+        return None;
+    }
+    let properties = feature.get("properties")?;
+    let name = ["name", "city", "county", "state"]
+        .iter()
+        .filter_map(|key| properties.get(key).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|text| !text.is_empty())?;
     Some(Place {
         name: util::truncate_chars(name, MAX_CITY_CHARS),
         latitude,
@@ -305,6 +373,61 @@ mod tests {
         let place = parse_geocode(&value).unwrap();
         assert_eq!(place.name.chars().count(), MAX_CITY_CHARS);
         assert!(place.name.ends_with('…'));
+    }
+
+    #[test]
+    fn photon_fallback_reads_a_county() {
+        let value = json!({
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "properties": {
+                    "name": "武义县",
+                    "state": "浙江省",
+                    "country": "中国",
+                    "type": "county"
+                },
+                "geometry": { "type": "Point", "coordinates": [119.8, 28.9] }
+            }]
+        });
+        assert_eq!(
+            parse_photon(&value),
+            Some(Place {
+                name: "武义县".to_string(),
+                latitude: 28.9,
+                longitude: 119.8,
+            })
+        );
+        assert_eq!(parse_photon(&json!({ "features": [] })), None);
+        assert_eq!(parse_photon(&json!({})), None);
+        assert_eq!(
+            parse_photon(&json!({
+                "features": [{ "properties": { "name": "x" }, "geometry": { "coordinates": [119.8] } }]
+            })),
+            None
+        );
+        // Without a display name, fall back to the administrative fields.
+        assert_eq!(
+            parse_photon(&json!({
+                "features": [{
+                    "properties": { "county": "武义县" },
+                    "geometry": { "coordinates": [119.8, 28.9] }
+                }]
+            }))
+            .map(|place| place.name),
+            Some("武义县".to_string())
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "hits the public Open-Meteo and Nominatim APIs"]
+    async fn live_wuyi_lookup_works_end_to_end() {
+        let client = reqwest::Client::new();
+        let weather = fetch(&client, "武义")
+            .await
+            .expect("武义 should geocode via Nominatim");
+        println!("live weather: {weather:?}");
+        assert!(!weather.c.is_empty());
     }
 
     #[test]
