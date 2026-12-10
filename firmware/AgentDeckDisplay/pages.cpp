@@ -353,13 +353,55 @@ void formatCountdown(uint32_t remainingMs, char* out, size_t size) {
            static_cast<unsigned>((seconds / 60) % 60), static_cast<unsigned>(seconds % 60));
 }
 
+// A short reset time for a merged row, where two of them share one 12px line:
+// minutes under an hour, H:MM under a day, days/hours above. False when the
+// window has already reset or the feed gave no reset time.
+bool formatShortReset(int32_t remainingMs, char* out, size_t size) {
+  if (remainingMs <= 0) return false;
+  const uint32_t seconds = static_cast<uint32_t>(remainingMs) / 1000;
+  if (seconds >= 86400) {
+    // Days are enough for the weekly window; dropping the hours keeps the
+    // account name readable on the same line as both reset times.
+    snprintf(out, size, "%u天", static_cast<unsigned>(seconds / 86400));
+    return true;
+  }
+  if (seconds >= 3600) {
+    snprintf(out, size, "%u:%02u", static_cast<unsigned>(seconds / 3600),
+             static_cast<unsigned>((seconds / 60) % 60));
+    return true;
+  }
+  snprintf(out, size, "%u分", static_cast<unsigned>((seconds + 59) / 60));
+  return true;
+}
+
 // A merged quota row: the five-hour window on the left and the weekly one on
 // the right, each a small window label and a 24px share, with a 4px bar under
-// it. The colour carries how much is left in each window, so the row reads at
-// a glance. There is no countdown: the space is needed for the second window.
-void drawMergedQuota(Canvas& canvas, const deck::QuotaView& quota, int y) {
-  decktext::drawFitted(canvas, kMargin, y + 11, quota.label, 1, kContent, palette::kSoft,
+// it. The account label and both reset times share the 12px line above them.
+void drawMergedQuota(Canvas& canvas, const deck::QuotaView& quota, int y, uint32_t nowMs) {
+  char reset[44] = "";
+  char fiveReset[16] = "";
+  char weekReset[16] = "";
+  const bool hasFiveReset =
+      quota.resetsAt != 0 &&
+      formatShortReset(static_cast<int32_t>(quota.resetsAt - nowMs), fiveReset, sizeof(fiveReset));
+  const bool hasWeekReset =
+      quota.resetsAt2 != 0 &&
+      formatShortReset(static_cast<int32_t>(quota.resetsAt2 - nowMs), weekReset, sizeof(weekReset));
+  if (hasFiveReset && hasWeekReset) {
+    snprintf(reset, sizeof(reset), "5h %s · 周 %s", fiveReset, weekReset);
+  } else if (hasFiveReset) {
+    snprintf(reset, sizeof(reset), "5h %s", fiveReset);
+  } else if (hasWeekReset) {
+    snprintf(reset, sizeof(reset), "周 %s", weekReset);
+  }
+  const int resetWidth = reset[0] != '\0' ? decktext::measure(reset) : 0;
+  const int labelRoom = resetWidth > 0 ? kRight - kMargin - resetWidth - 10 : kContent;
+  decktext::drawFitted(canvas, kMargin, y + 10, quota.label, 1, labelRoom, palette::kSoft,
                        palette::kBackground);
+  if (resetWidth > 0) {
+    decktext::drawFittedRight(canvas, kRight, y + 10, reset, 1, 130, palette::kFaint,
+                              palette::kBackground);
+  }
   struct Column {
     const char* window;
     const char* value;
@@ -376,10 +418,10 @@ void drawMergedQuota(Canvas& canvas, const deck::QuotaView& quota, int y) {
       {"周", quota.value2, quota.remaining2, quota.hasBar2, 126, 102},
   };
   for (const Column& column : columns) {
-    decktext::draw(canvas, column.x, y + 30, column.window, 1, palette::kSoft,
+    decktext::draw(canvas, column.x, y + 31, column.window, 1, palette::kSoft,
                    palette::kBackground);
     const Color tone = quotaColor(column.remaining);
-    decktext::drawFittedRight(canvas, column.x + column.w, y + 33, column.value, 2, column.w,
+    decktext::drawFittedRight(canvas, column.x + column.w, y + 34, column.value, 2, column.w,
                               tone, palette::kBackground);
     if (column.hasBar) {
       bar(canvas, column.x, y + 36, column.w, column.remaining, tone, 4);
@@ -404,7 +446,7 @@ void drawBalance(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t
     // A row that carries both windows is drawn merged; the single rows below
     // keep the layout a money balance or a lone percentage has always had.
     if (quota.paired) {
-      drawMergedQuota(canvas, quota, y);
+      drawMergedQuota(canvas, quota, y, nowMs);
       continue;
     }
     // A percentage quota turns from green to red as its window empties. Money
