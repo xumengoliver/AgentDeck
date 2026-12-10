@@ -52,7 +52,10 @@ export function normalizeDisplaySettings(
   const pages = merged.pages.filter(
     (id, index) => known.has(id) && merged.pages.indexOf(id) === index
   );
-  return { ...merged, pages };
+  // A pin only means something while its page is in the rotation; a page the
+  // user turned off must not come back on the screen through `pinned`.
+  const pinned = merged.pinned && pages.includes(merged.pinned) ? merged.pinned : null;
+  return { ...merged, pages, pinned };
 }
 
 /** Add a page to the end of the rotation, or drop it. Dropping the pinned page returns to rotation. */

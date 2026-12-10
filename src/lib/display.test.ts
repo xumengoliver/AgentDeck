@@ -39,6 +39,17 @@ describe("display settings", () => {
     expect(toggleDisplayPage(pinned, "clock", false).pinned).toBe("balance");
   });
 
+  it("drops a pin whose page is not in the rotation", () => {
+    const off = normalizeDisplaySettings({
+      pages: ["overview", "tasks"],
+      pinned: "balance"
+    });
+    expect(off.pinned).toBeNull();
+    expect(
+      normalizeDisplaySettings({ pages: ["overview", "tasks"], pinned: "tasks" }).pinned
+    ).toBe("tasks");
+  });
+
   it("moves a page one slot at a time and ignores the ends of the list", () => {
     const base = normalizeDisplaySettings({ pages: ["overview", "progress", "tasks"] });
     expect(moveDisplayPage(base, "tasks", -1).pages).toEqual(["overview", "tasks", "progress"]);

@@ -531,7 +531,9 @@ function DisplayDialog({
               <span className="display-section-number">2</span>
               <div>
                 <h3 id={sectionTwoId}>显示内容</h3>
-                <p>勾选要显示的页面并调整顺序；保存后，屏幕会在下一次轮询时切换。</p>
+                <p>
+                  勾选要显示的页面并调整顺序；关闭的页面不会出现在屏幕上，也不参与轮播。保存后，屏幕会在下一次轮询时切换。
+                </p>
               </div>
             </div>
             <ul className="display-page-list">
@@ -592,12 +594,14 @@ function DisplayDialog({
                       })
                     }
                   >
-                    <option value="">自动轮播</option>
-                    {DISPLAY_PAGE_CATALOG.map((page) => (
-                      <option key={page.id} value={page.id}>
-                        固定显示：{page.label}
-                      </option>
-                    ))}
+                    <option value="">自动轮播（已选 {draft.pages.length} 页）</option>
+                    {DISPLAY_PAGE_CATALOG.filter((page) => draft.pages.includes(page.id)).map(
+                      (page) => (
+                        <option key={page.id} value={page.id}>
+                          固定显示：{page.label}
+                        </option>
+                      )
+                    )}
                   </select>
                   <ChevronDown size={13} />
                 </span>

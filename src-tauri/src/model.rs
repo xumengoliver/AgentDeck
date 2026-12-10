@@ -631,6 +631,11 @@ impl DisplaySettings {
         }
         self.interval_secs = self.interval_secs.clamp(2, 3600);
         self.pages = Self::normalize_pages(&self.pages);
+        // A pin only applies to a page that is still in the rotation; a page
+        // the user turned off must not come back through a stale pin.
+        if self.pinned.is_some_and(|page| !self.pages.contains(&page)) {
+            self.pinned = None;
+        }
         self.weather_city = util::truncate_chars(self.weather_city.trim(), MAX_WEATHER_CITY_CHARS);
         let mut seen: Vec<String> = Vec::new();
         self.devices.retain_mut(|device| {
@@ -964,6 +969,20 @@ mod tests {
         display.sanitize();
         assert_eq!(display.weather_city.chars().count(), MAX_WEATHER_CITY_CHARS);
         assert!(display.weather_city.ends_with('…'));
+    }
+
+    #[test]
+    fn a_pin_does_not_survive_its_page_being_turned_off() {
+        let mut display = DisplaySettings::default();
+        display.pages = vec![DisplayPage::Clock, DisplayPage::Tasks];
+        display.pinned = Some(DisplayPage::Balance);
+        display.sanitize();
+        assert_eq!(display.pinned, None);
+        assert_eq!(display.pages, vec![DisplayPage::Clock, DisplayPage::Tasks]);
+
+        display.pinned = Some(DisplayPage::Tasks);
+        display.sanitize();
+        assert_eq!(display.pinned, Some(DisplayPage::Tasks));
     }
 
     #[test]

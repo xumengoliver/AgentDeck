@@ -273,6 +273,16 @@ describe("Settings hardware display section", () => {
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
   });
 
+  it("does not offer a disabled page as a fixed choice", () => {
+    renderSettings();
+    const dialog = openDisplayDialog();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "显示余额页面" }));
+
+    expect(within(dialog).queryByRole("option", { name: "固定显示：余额" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "显示余额页面" }));
+    expect(within(dialog).getByRole("option", { name: "固定显示：余额" })).toBeTruthy();
+  });
+
   it("returns to rotation when the pinned page is disabled", () => {
     renderSettings();
     const dialog = openDisplayDialog();
