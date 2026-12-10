@@ -654,6 +654,45 @@ void rotationTests() {
   expect(nothing.page == 0 && nothing.chunk == 0 && nothing.chunks == 1,
          "no pages reads as the first view");
 
+  // Data changes between polls must not remap elapsed time onto other pages.
+  // Balance starts with two chunks, then grows to three while its second chunk
+  // is on screen: the next turn is the new third chunk, not the clock page.
+  deck::DeckState growing;
+  growing.rev = 11;
+  growing.intervalSecs = 5;
+  growing.pageCount = 2;
+  growing.pages[0] = deck::Page::Balance;
+  growing.pages[1] = deck::Page::Clock;
+  growing.quotaCount = 4;  // 2 chunks
+  deck::Rotation grower;
+  expect(grower.view(growing, 5000000).page == 0, "rotation starts on the balance page");
+  expect(grower.view(growing, 5000000 + 5000).chunk == 1,
+         "the balance page reaches its second chunk");
+  growing.quotaCount = 7;  // 3 chunks, same layout revision
+  const deck::Rotation::View taller = grower.view(growing, 5000000 + 10000);
+  expect(taller.page == 0 && taller.chunk == 2 && taller.chunks == 3,
+         "growing the list continues to its new chunk instead of repeating a page");
+  const deck::Rotation::View afterTall = grower.view(growing, 5000000 + 15000);
+  expect(afterTall.page == 1, "the clock follows the last chunk");
+
+  // The reverse: while the third chunk is showing, the list shrinks to two.
+  // Do not show the balance page's first chunk again; move on to the clock.
+  deck::DeckState shrinking;
+  shrinking.rev = 12;
+  shrinking.intervalSecs = 5;
+  shrinking.pageCount = 2;
+  shrinking.pages[0] = deck::Page::Balance;
+  shrinking.pages[1] = deck::Page::Clock;
+  shrinking.quotaCount = 7;  // 3 chunks
+  deck::Rotation shrinker;
+  expect(shrinker.view(shrinking, 6000000).chunk == 0, "the shrinking test starts on chunk 0");
+  expect(shrinker.view(shrinking, 6000000 + 5000).chunk == 1, "the second chunk shows");
+  expect(shrinker.view(shrinking, 6000000 + 10000).chunk == 2, "the third chunk shows");
+  shrinking.quotaCount = 4;  // 2 chunks
+  const deck::Rotation::View afterShrink = shrinker.view(shrinking, 6000000 + 10000);
+  expect(afterShrink.page == 1,
+         "a disappeared chunk moves to the next page instead of repeating the balance page");
+
   // The millisecond counter wraps every 49.7 days, in the middle of a dwell.
   state.pageCount = 3;
   state.rev = 7;

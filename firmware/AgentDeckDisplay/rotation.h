@@ -41,13 +41,19 @@ class Rotation {
   // What to show at `nowMs`, in milliseconds. The schedule is the pages in
   // order, each repeated as often as it has chunks; a pinned page takes the
   // whole schedule as its own chunks. A frame with a new layout starts again
-  // from the first view.
+  // from the first view. The cursor moves one turn at a time, so a list that
+  // grows or shrinks between polls cannot remap elapsed time onto other pages.
   View view(const DeckState& state, uint32_t nowMs);
 
  private:
   uint32_t rev_ = 0;
-  // When the schedule on screen took over.
+  // When the current turn took over.
   uint32_t since_ = 0;
+  // The page and chunk on screen. This is a cursor, not an index derived from
+  // elapsed time: data changes alter the number of turns and must not make a
+  // previous page appear again.
+  uint8_t page_ = 0;
+  uint8_t chunk_ = 0;
   bool started_ = false;
 };
 

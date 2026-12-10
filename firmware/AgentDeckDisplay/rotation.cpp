@@ -2,19 +2,6 @@
 
 namespace deck {
 
-namespace {
-
-// Index of the turn showing at `nowMs`, counted from `since`. Unsigned
-// arithmetic, so the millisecond counter can wrap without notice.
-uint8_t turn(const uint32_t since, uint16_t turns, uint16_t intervalSecs, uint32_t nowMs) {
-  // The parser keeps the interval in 2..3600; a state built by hand may not.
-  const uint32_t seconds = intervalSecs != 0 ? intervalSecs : 5;
-  const uint32_t dwell = seconds * 1000;
-  return static_cast<uint8_t>(((nowMs - since) / dwell) % turns);
-}
-
-}  // namespace
-
 uint8_t chunkCount(const DeckState& state, Page page) {
   uint16_t items = 0;
   uint8_t perPage = 1;
@@ -66,51 +53,101 @@ uint8_t visiblePages(const DeckState& state, uint8_t* out, uint8_t max) {
   return count;
 }
 
+namespace {
+
+bool listed(const uint8_t* pages, uint8_t count, uint8_t page) {
+  for (uint8_t i = 0; i < count; ++i) {
+    if (pages[i] == page) return true;
+  }
+  return false;
+}
+
+uint8_t nextListed(const uint8_t* pages, uint8_t count, uint8_t page) {
+  for (uint8_t i = 0; i < count; ++i) {
+    if (pages[i] == page) return pages[(i + 1) % count];
+  }
+  return pages[0];
+}
+
+}  // namespace
+
 Rotation::View Rotation::view(const DeckState& state, uint32_t nowMs) {
   View view;
+  uint8_t visible[kMaxPages];
+  const uint8_t visibleCount = visiblePages(state, visible, kMaxPages);
+  if (visibleCount == 0) return view;
+
+  // A pinned page takes the whole schedule as its own chunks. If the filter
+  // removed an empty pinned page, fall back to the normal rotation.
+  const bool pinnedMode =
+      state.pinned >= 0 && state.pinned < state.pageCount &&
+      (!state.skipEmpty || !pageEmpty(state, state.pages[state.pinned]));
+
   if (!started_ || state.rev != rev_) {
     // The first call and every new layout start on the first view, without
     // skipping ahead by the time that already went by.
     started_ = true;
     rev_ = state.rev;
     since_ = nowMs;
-  }
-
-  uint8_t visible[kMaxPages];
-  const uint8_t visibleCount = visiblePages(state, visible, kMaxPages);
-
-  // The parser puts a pinned page into the rotation, at the end if need be; it
-  // alone makes up the schedule and turns through its own chunks. If the filter
-  // removed an empty pinned page, fall through to the rotation instead.
-  if (state.pinned >= 0 && state.pinned < state.pageCount &&
-      (!state.skipEmpty || !pageEmpty(state, state.pages[state.pinned]))) {
-    view.page = static_cast<uint8_t>(state.pinned);
-    view.chunks = chunkCount(state, state.pages[view.page]);
-    view.chunk = turn(since_, view.chunks, state.intervalSecs, nowMs);
-    return view;
-  }
-  if (visibleCount == 0) return view;
-
-  // Flatten the schedule: each visible page contributes as many turns as it
-  // has chunks, in page order.
-  uint16_t total = 0;
-  for (uint8_t i = 0; i < visibleCount; ++i) {
-    total = static_cast<uint16_t>(total + chunkCount(state, state.pages[visible[i]]));
-  }
-  const uint8_t step = turn(since_, total, state.intervalSecs, nowMs);
-  uint16_t start = 0;
-  for (uint8_t i = 0; i < visibleCount; ++i) {
-    const uint8_t page = visible[i];
-    const uint8_t chunks = chunkCount(state, state.pages[page]);
-    if (step < start + chunks) {
-      view.page = page;
-      view.chunks = chunks;
-      view.chunk = static_cast<uint8_t>(step - start);
-      return view;
+    page_ = pinnedMode ? static_cast<uint8_t>(state.pinned) : visible[0];
+    chunk_ = 0;
+  } else if (pinnedMode) {
+    if (page_ != state.pinned) {
+      // Pinning changed: start at its first chunk and give it a full dwell.
+      page_ = static_cast<uint8_t>(state.pinned);
+      chunk_ = 0;
+      since_ = nowMs;
     }
-    start = static_cast<uint16_t>(start + chunks);
+  } else if (!listed(visible, visibleCount, page_)) {
+    // The page was turned off, or the empty-page filter removed it. Move to
+    // the first visible page instead of leaving a stale page on screen.
+    page_ = visible[0];
+    chunk_ = 0;
+    since_ = nowMs;
   }
-  return view;  // every step lands in the loop above
+
+  const uint32_t seconds = state.intervalSecs != 0 ? state.intervalSecs : 5;
+  const uint32_t dwell = seconds * 1000;
+  uint32_t steps = (nowMs - since_) / dwell;
+  if (steps > 0) {
+    uint16_t total = 0;
+    if (pinnedMode) {
+      total = chunkCount(state, state.pages[page_]);
+    } else {
+      for (uint8_t i = 0; i < visibleCount; ++i) {
+        total = static_cast<uint16_t>(total + chunkCount(state, state.pages[visible[i]]));
+      }
+    }
+    since_ += steps * dwell;
+    uint32_t turns = total > 0 ? steps % total : 0;
+    while (turns-- > 0) {
+      const uint8_t chunks = chunkCount(state, state.pages[page_]);
+      if (chunk_ + 1 < chunks) {
+        ++chunk_;
+      } else {
+        chunk_ = 0;
+        if (!pinnedMode) page_ = nextListed(visible, visibleCount, page_);
+      }
+    }
+  }
+
+  // Data can shrink between polls. If the chunk on screen no longer exists,
+  // move on to the next page instead of showing the first chunk of the same
+  // page again; a pinned page has nowhere else to go, so it clamps.
+  const uint8_t chunks = chunkCount(state, state.pages[page_]);
+  if (chunk_ >= chunks) {
+    if (pinnedMode) {
+      chunk_ = static_cast<uint8_t>(chunks - 1);
+    } else {
+      page_ = nextListed(visible, visibleCount, page_);
+      chunk_ = 0;
+      since_ = nowMs;
+    }
+  }
+  view.page = page_;
+  view.chunk = chunk_;
+  view.chunks = chunkCount(state, state.pages[page_]);
+  return view;
 }
 
 }  // namespace deck
