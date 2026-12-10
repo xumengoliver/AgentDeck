@@ -24,6 +24,9 @@ pub struct AppCtx {
     pub snapshot_reads: AtomicU64,
     pub http: reqwest::Client,
     pub sync: Mutex<crate::sync::SyncManager>,
+    /// Weather cache for the display feed. Runtime only, so snapshots and sync
+    /// never carry the last reading.
+    pub weather: Mutex<crate::weather::Cache>,
     /// Wakes the display listener whenever its settings may have changed.
     pub display_reload: tokio::sync::watch::Sender<()>,
 }
@@ -72,6 +75,7 @@ impl AppCtx {
             snapshot_reads: AtomicU64::new(0),
             http: http.clone(),
             sync: Mutex::new(crate::sync::SyncManager::load(app_home_for_sync, http)),
+            weather: Mutex::new(crate::weather::Cache::default()),
             display_reload: tokio::sync::watch::channel(()).0,
         }
     }

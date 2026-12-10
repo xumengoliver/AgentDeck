@@ -5750,6 +5750,46 @@ kbd {
   flex: 0 0 auto;
 }
 
+/* City name for the clock page: fixed width like the port field, but the text
+   can be long, so the input ellipsizes instead of pushing the row wider. */
+.display-advanced-row .display-city-input {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  width: 196px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.display-city-input:focus-within {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px rgba(200, 245, 106, 0.05);
+}
+
+.display-city-input input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.display-city-input input::placeholder {
+  color: var(--faint);
+}
+
+.display-city-input input:disabled {
+  color: var(--faint);
+}
+
 .display-advanced-row > .display-address-empty {
   flex: 0 0 auto;
   margin-left: auto;
@@ -5865,6 +5905,10 @@ kbd {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
+  }
+
+  .display-advanced-row .display-city-input {
+    width: 100%;
   }
 
   .display-endpoint {

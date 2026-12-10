@@ -13,6 +13,7 @@ mod scanner;
 mod state;
 mod sync;
 mod util;
+mod weather;
 mod windows;
 mod zcode_pool;
 

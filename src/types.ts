@@ -181,6 +181,8 @@ export interface DisplaySettings {
   intervalSecs: number;
   /** Show only this page instead of rotating. */
   pinned: DisplayPage | null;
+  /** City shown on the clock page together with the weather; empty string = no weather. */
+  weatherCity: string;
 }
 
 /** Runtime state of the LAN status feed, reported next to the settings. */

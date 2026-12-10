@@ -61,7 +61,7 @@ function displayRotationSummary(display: DisplaySettings, pairedScreens: number)
   if (display.pinned) {
     return `已配对 ${pairedScreens} 块屏幕 · ${pages} · 固定显示${pinned ? `：${pinned.label}` : ""}`;
   }
-  return `已配对 ${pairedScreens} 块屏幕 · ${pages} · 每 ${display.intervalSecs} 秒切换`;
+  return `已配对 ${pairedScreens} 块屏幕 · ${pages} · 每 ${display.intervalSecs} 秒翻一屏`;
 }
 
 interface DisplaySettingsSectionProps {
@@ -604,10 +604,10 @@ function DisplayDialog({
               </label>
               {draft.pinned === null && (
                 <label>
-                  <span>每页停留</span>
+                  <span>每屏停留</span>
                   <span className="select-wrap">
                     <select
-                      aria-label="每页停留时间"
+                      aria-label="每屏停留时间"
                       value={draft.intervalSecs}
                       disabled={readOnly || saving}
                       title={readOnlyTitle}
@@ -687,6 +687,35 @@ function DisplayDialog({
                       title={readOnlyTitle}
                       onChange={(checked) => setDraft({ ...draft, autoPair: checked })}
                     />
+                  </div>
+                  <div className="display-advanced-row">
+                    <div className="display-advanced-copy">
+                      <strong>天气城市</strong>
+                      <p>
+                        屏幕的时钟页会显示城市、天气和气温；天气来自 open-meteo.com，只发送城市名，大约每
+                        10 分钟更新一次。
+                      </p>
+                    </div>
+                    <div className="display-city-input">
+                      <input
+                        type="text"
+                        aria-label="天气城市"
+                        placeholder="例如：上海，留空不显示"
+                        value={draft.weatherCity}
+                        disabled={readOnly || saving}
+                        title={readOnlyTitle}
+                        onChange={(event) =>
+                          setDraft({ ...draft, weatherCity: event.target.value })
+                        }
+                        onBlur={() =>
+                          setDraft((current) =>
+                            current.weatherCity === current.weatherCity.trim()
+                              ? current
+                              : { ...current, weatherCity: current.weatherCity.trim() }
+                          )
+                        }
+                      />
+                    </div>
                   </div>
                   <div className="display-advanced-row">
                     <div className="display-advanced-copy">

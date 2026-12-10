@@ -753,7 +753,8 @@ export const demoSnapshot: DashboardSnapshot = {
       autoPair: false,
       pages: ["overview", "progress", "balance", "tasks", "approvals", "clock"],
       intervalSecs: 5,
-      pinned: null
+      pinned: null,
+      weatherCity: ""
     }
   },
   displayStatus: {

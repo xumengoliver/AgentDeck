@@ -94,7 +94,7 @@ describe("Settings hardware display section", () => {
     expect(card).toBeTruthy();
     expect(within(card).getByRole("heading", { name: "外接监视屏" })).toBeTruthy();
     expect(within(card).getByText("状态推送未启用")).toBeTruthy();
-    expect(within(card).getByText("已配对 0 块屏幕 · 6 个页面 · 每 5 秒切换")).toBeTruthy();
+    expect(within(card).getByText("已配对 0 块屏幕 · 6 个页面 · 每 5 秒翻一屏")).toBeTruthy();
     expect(within(card).getByRole("button", { name: "配置监视屏" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -165,6 +165,52 @@ describe("Settings hardware display section", () => {
     expect(onSave.mock.calls[0][0].display?.port).toBe(47830);
   });
 
+  it("saves the weather city from the advanced section, trimmed on blur", async () => {
+    const { onSave } = renderSettings({
+      settings: {
+        ...demoSnapshot.settings,
+        display: { ...demoSnapshot.settings.display!, enabled: true }
+      }
+    });
+    const dialog = openDisplayDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "展开" }));
+
+    // The field lives in the 高级 section and starts empty in the demo settings.
+    const advanced = within(dialog).getByRole("region", { name: "高级" });
+    const cityInput = within(advanced).getByRole("textbox", {
+      name: "天气城市"
+    }) as HTMLInputElement;
+    expect(cityInput.value).toBe("");
+    expect(cityInput.placeholder).toBe("例如：上海，留空不显示");
+
+    fireEvent.change(cityInput, { target: { value: "  上海 " } });
+    // Spaces are only trimmed when the field loses focus, never while typing.
+    fireEvent.focusOut(cityInput);
+    expect(cityInput.value).toBe("上海");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存并关闭" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].display?.weatherCity).toBe("上海");
+  });
+
+  it("disables the weather city field in read-only mode", () => {
+    renderSettings({
+      settings: {
+        ...demoSnapshot.settings,
+        readOnly: true,
+        display: { ...demoSnapshot.settings.display!, enabled: true }
+      }
+    });
+    const dialog = openDisplayDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "展开" }));
+
+    const cityInput = within(dialog).getByRole("textbox", {
+      name: "天气城市"
+    }) as HTMLInputElement;
+    expect(cityInput.disabled).toBe(true);
+    expect(cityInput.getAttribute("title")).toBe("只读模式下不能修改监视屏设置");
+  });
+
   it("reorders the rotation and saves the new page order", async () => {
     const { onSave } = renderSettings();
     const dialog = openDisplayDialog();
@@ -233,11 +279,11 @@ describe("Settings hardware display section", () => {
 
     fireEvent.click(within(dialog).getByRole("switch", { name: "显示时钟页面" }));
     fireEvent.change(within(dialog).getByLabelText("显示方式"), { target: { value: "balance" } });
-    expect(within(dialog).queryByLabelText("每页停留时间")).toBeNull();
+    expect(within(dialog).queryByLabelText("每屏停留时间")).toBeNull();
 
     fireEvent.click(within(dialog).getByRole("switch", { name: "显示余额页面" }));
     expect((within(dialog).getByLabelText("显示方式") as HTMLSelectElement).value).toBe("");
-    expect(within(dialog).getByLabelText("每页停留时间")).toBeTruthy();
+    expect(within(dialog).getByLabelText("每屏停留时间")).toBeTruthy();
   });
 
   it("keeps the card and dialog usable when the gateway sends no display settings", async () => {

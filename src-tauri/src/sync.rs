@@ -606,7 +606,8 @@ fn random_bytes(len: usize) -> Vec<u8> {
 
 fn collect_payload(app_home: &Path) -> Result<String, String> {
     let mut settings = read_json_value(&app_home.join("settings.json"));
-    // The display token pairs devices on this machine's LAN; it stays local.
+    // The display token pairs devices on this machine's LAN and the weather city
+    // is a local choice; the whole display section stays local.
     if let Some(object) = settings.as_object_mut() {
         object.remove("display");
     }

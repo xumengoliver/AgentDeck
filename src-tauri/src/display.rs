@@ -7,6 +7,7 @@
 use crate::model::*;
 use crate::state::{AppState, SharedState};
 use crate::util;
+use crate::weather;
 use axum::extract::State as AxumState;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -72,12 +73,27 @@ pub struct DisplayState {
     pub quota: Vec<DisplayQuota>,
     /// Pending approvals, riskiest first.
     pub approvals: Vec<DisplayApproval>,
+    /// Current weather, once the configured city has a cached reading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather: Option<DisplayWeather>,
+}
+
+/// The weather row a display can draw. Single-letter keys keep the frame small;
+/// the whole object is omitted while nothing is known.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DisplayWeather {
+    /// City display name, UTF-8, at most 24 characters.
+    pub c: String,
+    /// Current temperature in °C, rounded to `i16`.
+    pub t: i16,
+    /// WMO weather code.
+    pub w: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DisplayConfig {
     pub pages: Vec<DisplayPage>,
-    /// Seconds each page stays on screen.
+    /// Seconds each screenful stays on screen (a paged list has several).
     pub interval: u32,
     /// Show only this page instead of rotating through `pages`.
     pub pinned: Option<DisplayPage>,
@@ -160,30 +176,38 @@ impl Feed for SharedFeed {
         peer: Option<IpAddr>,
     ) -> BoxFuture<'a, Option<DisplayState>> {
         Box::pin(async move {
-            let mut inner = self.0.inner.lock().await;
-            let Some(token) = token else { return None };
-            if !inner.settings.display.enabled {
-                return None;
-            }
-            let now = Utc::now();
-            let device = inner
-                .settings
-                .display
-                .devices
-                .iter_mut()
-                .find(|device| token_matches(&device.token, token));
-            let Some(device) = device else { return None };
-            // Record which screen polled and from where, so the settings page
-            // can list the paired screens and their last contact.
-            device.last_poll_at = Some(now);
-            if let Some(peer) = peer {
-                device.ip = peer.to_string();
-            }
-            // Polls piggyback on the scanner's own emits instead of pushing a
-            // snapshot per request; the "last poll" the UI shows is at most
-            // one scan old.
-            inner.display_last_poll = Some(util::iso_now());
-            Some(build_state(&inner, now))
+            let (mut state, city) = {
+                let mut inner = self.0.inner.lock().await;
+                let Some(token) = token else { return None };
+                if !inner.settings.display.enabled {
+                    return None;
+                }
+                let now = Utc::now();
+                let device = inner
+                    .settings
+                    .display
+                    .devices
+                    .iter_mut()
+                    .find(|device| token_matches(&device.token, token));
+                let Some(device) = device else { return None };
+                // Record which screen polled and from where, so the settings page
+                // can list the paired screens and their last contact.
+                device.last_poll_at = Some(now);
+                if let Some(peer) = peer {
+                    device.ip = peer.to_string();
+                }
+                // Polls piggyback on the scanner's own emits instead of pushing a
+                // snapshot per request; the "last poll" the UI shows is at most
+                // one scan old.
+                inner.display_last_poll = Some(util::iso_now());
+                let city = inner.settings.display.weather_city.clone();
+                (build_state(&inner, now), city)
+            };
+            // The app state lock is released before the weather cache is read:
+            // a poll must never wait on the network, and other commands must not
+            // queue behind this one while a refresh is pending.
+            state.weather = weather::current(&self.0, &city).await;
+            Some(state)
         })
     }
 }
@@ -532,6 +556,9 @@ pub fn build_state(inner: &AppState, now: DateTime<Utc>) -> DisplayState {
         agents: unfinished_agents(&inner.agents),
         quota: quota_items(inner, now.timestamp_millis()),
         approvals: pending_approvals(inner),
+        // Only the live feed attaches a reading; a projected state never blocks
+        // on the weather cache.
+        weather: None,
     }
 }
 
@@ -1126,6 +1153,7 @@ mod tests {
                     agents: Vec::new(),
                     quota: Vec::new(),
                     approvals: Vec::new(),
+                    weather: None,
                 })
             })
         }
@@ -1240,6 +1268,39 @@ mod tests {
     }
 
     #[test]
+    fn weather_is_omitted_until_a_reading_is_attached() {
+        let base = DisplayState {
+            rev: 0,
+            now: 1_700_000_000,
+            tz: 480,
+            cfg: DisplayConfig {
+                pages: vec![DisplayPage::Clock],
+                interval: 2,
+                pinned: None,
+            },
+            summary: DisplaySummary::default(),
+            agents: Vec::new(),
+            quota: Vec::new(),
+            approvals: Vec::new(),
+            weather: None,
+        };
+        let json = serde_json::to_value(&base).unwrap();
+        assert!(json.get("weather").is_none(), "{json}");
+
+        let mut live = base.clone();
+        live.weather = Some(DisplayWeather {
+            c: "上海".to_string(),
+            t: 24,
+            w: 3,
+        });
+        let json = serde_json::to_value(&live).unwrap();
+        assert_eq!(
+            json["weather"],
+            serde_json::json!({ "c": "上海", "t": 24, "w": 3 })
+        );
+    }
+
+    #[test]
     fn payload_merges_balances_and_shared_subscription_quotas() {
         let temp = temp_app_home("payload");
         let mut state = AppState::new(util::home_dir(), temp.clone());
@@ -1341,6 +1402,8 @@ mod tests {
         }];
 
         let payload = build_state(&state, Utc::now());
+        // Weather is attached by the live feed only, never by a projection.
+        assert!(payload.weather.is_none());
 
         // Urgent rows first: the exhausted weekly window, then the low balance.
         let labels: Vec<&str> = payload.quota.iter().map(|item| item.l.as_str()).collect();

@@ -1,3 +1,4 @@
+use crate::util;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -519,6 +520,10 @@ impl DisplayPage {
 
 pub const DISPLAY_DEFAULT_PORT: u16 = 47824;
 
+/// Longest weather city a settings file or client may keep. The screen only
+/// draws the first 24 characters of the name returned by geocoding.
+const MAX_WEATHER_CITY_CHARS: usize = 40;
+
 /// One hardware screen paired with this copy of AgentDeck.
 ///
 /// Every screen gets its own bearer token: revoking one screen then leaves the
@@ -580,10 +585,14 @@ pub struct DisplaySettings {
     pub token: String,
     /// Pages in rotation order.
     pub pages: Vec<DisplayPage>,
-    /// Seconds each page stays on screen.
+    /// Seconds each screenful stays on screen (a paged list has several).
     pub interval_secs: u32,
     /// Show only this page instead of rotating through `pages`.
     pub pinned: Option<DisplayPage>,
+    /// City the display shows weather for. Empty means no weather row. This
+    /// stays local: the whole `display` section is excluded from GitHub sync.
+    #[serde(default)]
+    pub weather_city: String,
 }
 
 impl Default for DisplaySettings {
@@ -597,6 +606,7 @@ impl Default for DisplaySettings {
             pages: DisplayPage::ALL.to_vec(),
             interval_secs: 5,
             pinned: None,
+            weather_city: String::new(),
         }
     }
 }
@@ -621,6 +631,7 @@ impl DisplaySettings {
         }
         self.interval_secs = self.interval_secs.clamp(2, 3600);
         self.pages = Self::normalize_pages(&self.pages);
+        self.weather_city = util::truncate_chars(self.weather_city.trim(), MAX_WEATHER_CITY_CHARS);
         let mut seen: Vec<String> = Vec::new();
         self.devices.retain_mut(|device| {
             device.token = device.token.trim().to_string();
@@ -936,6 +947,36 @@ mod tests {
             display.pages,
             vec![DisplayPage::Balance, DisplayPage::Tasks]
         );
+    }
+
+    #[test]
+    fn sanitize_trims_and_caps_the_weather_city() {
+        let mut display = DisplaySettings {
+            weather_city: "  上海  ".to_string(),
+            ..DisplaySettings::default()
+        };
+        display.sanitize();
+        assert_eq!(display.weather_city, "上海");
+
+        // A pasted long name is capped; geocoding later ellipsizes it to the
+        // 24 characters a screen can draw.
+        display.weather_city = format!("  {}  ", "市".repeat(60));
+        display.sanitize();
+        assert_eq!(display.weather_city.chars().count(), MAX_WEATHER_CITY_CHARS);
+        assert!(display.weather_city.ends_with('…'));
+    }
+
+    #[test]
+    fn display_settings_without_a_weather_city_load_empty() {
+        let json = serde_json::json!({
+            "enabled": true,
+            "port": DISPLAY_DEFAULT_PORT,
+            "pages": ["clock"],
+            "intervalSecs": 5,
+            "pinned": null,
+        });
+        let display: DisplaySettings = serde_json::from_value(json).unwrap();
+        assert!(display.weather_city.is_empty());
     }
 
     #[test]
