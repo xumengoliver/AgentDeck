@@ -26,7 +26,7 @@ from pathlib import Path
 
 SIDE = 240
 PAGES = ["overview", "progress", "balance", "tasks", "approvals", "clock"]
-EXTRAS = ["stale", "pinned", "joining", "waiting", "setup", "choose", "unreachable",
+EXTRAS = ["stale", "pinned", "paged", "joining", "waiting", "setup", "choose", "unreachable",
           "unauthorized", "no_pages", "wifi_lost", "saved"]
 
 

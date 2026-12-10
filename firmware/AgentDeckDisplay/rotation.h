@@ -1,5 +1,5 @@
-// Which page the screen shows as frames arrive and time passes. Pure C++
-// with no clock of its own, so the host harness can drive it.
+// Which page and chunk the screen shows as frames arrive and time passes.
+// Pure C++ with no clock of its own, so the host harness can drive it.
 #pragma once
 
 #include <stdint.h>
@@ -8,17 +8,36 @@
 
 namespace deck {
 
+// How many items a list page shows at once. Longer lists are shown in chunks
+// of this size, each taking its own turn of the rotation.
+constexpr uint8_t kListRows = 3;
+constexpr uint8_t kApprovalCards = 2;
+
+// Turns a page needs to show all of its items, at least one even when it has
+// none: a chunk is a screenful, and an empty page still needs its turn.
+uint8_t chunkCount(const DeckState& state, Page page);
+
 class Rotation {
  public:
-  // Index into `state.pages` of the page to show at `nowMs`, in
-  // milliseconds. A frame with a new layout starts again from the first page.
-  uint8_t page(const DeckState& state, uint32_t nowMs);
+  struct View {
+    // Index into `state.pages` of the page to show.
+    uint8_t page = 0;
+    // Which screenful of that page: 0 for its first rows or cards.
+    uint8_t chunk = 0;
+    // How many screenfuls the page has; 1 for pages that never page.
+    uint8_t chunks = 1;
+  };
+
+  // What to show at `nowMs`, in milliseconds. The schedule is the pages in
+  // order, each repeated as often as it has chunks; a pinned page takes the
+  // whole schedule as its own chunks. A frame with a new layout starts again
+  // from the first view.
+  View view(const DeckState& state, uint32_t nowMs);
 
  private:
   uint32_t rev_ = 0;
-  // When the page on screen took over.
+  // When the schedule on screen took over.
   uint32_t since_ = 0;
-  uint8_t index_ = 0;
   bool started_ = false;
 };
 

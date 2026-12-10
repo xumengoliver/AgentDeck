@@ -9,22 +9,25 @@
 
 namespace pages {
 
-// A quiet, high-contrast palette: near-black background, one surface tone and
-// a three-step text ramp. The status hues are only where they mean something:
-// a 3px bar, a number or a status word. There is no second accent colour.
+// A quiet, high-contrast palette: black background, outlined cards instead of a
+// lifted surface, and a bright text ramp, so small 12px labels stay readable on
+// the panel's dim gamma. The status hues are only where they mean something: a
+// 3px bar, a number or a status word. There is no second accent colour.
 namespace palette {
-constexpr deck::Color kBackground = deck::rgb(5, 7, 10);
-constexpr deck::Color kSurface = deck::rgb(13, 20, 29);
-constexpr deck::Color kBorder = deck::rgb(30, 41, 56);
-constexpr deck::Color kTrack = deck::rgb(24, 33, 45);
-constexpr deck::Color kText = deck::rgb(238, 243, 249);
-constexpr deck::Color kSoft = deck::rgb(159, 176, 195);
-constexpr deck::Color kFaint = deck::rgb(107, 124, 144);
-constexpr deck::Color kAccent = deck::rgb(190, 242, 100);
-constexpr deck::Color kWorking = deck::rgb(74, 222, 128);
-constexpr deck::Color kApproval = deck::rgb(251, 191, 36);
-constexpr deck::Color kWaiting = deck::rgb(96, 165, 250);
-constexpr deck::Color kError = deck::rgb(251, 113, 133);
+constexpr deck::Color kBackground = deck::rgb(0, 0, 0);
+// Cells and cards are outlined, not filled: on the panel any lift above the
+// background reads as a light grey, which un-does the high-contrast look.
+constexpr deck::Color kSurface = deck::rgb(0, 0, 0);
+constexpr deck::Color kBorder = deck::rgb(64, 70, 80);
+constexpr deck::Color kTrack = deck::rgb(48, 52, 60);
+constexpr deck::Color kText = deck::rgb(255, 255, 255);
+constexpr deck::Color kSoft = deck::rgb(214, 220, 228);
+constexpr deck::Color kFaint = deck::rgb(166, 173, 184);
+constexpr deck::Color kAccent = deck::rgb(226, 255, 138);
+constexpr deck::Color kWorking = deck::rgb(125, 240, 163);
+constexpr deck::Color kApproval = deck::rgb(255, 209, 102);
+constexpr deck::Color kWaiting = deck::rgb(143, 211, 255);
+constexpr deck::Color kError = deck::rgb(255, 143, 163);
 constexpr deck::Color kPaused = kSoft;
 }  // namespace palette
 
@@ -41,12 +44,14 @@ struct Clock {
 
 Clock clockFromEpoch(uint32_t localSeconds);
 
-// Draw a full frame of `page`. `utcSeconds` is the server clock now, so
+// Draw a full frame of `page` and `chunk`, the screenful the rotation picked
+// for a list longer than one chunk. `utcSeconds` is the server clock now, so
 // countdowns and ages keep running between polls; `staleSeconds` is how long
 // ago the feed last answered, 0 while the data is current. The layout is
-// static: the caller repaints when the data, the page or the minute changes.
+// static: the caller repaints when the data, the page, the chunk or the
+// minute changes.
 void drawFrame(deck::Canvas& canvas, const deck::DeckState& state, deck::Page page,
-               uint32_t utcSeconds, uint32_t staleSeconds);
+               uint8_t chunk, uint32_t utcSeconds, uint32_t staleSeconds);
 
 // A centered 24px title with up to four quiet 12px lines under it. The address
 // the user has to open (or the last line when there is none) is drawn in

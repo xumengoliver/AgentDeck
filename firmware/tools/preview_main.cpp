@@ -179,6 +179,12 @@ deck::DeckState sampleState() {
           "删除临时目录并更新 TwelveFactor 风格的配置文件");
   state.approvals[1].createdAt = state.serverTime - 5 * 3600 - 1200;
   state.approvals[1].risk = 1;
+
+  // The optional forecast the clock page shows under the date.
+  state.weather.valid = true;
+  setText(state.weather.city, sizeof(state.weather.city), "上海");
+  state.weather.tempC = 24;
+  state.weather.code = 3;
   return state;
 }
 
@@ -238,6 +244,7 @@ const char* kFeed =
     "\"level\":2},{\"l\":\"DeepSeek · 主账号\",\"v\":\"¥12.50\",\"u\":null,\"r\":null,\"level\":0}],"
     "\"approvals\":[{\"t\":\"Bash\",\"p\":\"docs-site\","
     "\"c\":\"rm -rf .next/cache && pnpm build\",\"a\":1795407820,\"r\":\"high\"}],"
+    "\"weather\":{\"c\":\"上海\",\"t\":24,\"w\":3},"
     "\"future\":{\"nested\":[1,{\"deep\":[true,false,null]},\"\\uD83D\\uDE00\"]}}";
 
 void feedTests() {
@@ -278,6 +285,10 @@ void feedTests() {
   expect(state.approvalCount == 1 && state.approvals[0].risk == 2 &&
              state.approvals[0].createdAt == 1795407820 && strcmp(state.approvals[0].tool, "Bash") == 0,
          "approvals");
+
+  expect(state.weather.valid && strcmp(state.weather.city, "上海") == 0 &&
+             state.weather.tempC == 24 && state.weather.code == 3,
+         "weather");
 
   // Feeds that must be refused, leaving the state as it was.
   const char* refused[] = {
@@ -347,6 +358,52 @@ void feedTests() {
   const char* const unpinned = "{\"cfg\":{\"pages\":[\"tasks\"],\"pinned\":null},\"summary\":{}}";
   expect(deck::parseFeed(unpinned, strlen(unpinned), &state), "a null pinned page parses");
   expect(state.pageCount == 1 && state.pinned == -1, "a null pinned page pins nothing");
+
+  // Weather is optional and can never take the frame down with it: absent,
+  // null, a value of the wrong kind, or wrong kinds inside the block all leave
+  // the clock without weather.
+  expect(deck::parseFeed(empty, strlen(empty), &state), "a feed without weather parses");
+  expect(!state.weather.valid && state.weather.city[0] == '\0',
+         "a feed without weather has no weather");
+  const char* const nullWeather = "{\"cfg\":{},\"summary\":{},\"weather\":null}";
+  expect(deck::parseFeed(nullWeather, strlen(nullWeather), &state), "a null weather block parses");
+  expect(!state.weather.valid, "a null weather block has no weather");
+  const char* const wrongWeather = "{\"cfg\":{},\"summary\":{},\"weather\":\"rain\"}";
+  expect(deck::parseFeed(wrongWeather, strlen(wrongWeather), &state),
+         "a weather block of the wrong kind parses");
+  expect(!state.weather.valid, "a weather block of the wrong kind has no weather");
+  const char* const badFields =
+      "{\"cfg\":{},\"summary\":{},\"weather\":{\"c\":123,\"t\":\"hot\",\"w\":null}}";
+  expect(deck::parseFeed(badFields, strlen(badFields), &state),
+         "weather fields of the wrong kind parse");
+  expect(!state.weather.valid && state.weather.city[0] == '\0',
+         "weather fields of the wrong kind have no weather");
+
+  // Weather settles at its limits: the temperature is clamped, the city is cut
+  // between characters, the code settles at the byte's end.
+  std::string longCity;
+  for (int i = 0; i < 12; ++i) longCity += "沪";
+  const std::string outOfRange = "{\"cfg\":{},\"summary\":{},\"weather\":{\"c\":\"" + longCity +
+                                 "\",\"t\":-150,\"w\":300}}";
+  expect(deck::parseFeed(outOfRange.c_str(), outOfRange.size(), &state),
+         "an out-of-range forecast parses");
+  expect(state.weather.valid && state.weather.tempC == -99 && state.weather.code == 255,
+         "the forecast settles at its ends");
+  expect(strlen(state.weather.city) == 27, "a long city is cut after nine whole characters");
+
+  // Both the city and the temperature are needed for a line; the condition
+  // code alone can be left out.
+  const char* const noTemp = "{\"cfg\":{},\"summary\":{},\"weather\":{\"c\":\"上海\"}}";
+  expect(deck::parseFeed(noTemp, strlen(noTemp), &state), "weather without a temperature parses");
+  expect(!state.weather.valid, "weather without a temperature is unavailable");
+  const char* const noCity = "{\"cfg\":{},\"summary\":{},\"weather\":{\"t\":24}}";
+  expect(deck::parseFeed(noCity, strlen(noCity), &state), "weather without a city parses");
+  expect(!state.weather.valid, "weather without a city is unavailable");
+  const char* const noCode = "{\"cfg\":{},\"summary\":{},\"weather\":{\"c\":\"上海\",\"t\":24}}";
+  expect(deck::parseFeed(noCode, strlen(noCode), &state), "weather without a code parses");
+  expect(state.weather.valid && state.weather.code == 0, "weather without a code reads as clear");
+  expect(deck::parseFeed(noTemp, strlen(noTemp), &state), "the state starts over each frame");
+  expect(!state.weather.valid, "a frame without a full forecast clears the weather");
 }
 
 void configTests() {
@@ -465,7 +522,8 @@ void offerTests() {
          "picking a computer leaves the WiFi settings alone");
 }
 
-// The page on screen follows the layout, the dwell time and nothing else.
+// Which page and which chunk of it is on screen follows the layout, the item
+// counts, the dwell time and nothing else.
 void rotationTests() {
   deck::DeckState state;
   state.rev = 3;
@@ -477,40 +535,113 @@ void rotationTests() {
 
   deck::Rotation rotation;
   // Late calls do not skip ahead: the first page gets its whole interval.
-  expect(rotation.page(state, 90000) == 0, "rotation starts on the first page");
-  expect(rotation.page(state, 90000 + 4999) == 0, "a page stays for its interval");
-  expect(rotation.page(state, 90000 + 5000) == 1, "the next page takes over when its interval is up");
-  expect(rotation.page(state, 90000 + 9999) == 1, "the second page keeps the rest of its interval");
-  expect(rotation.page(state, 90000 + 10000) == 2, "rotation reaches the last page");
-  expect(rotation.page(state, 90000 + 15000) == 0, "rotation wraps around");
+  expect(rotation.view(state, 90000).page == 0, "rotation starts on the first page");
+  expect(rotation.view(state, 90000).chunks == 1, "a page without a long list has one chunk");
+  expect(rotation.view(state, 90000 + 4999).page == 0, "a page stays for its interval");
+  expect(rotation.view(state, 90000 + 5000).page == 1,
+         "the next page takes over when its interval is up");
+  expect(rotation.view(state, 90000 + 9999).page == 1,
+         "the second page keeps the rest of its interval");
+  expect(rotation.view(state, 90000 + 10000).page == 2, "rotation reaches the last page");
+  expect(rotation.view(state, 90000 + 15000).page == 0, "rotation wraps around");
   // Two intervals in one call step through two pages.
-  expect(rotation.page(state, 90000 + 25000) == 2, "two intervals in one call step through two pages");
+  expect(rotation.view(state, 90000 + 25000).page == 2,
+         "two intervals in one call step through two pages");
   // A long stall lands where the rotation would have got to by itself.
-  expect(rotation.page(state, 90000 + 52000) == 1, "a long stall lands where the rotation would be");
-  expect(rotation.page(state, 90000 + 52000 + 2999) == 1, "the page keeps the rest of its interval after a stall");
-  expect(rotation.page(state, 90000 + 52000 + 3000) == 2, "rotation goes on after a stall");
+  expect(rotation.view(state, 90000 + 52000).page == 1,
+         "a long stall lands where the rotation would be");
+  expect(rotation.view(state, 90000 + 52000 + 2999).page == 1,
+         "the page keeps the rest of its interval after a stall");
+  expect(rotation.view(state, 90000 + 52000 + 3000).page == 2, "rotation goes on after a stall");
 
   state.pinned = 1;
   state.rev = 4;
-  expect(rotation.page(state, 900000) == 1, "a pinned page shows at once");
-  expect(rotation.page(state, 900000 + 60000) == 1, "a pinned page does not rotate");
+  expect(rotation.view(state, 900000).page == 1, "a pinned page shows at once");
+  expect(rotation.view(state, 900000 + 60000).page == 1, "a pinned page does not rotate");
 
   state.pinned = -1;
   state.rev = 5;
-  expect(rotation.page(state, 900000 + 61000) == 0, "a new layout starts on the first page");
+  expect(rotation.view(state, 900000 + 61000).page == 0,
+         "a new layout starts on the first page");
 
   state.pageCount = 0;
   state.rev = 6;
-  expect(rotation.page(state, 900000 + 62000) == 0, "no pages reads as index zero");
+  const deck::Rotation::View nothing = rotation.view(state, 900000 + 62000);
+  expect(nothing.page == 0 && nothing.chunk == 0 && nothing.chunks == 1,
+         "no pages reads as the first view");
 
   // The millisecond counter wraps every 49.7 days, in the middle of a dwell.
   state.pageCount = 3;
   state.rev = 7;
   deck::Rotation wrapping;
   const uint32_t beforeWrap = 0xFFFFF000u;
-  expect(wrapping.page(state, beforeWrap) == 0, "rotation starts before the counter wraps");
-  expect(wrapping.page(state, beforeWrap + 5000u) == 1, "rotation crosses the wrap of the counter");
-  expect(wrapping.page(state, 904 + 10000) == 0, "rotation goes on after the wrap");
+  expect(wrapping.view(state, beforeWrap).page == 0, "rotation starts before the counter wraps");
+  expect(wrapping.view(state, beforeWrap + 5000u).page == 1,
+         "rotation crosses the wrap of the counter");
+  expect(wrapping.view(state, 904 + 10000).page == 0, "rotation goes on after the wrap");
+
+  // A busy deck needs more than one screenful: 8 agents are 3 turns, 12 quota
+  // items 4 turns and 3 approval cards 2. The schedule flattens them in page
+  // order, so the rotation reaches every item without a filter or a sort.
+  deck::DeckState busy;
+  busy.rev = 8;
+  busy.intervalSecs = 5;
+  busy.agentCount = 8;
+  busy.quotaCount = 12;
+  busy.approvalCount = 3;
+  expect(deck::chunkCount(busy, deck::Page::Progress) == 3, "8 agents are 3 chunks");
+  expect(deck::chunkCount(busy, deck::Page::Tasks) == 3, "the tasks page chunks the agents too");
+  expect(deck::chunkCount(busy, deck::Page::Balance) == 4, "12 quota items are 4 chunks");
+  expect(deck::chunkCount(busy, deck::Page::Approvals) == 2, "3 approvals are 2 cards");
+  expect(deck::chunkCount(busy, deck::Page::Overview) == 1, "the overview never pages");
+  expect(deck::chunkCount(busy, deck::Page::Clock) == 1, "the clock never pages");
+  const deck::DeckState emptyDeck{};
+  expect(deck::chunkCount(emptyDeck, deck::Page::Progress) == 1,
+         "an empty list still has one chunk");
+
+  busy.pageCount = 3;
+  busy.pages[0] = deck::Page::Progress;  // 3 turns
+  busy.pages[1] = deck::Page::Balance;   // 4 turns
+  busy.pages[2] = deck::Page::Clock;     // 1 turn
+  deck::Rotation pager;
+  struct Expected {
+    uint8_t page;
+    uint8_t chunk;
+    uint8_t chunks;
+  };
+  const Expected flattened[] = {
+      {0, 0, 3}, {0, 1, 3}, {0, 2, 3}, {1, 0, 4}, {1, 1, 4},
+      {1, 2, 4}, {1, 3, 4}, {2, 0, 1}, {0, 0, 3},
+  };
+  for (int i = 0; i < 9; ++i) {
+    const deck::Rotation::View got = pager.view(busy, 1000000 + static_cast<uint32_t>(i) * 5000);
+    expect(got.page == flattened[i].page && got.chunk == flattened[i].chunk &&
+               got.chunks == flattened[i].chunks,
+           "the flattened schedule steps page by page and chunk by chunk");
+  }
+  // A long stall lands on the turn it would have reached by itself.
+  const deck::Rotation::View stalled = pager.view(busy, 1000000 + 8 * 5000 + 2000);
+  expect(stalled.page == 0 && stalled.chunk == 0, "a long stall lands on the first view");
+
+  // A pinned page only turns through its own chunks, then wraps.
+  busy.pinned = 1;
+  busy.rev = 9;
+  const Expected pinned[] = {{1, 0, 4}, {1, 1, 4}, {1, 2, 4}, {1, 3, 4}, {1, 0, 4}};
+  for (int i = 0; i < 5; ++i) {
+    const deck::Rotation::View got = pager.view(busy, 2000000 + static_cast<uint32_t>(i) * 5000);
+    expect(got.page == pinned[i].page && got.chunk == pinned[i].chunk &&
+               got.chunks == pinned[i].chunks,
+           "a pinned page rotates through its own chunks");
+  }
+
+  // Counts are read from the frame on every call, so data that shrank without
+  // a new layout goes back to the first turn instead of off the end.
+  busy.pinned = -1;
+  busy.rev = 10;
+  busy.quotaCount = 2;
+  const deck::Rotation::View shrunk = pager.view(busy, 3000000);
+  expect(shrunk.page == 0 && shrunk.chunk == 0 && shrunk.chunks == 3,
+         "a shrunken list starts over from its first turn");
 }
 
 // Band rendering must give exactly the pixels a whole frame would.
@@ -545,9 +676,9 @@ void bandTests(const deck::DeckState& state) {
         for (const deck::DeckState* source : sources) {
           whole.fillRect(0, 0, kSize, kSize, 0x1234);
           banded.fillRect(0, 0, kSize, kSize, 0x5678);
-          pages::drawFrame(whole, *source, page, state.serverTime + 90, stale);
+          pages::drawFrame(whole, *source, page, 0, state.serverTime + 90, stale);
           renderer.render(kSize, [&](deck::Canvas& canvas) {
-            pages::drawFrame(canvas, *source, page, state.serverTime + 90, stale);
+            pages::drawFrame(canvas, *source, page, 0, state.serverTime + 90, stale);
           });
           same("band rendering matches a whole frame");
         }
@@ -561,6 +692,27 @@ void bandTests(const deck::DeckState& state) {
     });
     same("band rendering matches a whole notice");
   }
+
+  // A clock frame with the forecast on it: the weather line is part of the
+  // frame the bands must reproduce, including an ellipsized long city.
+  deck::DeckState forecast = sampleState();
+  setText(forecast.weather.city, sizeof(forecast.weather.city), "内蒙古自治区呼和浩特市");
+  static deck::Color clockBuffer[kSize * 40];
+  const deck::BandRenderer clockRenderer(target, kSize, 40, clockBuffer);
+  for (uint32_t stale : {0u, 14u}) {
+    whole.fillRect(0, 0, kSize, kSize, 0x1234);
+    banded.fillRect(0, 0, kSize, kSize, 0x5678);
+    pages::drawFrame(whole, forecast, deck::Page::Clock, 0, state.serverTime + 90, stale);
+    clockRenderer.render(kSize, [&](deck::Canvas& canvas) {
+      pages::drawFrame(canvas, forecast, deck::Page::Clock, 0, state.serverTime + 90, stale);
+    });
+    bool same = true;
+    for (int pixel = 0; pixel < kSize * kSize && same; ++pixel) {
+      same = whole.pixels[pixel] == banded.pixels[pixel];
+    }
+    expect(same, "band rendering matches a clock frame with weather");
+  }
+
   printf("band checks: %d\n", checks);
 }
 
@@ -605,18 +757,21 @@ int main(int argc, char** argv) {
   const char* names[] = {"overview", "progress", "balance", "tasks", "approvals", "clock"};
   char path[512];
   for (int i = 0; i < 6; ++i) {
-    pages::drawFrame(screen, state, static_cast<deck::Page>(i), state.serverTime + 90, 0);
+    pages::drawFrame(screen, state, static_cast<deck::Page>(i), 0, state.serverTime + 90, 0);
     snprintf(path, sizeof(path), "%s/page_%s.ppm", outDir, names[i]);
     expect(screen.writePpm(path), path);
   }
 
   // A stalled feed keeps the frame and says so.
-  pages::drawFrame(screen, state, deck::Page::Tasks, state.serverTime + 90, 14);
+  pages::drawFrame(screen, state, deck::Page::Tasks, 0, state.serverTime + 90, 14);
   snprintf(path, sizeof(path), "%s/state_stale.ppm", outDir);
   expect(screen.writePpm(path), path);
 
-  // Quiet moments.
+  // Quiet moments. Without a forecast the clock's summary moves up into the
+  // weather band, which empty_5 shows next to the weather on page_clock.
   deck::DeckState quiet = sampleState();
+  quiet.weather.valid = false;
+  quiet.weather.city[0] = '\0';
   quiet.agentCount = 0;
   quiet.quotaCount = 0;
   quiet.approvalCount = 0;
@@ -626,7 +781,7 @@ int main(int argc, char** argv) {
   const deck::Page empties[] = {deck::Page::Progress, deck::Page::Tasks, deck::Page::Balance,
                                 deck::Page::Approvals, deck::Page::Overview, deck::Page::Clock};
   for (int i = 0; i < 6; ++i) {
-    pages::drawFrame(screen, quiet, empties[i], state.serverTime + 90, 0);
+    pages::drawFrame(screen, quiet, empties[i], 0, state.serverTime + 90, 0);
     snprintf(path, sizeof(path), "%s/empty_%d.ppm", outDir, i);
     expect(screen.writePpm(path), path);
   }
@@ -635,8 +790,41 @@ int main(int argc, char** argv) {
   deck::DeckState pinned = sampleState();
   pinned.pageCount = 1;
   pinned.pages[0] = deck::Page::Balance;
-  pages::drawFrame(screen, pinned, deck::Page::Balance, state.serverTime + 90, 0);
+  pages::drawFrame(screen, pinned, deck::Page::Balance, 0, state.serverTime + 90, 0);
   snprintf(path, sizeof(path), "%s/state_pinned.ppm", outDir);
+  expect(screen.writePpm(path), path);
+
+  // A full house: every list runs past one screenful (3 + 4 + 2 chunks), so
+  // this frame proves the chunk offset and the footer count on real data.
+  deck::DeckState paged = sampleState();
+  const char* extraLabels[] = {"Claude Code · 今日", "GLM · 账户余额", "Codex · 本周"};
+  const char* extraValues[] = {"¥6.80", "¥42.00", "71%"};
+  for (uint8_t i = paged.quotaCount; i < deck::kMaxQuota; ++i) {
+    deck::QuotaView& quota = paged.quota[i];
+    setText(quota.label, sizeof(quota.label), extraLabels[i - paged.quotaCount]);
+    setText(quota.value, sizeof(quota.value), extraValues[i - paged.quotaCount]);
+    quota.level = 0;
+    quota.used = 0;
+    quota.hasBar = false;
+    quota.resetsAt = 0;
+  }
+  paged.quotaCount = deck::kMaxQuota;
+  deck::ApprovalView& third = paged.approvals[paged.approvalCount];
+  setText(third.tool, sizeof(third.tool), "Edit");
+  setText(third.project, sizeof(third.project), "src/deck/rotation.cpp");
+  setText(third.command, sizeof(third.command),
+          "把轮播从按页改成按块，并给页脚加上当前块号");
+  third.createdAt = paged.serverTime - 45;
+  third.risk = 0;
+  paged.approvalCount = deck::kMaxApprovals;
+  paged.approval = deck::kMaxApprovals;
+  expect(deck::chunkCount(paged, deck::Page::Progress) == 3 &&
+             deck::chunkCount(paged, deck::Page::Balance) == 4 &&
+             deck::chunkCount(paged, deck::Page::Approvals) == 2,
+         "the paged frame has 3, 4 and 2 chunks");
+  // The middle chunk of twelve quota items; the footer reads 2/4.
+  pages::drawFrame(screen, paged, deck::Page::Balance, 1, state.serverTime + 90, 0);
+  snprintf(path, sizeof(path), "%s/state_paged.ppm", outDir);
   expect(screen.writePpm(path), path);
 
   // The screens around the pages, in the order a screen meets them.

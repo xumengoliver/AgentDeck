@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "rotation.h"
 #include "text.h"
 
 namespace pages {
@@ -45,9 +46,11 @@ constexpr int kSummaryBaseline = 68;
 constexpr int kEmptyTitleBaseline = 124;
 constexpr int kEmptyHintBaseline = 152;
 
-// At most three rows per page; the footer counts what does not fit.
-constexpr int kFocusRows = 3;
-constexpr int kApprovalCards = 2;
+// A list page shows the same number of rows in every chunk, so the rotation
+// can work out how many turns a page needs without knowing its layout. The
+// drawing offsets a chunk by that many items.
+constexpr int kFocusRows = deck::kListRows;
+constexpr int kApprovalRows = deck::kApprovalCards;
 
 Color statusColor(deck::Status status) {
   switch (status) {
@@ -181,9 +184,9 @@ void header(Canvas& canvas, Page page, const Clock& clock, bool stale) {
   canvas.fillRect(0, kHeaderRule, kWidth, 1, palette::kBorder);
 }
 
-// Rotation dots and the two hints: how long the feed has been quiet, and how
-// many rows the page could not show. One rule above all of it.
-void footer(Canvas& canvas, const DeckState& state, int pageIndex, int hidden,
+// Rotation dots and the two hints: how long the feed has been quiet, and which
+// screenful of a paged list is on screen. One rule above all of it.
+void footer(Canvas& canvas, const DeckState& state, int pageIndex, uint8_t chunk, uint8_t chunks,
             uint32_t staleSeconds) {
   canvas.fillRect(0, kFooterRule, kWidth, 1, palette::kBorder);
 
@@ -195,10 +198,13 @@ void footer(Canvas& canvas, const DeckState& state, int pageIndex, int hidden,
     decktext::drawFitted(canvas, kMargin, kFooterBaseline, line, 1, dotsStart - kMargin - 6,
                          palette::kError, palette::kBackground);
   }
-  if (hidden > 0) {
+  // A list longer than one chunk says which screenful is showing; the dots
+  // stay centered on the panel.
+  if (chunks > 1) {
     char line[12];
-    snprintf(line, sizeof(line), "+%d", hidden);
-    decktext::drawFittedRight(canvas, kRight, kFooterBaseline, line, 1, 40, palette::kSoft,
+    snprintf(line, sizeof(line), "%u/%u", static_cast<unsigned>(chunk) + 1,
+             static_cast<unsigned>(chunks));
+    decktext::drawFittedRight(canvas, kRight, kFooterBaseline, line, 1, 48, palette::kFaint,
                               palette::kBackground);
   }
   for (int i = 0; i < slots; ++i) {
@@ -208,13 +214,14 @@ void footer(Canvas& canvas, const DeckState& state, int pageIndex, int hidden,
   }
 }
 
-int drawOverview(Canvas& canvas, const DeckState& state) {
+void drawOverview(Canvas& canvas, const DeckState& state) {
   const int total = state.working + state.approval + state.waiting + state.errorCount +
                     state.paused;
   heroCount(canvas, total, "进行中", 88);
 
-  // A 2x2 grid of the four statuses, each cell a flat surface tone with the
-  // label low and the count high. The count is the only colour in the cell.
+  // Four status cells, each a black cell with a bright 1px outline, a bright
+  // label and a large coloured count. White labels keep the 12px text readable
+  // on the dim panel; colour is reserved for the counts.
   struct Tile {
     const char* label;
     uint16_t count;
@@ -227,28 +234,33 @@ int drawOverview(Canvas& canvas, const DeckState& state) {
       {"异常", state.errorCount, palette::kError},
   };
   constexpr int kCellWidth = (kContent - 12) / 2;
-  constexpr int kCellHeight = 24;
+  constexpr int kCellHeight = 30;
+
+  // The progress row sits between the hero count and the status grid: the 24px
+  // percentage needs its own band so it cannot overlap the cells below.
+  decktext::draw(canvas, kMargin, 106, "任务进度", 1, palette::kSoft, palette::kBackground);
+  char percent[8];
+  snprintf(percent, sizeof(percent), "%u%%", static_cast<unsigned>(state.progress));
+  decktext::drawFittedRight(canvas, kRight, 108, percent, 2, 64, palette::kText,
+                            palette::kBackground);
+  bar(canvas, kMargin, 112, kContent, state.progress);
+
+  constexpr int kGridTop = 124;
   for (int i = 0; i < 4; ++i) {
     const int x = kMargin + (i % 2) * (kCellWidth + 12);
-    const int y = 96 + (i / 2) * (kCellHeight + 4);
+    const int y = kGridTop + (i / 2) * (kCellHeight + 4);
     const Tile& tile = tiles[i];
     canvas.fillRect(x, y, kCellWidth, kCellHeight, palette::kSurface);
-    decktext::draw(canvas, x + 10, y + 16, tile.label, 1, palette::kSoft, palette::kSurface);
+    deck::outline(canvas, x, y, kCellWidth, kCellHeight, palette::kBorder);
+    decktext::draw(canvas, x + 8, y + 18, tile.label, 1, palette::kText, palette::kSurface);
     char count[8];
     snprintf(count, sizeof(count), "%u", static_cast<unsigned>(tile.count));
-    decktext::drawFittedRight(canvas, x + kCellWidth - 10, y + 19, count, 2, 44,
+    decktext::drawFittedRight(canvas, x + kCellWidth - 8, y + 26, count, 2, 50,
                               tile.count > 0 ? tile.color : palette::kFaint,
                               palette::kSurface);
   }
 
-  // One progress row, then the totals that matter less than the counts above.
-  decktext::draw(canvas, kMargin, 168, "任务进度", 1, palette::kSoft, palette::kBackground);
-  char percent[8];
-  snprintf(percent, sizeof(percent), "%u%%", static_cast<unsigned>(state.progress));
-  decktext::drawFittedRight(canvas, kRight, 170, percent, 2, 64, palette::kText,
-                            palette::kBackground);
-  bar(canvas, kMargin, 178, kContent, state.progress);
-
+  // Totals that matter less than the counts above.
   char line[48];
   if (state.paused > 0) {
     snprintf(line, sizeof(line), "%s tok · 暂停 %u", state.tokens,
@@ -256,23 +268,25 @@ int drawOverview(Canvas& canvas, const DeckState& state) {
   } else {
     snprintf(line, sizeof(line), "%s tok", state.tokens);
   }
-  decktext::drawFitted(canvas, kMargin, 202, line, 1, 140, palette::kFaint,
+  decktext::drawFitted(canvas, kMargin, 206, line, 1, 140, palette::kFaint,
                        palette::kBackground);
-  decktext::drawFittedRight(canvas, kRight, 202, state.cost, 1, 60, palette::kFaint,
+  decktext::drawFittedRight(canvas, kRight, 206, state.cost, 1, 60, palette::kFaint,
                             palette::kBackground);
-  return 0;
 }
 
-int drawProgress(Canvas& canvas, const DeckState& state) {
+void drawProgress(Canvas& canvas, const DeckState& state, uint8_t chunk) {
   if (state.agentCount == 0) {
     emptyState(canvas, "没有进行中的会话", "等待下一次任务");
-    return 0;
+    return;
   }
   summary(canvas, state.agentCount, "个进行中");
-  const int shown = state.agentCount < kFocusRows ? state.agentCount : kFocusRows;
-  for (int i = 0; i < shown; ++i) {
-    const deck::AgentView& agent = state.agents[i];
-    const int y = 80 + i * 44;
+  const int start = chunk * kFocusRows;
+  const int remaining = state.agentCount - start;
+  if (remaining <= 0) return;
+  const int shown = remaining < kFocusRows ? remaining : kFocusRows;
+  for (int row = 0; row < shown; ++row) {
+    const deck::AgentView& agent = state.agents[start + row];
+    const int y = 80 + row * 44;
     const Color tone = statusColor(agent.status);
     // Status is a 3px bar and the percent value; the name stays white and the
     // bar itself stays neutral. The bar covers the same rows as the name and
@@ -287,19 +301,21 @@ int drawProgress(Canvas& canvas, const DeckState& state) {
                               palette::kBackground);
     bar(canvas, textX, y + 25, kRight - textX, agent.progress);
   }
-  return state.agentCount - shown;
 }
 
-int drawTasks(Canvas& canvas, const DeckState& state) {
+void drawTasks(Canvas& canvas, const DeckState& state, uint8_t chunk) {
   if (state.agentCount == 0) {
     emptyState(canvas, "没有进行中的任务", "等待会话开始");
-    return 0;
+    return;
   }
   summary(canvas, state.agentCount, "个进行中任务");
-  const int shown = state.agentCount < kFocusRows ? state.agentCount : kFocusRows;
-  for (int i = 0; i < shown; ++i) {
-    const deck::AgentView& agent = state.agents[i];
-    const int y = 80 + i * 42;
+  const int start = chunk * kFocusRows;
+  const int remaining = state.agentCount - start;
+  if (remaining <= 0) return;
+  const int shown = remaining < kFocusRows ? remaining : kFocusRows;
+  for (int row = 0; row < shown; ++row) {
+    const deck::AgentView& agent = state.agents[start + row];
+    const int y = 80 + row * 42;
     const char* word = statusWord(agent.status);
     decktext::drawFitted(canvas, kMargin, y + 16, agent.name, 1,
                          kContent - decktext::measure(word) - 8, palette::kText,
@@ -310,9 +326,8 @@ int drawTasks(Canvas& canvas, const DeckState& state) {
     decktext::drawFitted(canvas, kMargin, y + 33, detail, 1, kContent, palette::kSoft,
                          palette::kBackground);
     // Hairlines between rows only; the page has no other borders.
-    if (i + 1 < shown) canvas.fillRect(kMargin, y + 41, kContent, 1, palette::kBorder);
+    if (row + 1 < shown) canvas.fillRect(kMargin, y + 41, kContent, 1, palette::kBorder);
   }
-  return state.agentCount - shown;
 }
 
 void formatCountdown(uint32_t remainingMs, char* out, size_t size) {
@@ -326,17 +341,20 @@ void formatCountdown(uint32_t remainingMs, char* out, size_t size) {
            static_cast<unsigned>((seconds / 60) % 60), static_cast<unsigned>(seconds % 60));
 }
 
-int drawBalance(Canvas& canvas, const DeckState& state, uint32_t nowMs) {
+void drawBalance(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t nowMs) {
   if (state.quotaCount == 0) {
     emptyState(canvas, "没有余额或额度数据", "在 AgentDeck 里添加账号");
-    return 0;
+    return;
   }
   summary(canvas, state.quotaCount, "项余额/额度");
-  const int shown = state.quotaCount < kFocusRows ? state.quotaCount : kFocusRows;
+  const int start = chunk * kFocusRows;
+  const int remaining = state.quotaCount - start;
+  if (remaining <= 0) return;
+  const int shown = remaining < kFocusRows ? remaining : kFocusRows;
   constexpr int kValueWidth = 132;
-  for (int i = 0; i < shown; ++i) {
-    const deck::QuotaView& quota = state.quota[i];
-    const int y = 80 + i * 42;
+  for (int row = 0; row < shown; ++row) {
+    const deck::QuotaView& quota = state.quota[start + row];
+    const int y = 80 + row * 42;
     const bool warn = quota.level > 0;
     const Color tone = levelColor(quota.level);
     // A warning is the value colour plus a 3px bar, not a moving background.
@@ -363,7 +381,6 @@ int drawBalance(Canvas& canvas, const DeckState& state, uint32_t nowMs) {
       }
     }
   }
-  return state.quotaCount - shown;
 }
 
 void formatAge(uint32_t seconds, char* out, size_t size) {
@@ -408,20 +425,26 @@ const char* commandLineEnd(const char* text, int maxWidth) {
   return filled;
 }
 
-int drawApprovals(Canvas& canvas, const DeckState& state, uint32_t nowSeconds) {
+void drawApprovals(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t nowSeconds) {
   const int count = state.approval;
   if (count == 0 && state.approvalCount == 0) {
     emptyState(canvas, "没有待审批的请求", "一切正常");
-    return 0;
+    return;
   }
   heroCount(canvas, count, "项等待审批", 80);
-  const int shown = state.approvalCount < kApprovalCards ? state.approvalCount : kApprovalCards;
-  for (int i = 0; i < shown; ++i) {
-    const deck::ApprovalView& approval = state.approvals[i];
-    const int y = 86 + i * 64;
+  const int start = chunk * kApprovalRows;
+  const int remaining = state.approvalCount - start;
+  if (remaining <= 0) return;
+  const int shown = remaining < kApprovalRows ? remaining : kApprovalRows;
+  for (int row = 0; row < shown; ++row) {
+    const deck::ApprovalView& approval = state.approvals[start + row];
+    const int y = 86 + row * 64;
     const Color risk = levelColor(approval.risk);
     constexpr int kCardHeight = 58;
+    // A black card with a thin outline, so it stays a card on a black page
+    // without lifting the background the way a filled surface would.
     canvas.fillRect(kMargin, y, kContent, kCardHeight, palette::kSurface);
+    deck::outline(canvas, kMargin, y, kContent, kCardHeight, palette::kBorder);
     canvas.fillRect(kMargin, y, 3, kCardHeight, risk);
     const int innerLeft = kMargin + 12;
     const int innerRight = kRight - 10;
@@ -454,7 +477,83 @@ int drawApprovals(Canvas& canvas, const DeckState& state, uint32_t nowSeconds) {
     decktext::drawFitted(canvas, innerLeft, y + 51, meta, 1, commandWidth, palette::kFaint,
                          palette::kSurface);
   }
-  return count - shown;
+}
+
+// The WMO 4677 condition code as the one or two characters the clock shows.
+const char* weatherWord(uint8_t code) {
+  switch (code) {
+    case 0:
+      return "晴";
+    case 1:
+    case 2:
+      return "多云";
+    case 3:
+      return "阴";
+    case 45:
+    case 48:
+      return "雾";
+    case 51:
+    case 53:
+    case 55:
+      return "毛毛雨";
+    case 56:
+    case 57:
+    case 66:
+    case 67:
+      return "冻雨";
+    case 61:
+      return "小雨";
+    case 63:
+      return "中雨";
+    case 65:
+      return "大雨";
+    case 71:
+    case 73:
+    case 75:
+      return "雪";
+    case 77:
+      return "米雪";
+    case 80:
+    case 81:
+    case 82:
+      return "阵雨";
+    case 85:
+    case 86:
+      return "阵雪";
+    case 95:
+      return "雷雨";
+    case 96:
+    case 99:
+      return "雷暴";
+    default:
+      return "未知";
+  }
+}
+
+// City, condition and temperature on one 24px line. A city too long for the
+// panel is ellipsized so the condition and the temperature still show.
+void weatherLine(Canvas& canvas, int baseline, const deck::WeatherView& weather) {
+  char detail[40];
+  snprintf(detail, sizeof(detail), "%s %d°", weatherWord(weather.code),
+           static_cast<int>(weather.tempC));
+  constexpr uint8_t kScale = 2;
+  const int gap = decktext::measure(" ") * kScale;
+  const int detailWidth = decktext::measure(detail) * kScale;
+  const int cityWidth = decktext::measure(weather.city) * kScale;
+  const int centeredRoom = kCenterWidth - detailWidth - gap;
+  if (cityWidth <= centeredRoom) {
+    const int x = (kWidth - (cityWidth + gap + detailWidth)) / 2;
+    decktext::draw(canvas, x, baseline, weather.city, kScale, palette::kSoft,
+                   palette::kBackground);
+    decktext::draw(canvas, x + cityWidth + gap, baseline, detail, kScale, palette::kText,
+                   palette::kBackground);
+    return;
+  }
+  const int room = kContent - detailWidth - gap;
+  const int pen = decktext::drawFitted(canvas, kMargin, baseline, weather.city, kScale, room,
+                                       palette::kSoft, palette::kBackground);
+  decktext::draw(canvas, pen + gap, baseline, detail, kScale, palette::kText,
+                 palette::kBackground);
 }
 
 void drawClock(Canvas& canvas, const DeckState& state, const Clock& clock) {
@@ -471,6 +570,14 @@ void drawClock(Canvas& canvas, const DeckState& state, const Clock& clock) {
   snprintf(date, sizeof(date), "%u月%u日 %s", static_cast<unsigned>(clock.month),
            static_cast<unsigned>(clock.day), kWeekdays[clock.weekday % 7]);
   centered(canvas, 150, date, 2, palette::kSoft);
+
+  // Weather has its own quiet 24px line under the date. Without it the summary
+  // moves up into that band, so the page stays balanced either way.
+  int summaryBaseline = 182;
+  if (state.weather.valid && state.weather.city[0] != '\0') {
+    weatherLine(canvas, 176, state.weather);
+    summaryBaseline = 200;
+  }
 
   // One quiet line summarizes the deck; no seconds, no ring, no motion.
   char line[96] = "";
@@ -497,7 +604,7 @@ void drawClock(Canvas& canvas, const DeckState& state, const Clock& clock) {
       used += static_cast<size_t>(written);
     }
   }
-  centered(canvas, 182, line, 1, palette::kSoft);
+  centered(canvas, summaryBaseline, line, 1, palette::kSoft);
 }
 
 }  // namespace
@@ -529,8 +636,8 @@ Clock clockFromEpoch(uint32_t localSeconds) {
   return clock;
 }
 
-void drawFrame(Canvas& canvas, const DeckState& state, Page page, uint32_t utcSeconds,
-               uint32_t staleSeconds) {
+void drawFrame(Canvas& canvas, const DeckState& state, Page page, uint8_t chunk,
+               uint32_t utcSeconds, uint32_t staleSeconds) {
   canvas.fillRect(0, 0, kWidth, kHeight, palette::kBackground);
   const int64_t local = static_cast<int64_t>(utcSeconds) + state.tzMinutes * 60;
   const Clock clock = clockFromEpoch(static_cast<uint32_t>(local < 0 ? 0 : local));
@@ -538,19 +645,22 @@ void drawFrame(Canvas& canvas, const DeckState& state, Page page, uint32_t utcSe
   for (int i = 0; i < state.pageCount; ++i) {
     if (state.pages[i] == page) pageIndex = i;
   }
-  int hidden = 0;
+  // The rotation works the chunk out from the same counts, but data can shrink
+  // between polls; the first chunk is a safe place to land if it did.
+  const uint8_t chunks = deck::chunkCount(state, page);
+  if (chunk >= chunks) chunk = chunks - 1;
   switch (page) {
     case Page::Progress:
-      hidden = drawProgress(canvas, state);
+      drawProgress(canvas, state, chunk);
       break;
     case Page::Balance:
-      hidden = drawBalance(canvas, state, utcSeconds * 1000);
+      drawBalance(canvas, state, chunk, utcSeconds * 1000);
       break;
     case Page::Tasks:
-      hidden = drawTasks(canvas, state);
+      drawTasks(canvas, state, chunk);
       break;
     case Page::Approvals:
-      hidden = drawApprovals(canvas, state, utcSeconds);
+      drawApprovals(canvas, state, chunk, utcSeconds);
       break;
     case Page::Clock:
       drawClock(canvas, state, clock);
@@ -560,7 +670,7 @@ void drawFrame(Canvas& canvas, const DeckState& state, Page page, uint32_t utcSe
       break;
   }
   header(canvas, page, clock, staleSeconds > 0);
-  footer(canvas, state, pageIndex, hidden, staleSeconds);
+  footer(canvas, state, pageIndex, chunk, chunks, staleSeconds);
 }
 
 void drawNotice(Canvas& canvas, const char* title, const char* const* lines, Color tone) {

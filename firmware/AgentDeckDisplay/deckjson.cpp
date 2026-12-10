@@ -560,6 +560,58 @@ bool parseApprovals(Parser& p, int depth) {
   }, depth);
 }
 
+// The optional weather block: {"c": city, "t": °C, "w": WMO code}. Absent,
+// null, or any value of the wrong kind leaves the frame without weather; a
+// forecast can never make the rest of the status unreadable. City and
+// temperature are required together, the condition code is not.
+bool parseWeather(Parser& p, int depth) {
+  if (p.peek() != '{') return p.skip(depth);
+
+  WeatherView& weather = next->weather;
+  bool hasCity = false;
+  bool hasTemp = false;
+  const bool parsed = p.object([&p, &weather, &hasCity, &hasTemp](const char* key, int inner) {
+    if (strcmp(key, "c") == 0) {
+      const int kind = p.peek();
+      if (kind < 0) return false;
+      if (kind != '"' && kind != 'n') return p.skip(inner);
+      if (!p.text(weather.city, sizeof(weather.city))) return false;
+      hasCity = weather.city[0] != '\0';
+      return true;
+    }
+    if (strcmp(key, "t") == 0) {
+      const int kind = p.peek();
+      if (kind < 0) return false;
+      if (kind != '-' && (kind < '0' || kind > '9')) return p.skip(inner);
+      double value;
+      if (!p.real(&value)) return false;
+      // Clamp to what the clock line can show; NaN lands on the cold end.
+      if (!(value > -99.0)) value = -99.0;
+      if (value > 99.0) value = 99.0;
+      weather.tempC = static_cast<int16_t>(value);
+      hasTemp = true;
+      return true;
+    }
+    if (strcmp(key, "w") == 0) {
+      const int kind = p.peek();
+      if (kind < 0) return false;
+      if (kind != '-' && (kind < '0' || kind > '9')) return p.skip(inner);
+      uint32_t code;
+      if (!p.integer(&code)) return false;
+      weather.code = code > 255 ? 255 : static_cast<uint8_t>(code);
+      return true;
+    }
+    return p.skip(inner);
+  }, depth);
+  weather.valid = parsed && hasCity && hasTemp;
+  if (!weather.valid) {
+    weather.city[0] = '\0';
+    weather.tempC = 0;
+    weather.code = 0;
+  }
+  return parsed;
+}
+
 }  // namespace
 
 const char* pageId(Page page) {
@@ -596,6 +648,7 @@ bool parseFeed(const char* json, size_t length, DeckState* state) {
         if (strcmp(key, "agents") == 0) return parseAgents(parser, inner);
         if (strcmp(key, "quota") == 0) return parseQuota(parser, inner);
         if (strcmp(key, "approvals") == 0) return parseApprovals(parser, inner);
+        if (strcmp(key, "weather") == 0) return parseWeather(parser, inner);
         if (strcmp(key, "rev") == 0) return parser.integer(&staged.rev);
         if (strcmp(key, "now") == 0) return parser.integer(&staged.serverTime);
         if (strcmp(key, "tz") == 0) {

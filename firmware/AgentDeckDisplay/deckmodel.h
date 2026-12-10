@@ -41,6 +41,16 @@ struct ApprovalView {
   uint8_t risk;        // 0 low, 1 medium, 2 high
 };
 
+// The optional weather block of a frame: the city the user set in AgentDeck,
+// the current temperature and the WMO condition code. The clock page shows it
+// when it is there and leaves the line out when it is not.
+struct WeatherView {
+  bool valid = false;
+  char city[28] = {0};  // UTF-8, cut between characters when too long
+  int16_t tempC = 0;     // clamped to -99..99
+  uint8_t code = 0;      // WMO 4677 weather code
+};
+
 struct DeckState {
   // False until the first frame has been parsed.
   bool valid = false;
@@ -67,6 +77,7 @@ struct DeckState {
   uint8_t quotaCount = 0;
   ApprovalView approvals[kMaxApprovals];
   uint8_t approvalCount = 0;
+  WeatherView weather;
   uint32_t fetchedAtMs = 0;
 };
 

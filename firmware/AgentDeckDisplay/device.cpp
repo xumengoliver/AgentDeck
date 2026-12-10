@@ -112,6 +112,8 @@ uint8_t choosingCount = 0;
 bool shown = false;
 View shownView = View::Waiting;
 uint8_t shownPage = 0;
+uint8_t shownChunk = 0;
+uint8_t shownChunks = 1;
 uint32_t shownFrame = 0;
 uint32_t shownTick = 0;
 uint32_t shownAddress = 0;
@@ -225,15 +227,21 @@ void refreshLive(bool online) {
   }
 
   uint8_t page = 0;
+  uint8_t chunk = 0;
+  uint8_t chunks = 1;
   uint32_t frame = 0;
   uint32_t tick = 0;
   uint32_t utc = 0;
   if (view == View::Pages) {
-    page = rotation.page(state, now);
+    const deck::Rotation::View current = rotation.view(state, now);
+    page = current.page;
+    chunk = current.chunk;
+    chunks = current.chunks;
     // The feed's clock was right when it arrived, and has run on since.
     utc = state.serverTime + (now - state.fetchedAtMs) / 1000;
     // The clock shows minutes and the stale footer counts seconds; the pages
-    // are otherwise static, so a minute is the normal repaint tick.
+    // are otherwise static, so a minute is the normal repaint tick. Paging
+    // between chunks changes `chunk`, so it repaints on its own.
     const bool seconds = staleMs > 0;
     tick = seconds ? utc : utc / 60;
     frame = state.fetchedAtMs;
@@ -242,7 +250,8 @@ void refreshLive(bool online) {
   // The address goes into the notices that name the settings page, so a new
   // one after rejoining redraws them.
   const uint32_t address = static_cast<uint32_t>(WiFi.localIP());
-  if (shown && view == shownView && page == shownPage && frame == shownFrame && tick == shownTick &&
+  if (shown && view == shownView && page == shownPage && chunk == shownChunk &&
+      chunks == shownChunks && frame == shownFrame && tick == shownTick &&
       address == shownAddress) {
     return;
   }
@@ -265,7 +274,7 @@ void refreshLive(bool online) {
       break;
     case View::Pages:
       show([&](Canvas& canvas) {
-        pages::drawFrame(canvas, state, state.pages[page], utc, staleMs / 1000);
+        pages::drawFrame(canvas, state, state.pages[page], chunk, utc, staleMs / 1000);
       });
       break;
   }
@@ -273,6 +282,8 @@ void refreshLive(bool online) {
   shown = true;
   shownView = view;
   shownPage = page;
+  shownChunk = chunk;
+  shownChunks = chunks;
   shownFrame = frame;
   shownTick = tick;
   shownAddress = address;
