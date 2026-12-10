@@ -117,12 +117,20 @@ const char* pageTitle(Page page) {
   return "";
 }
 
-// A flat progress bar: a track and a bright fill, no gradient or highlight.
+// A progress bar that stays readable on a panel with a colour cast: a black
+// track with a thin neutral outline, a plain white fill, and quarter ticks so
+// the eye can judge the filled share without relying on hue. The fill edge is
+// the only bright vertical edge, so the percentage has one unambiguous place.
 void bar(Canvas& canvas, int x, int y, int w, uint8_t percent) {
-  canvas.fillRect(x, y, w, kBarHeight, palette::kTrack);
+  constexpr int kInnerHeight = kBarHeight - 2;
+  canvas.fillRect(x, y, w, kBarHeight, palette::kBackground);
+  for (int quarter = 25; quarter < 100; quarter += 25) {
+    canvas.fillRect(x + w * quarter / 100, y + 1, 1, kInnerHeight, palette::kBorder);
+  }
   const int capped = percent > kBarMaxPercent ? kBarMaxPercent : percent;
-  const int fill = w * capped / kBarMaxPercent;
-  if (fill > 0) canvas.fillRect(x, y, fill, kBarHeight, palette::kText);
+  const int fill = (w - 2) * capped / kBarMaxPercent;
+  if (fill > 0) canvas.fillRect(x + 1, y + 1, fill, kInnerHeight, palette::kText);
+  deck::outline(canvas, x, y, w, kBarHeight, palette::kBorder);
 }
 
 // The identity of a list page, above its three rows: a 24px total and a quiet
@@ -288,11 +296,9 @@ void drawProgress(Canvas& canvas, const DeckState& state, uint8_t chunk) {
     const deck::AgentView& agent = state.agents[start + row];
     const int y = 80 + row * 44;
     const Color tone = statusColor(agent.status);
-    // Status is a 3px bar and the percent value; the name stays white and the
-    // bar itself stays neutral. The bar covers the same rows as the name and
-    // the progress track so the row reads as one block.
-    canvas.fillRect(kMargin, y + 5, 3, 26, tone);
-    const int textX = kMargin + 9;
+    // Status lives in the percentage colour; the row itself has no coloured
+    // strip, so nothing next to a progress bar can be mistaken for its fill.
+    const int textX = kMargin;
     char percent[6];
     snprintf(percent, sizeof(percent), "%u%%", static_cast<unsigned>(agent.progress));
     decktext::drawFitted(canvas, textX, y + 17, agent.name, 1, kRight - textX - 62,
@@ -357,9 +363,9 @@ void drawBalance(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t
     const int y = 80 + row * 42;
     const bool warn = quota.level > 0;
     const Color tone = levelColor(quota.level);
-    // A warning is the value colour plus a 3px bar, not a moving background.
-    if (warn) canvas.fillRect(kMargin, y + 5, 3, 26, tone);
-    const int textX = kMargin + 9;
+    // A warning is the value colour, not a strip beside the bar; a coloured
+    // strip next to a progress bar reads as part of the bar on this panel.
+    const int textX = kMargin;
     const int valueWidth = decktext::measure(quota.value) * 2;
     const int valueRoom = valueWidth < kValueWidth ? valueWidth : kValueWidth;
     decktext::drawFitted(canvas, textX, y + 20, quota.label, 1,

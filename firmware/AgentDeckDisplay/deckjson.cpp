@@ -669,11 +669,8 @@ bool parseFeed(const char* json, size_t length, DeckState* state) {
     for (uint8_t i = 0; i < staged.pageCount; ++i) {
       if (staged.pages[i] == context.pinned) staged.pinned = static_cast<int8_t>(i);
     }
-    // A pinned page is shown even when it was left out of the rotation.
-    if (staged.pinned < 0 && staged.pageCount < kMaxPages) {
-      staged.pages[staged.pageCount++] = context.pinned;
-      staged.pinned = static_cast<int8_t>(staged.pageCount - 1);
-    }
+    // A pinned page that is not in the rotation is ignored: a page the user
+    // turned off must not come back just because it was pinned before.
   }
   if (staged.tokens[0] == '\0') memcpy(staged.tokens, "0", 2);
 

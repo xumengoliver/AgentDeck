@@ -256,8 +256,8 @@ void feedTests() {
 
   expect(state.valid && state.rev == 7, "revision");
   expect(state.serverTime == 1795408000 && state.tzMinutes == 480, "server clock");
-  expect(state.pageCount == 4 && state.pages[3] == deck::Page::Clock && state.pinned == 3,
-         "a pinned page outside the rotation is added");
+  expect(state.pageCount == 3 && state.pinned == -1,
+         "a pinned page outside the rotation is ignored");
   expect(state.intervalSecs == 10, "page interval");
   expect(state.working == 2 && state.approval == 1 && state.waiting == 0 && state.errorCount == 1,
          "summary counts");
@@ -358,6 +358,12 @@ void feedTests() {
   const char* const unpinned = "{\"cfg\":{\"pages\":[\"tasks\"],\"pinned\":null},\"summary\":{}}";
   expect(deck::parseFeed(unpinned, strlen(unpinned), &state), "a null pinned page parses");
   expect(state.pageCount == 1 && state.pinned == -1, "a null pinned page pins nothing");
+
+  // A pin only takes effect while its page is in the rotation.
+  const char* const pinnedPage =
+      "{\"cfg\":{\"pages\":[\"tasks\",\"clock\"],\"pinned\":\"clock\"},\"summary\":{}}";
+  expect(deck::parseFeed(pinnedPage, strlen(pinnedPage), &state), "a pinned page parses");
+  expect(state.pageCount == 2 && state.pinned == 1, "a pinned page keeps its index");
 
   // Weather is optional and can never take the frame down with it: absent,
   // null, a value of the wrong kind, or wrong kinds inside the block all leave

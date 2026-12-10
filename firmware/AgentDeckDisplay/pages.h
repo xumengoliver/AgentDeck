@@ -18,11 +18,12 @@ constexpr deck::Color kBackground = deck::rgb(0, 0, 0);
 // Cells and cards are outlined, not filled: on the panel any lift above the
 // background reads as a light grey, which un-does the high-contrast look.
 constexpr deck::Color kSurface = deck::rgb(0, 0, 0);
-constexpr deck::Color kBorder = deck::rgb(64, 70, 80);
-constexpr deck::Color kTrack = deck::rgb(48, 52, 60);
-constexpr deck::Color kText = deck::rgb(255, 255, 255);
-constexpr deck::Color kSoft = deck::rgb(214, 220, 228);
-constexpr deck::Color kFaint = deck::rgb(166, 173, 184);
+constexpr deck::Color kBorder = deck::rgb(64, 66, 74);
+// The panel runs a little green; a touch more red and blue in the white ramp
+// pulls it back towards neutral without tinting the status hues.
+constexpr deck::Color kText = deck::rgb(255, 249, 253);
+constexpr deck::Color kSoft = deck::rgb(214, 209, 217);
+constexpr deck::Color kFaint = deck::rgb(166, 160, 169);
 constexpr deck::Color kAccent = deck::rgb(226, 255, 138);
 constexpr deck::Color kWorking = deck::rgb(125, 240, 163);
 constexpr deck::Color kApproval = deck::rgb(255, 209, 102);
