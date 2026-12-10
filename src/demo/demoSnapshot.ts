@@ -754,7 +754,8 @@ export const demoSnapshot: DashboardSnapshot = {
       pages: ["overview", "progress", "balance", "tasks", "approvals", "clock"],
       intervalSecs: 5,
       pinned: null,
-      weatherCity: ""
+      weatherCity: "",
+      skipEmptyPages: false
     }
   },
   displayStatus: {
@@ -771,7 +772,7 @@ export const demoSnapshot: DashboardSnapshot = {
     running: true,
     host: "127.0.0.1",
     port: 47823,
-    version: "0.11.2",
+    version: "0.11.3",
     uptimeSec: 5_423
   },
   zcodePool: {
