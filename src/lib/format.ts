@@ -4,8 +4,9 @@ export function cn(...values: Array<string | false | null | undefined>): string 
 
 export function relativeTime(iso: string | null | undefined): string {
   if (!iso) return "—";
-  const diff = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(diff)) return "—";
+  const stamp = new Date(iso).getTime();
+  if (!Number.isFinite(stamp)) return "—";
+  const diff = Date.now() - stamp;
   const sec = Math.max(0, Math.round(diff / 1000));
   if (sec < 10) return "刚刚";
   if (sec < 60) return `${sec} 秒前`;
@@ -39,7 +40,9 @@ export function dateTime(iso: string | null | undefined): string {
 }
 
 export function elapsedSince(iso: string): string {
-  const diff = Math.max(0, Date.now() - new Date(iso).getTime());
+  const stamp = new Date(iso).getTime();
+  if (!Number.isFinite(stamp)) return "—";
+  const diff = Math.max(0, Date.now() - stamp);
   const minutes = Math.floor(diff / 60_000);
   if (minutes < 1) return "不足 1 分钟";
   if (minutes < 60) return `${minutes} 分钟`;
@@ -51,7 +54,9 @@ export function elapsedSince(iso: string): string {
 
 export function resetCountdown(iso: string | null | undefined): string {
   if (!iso) return "";
-  const diff = new Date(iso).getTime() - Date.now();
+  const stamp = new Date(iso).getTime();
+  if (!Number.isFinite(stamp)) return "";
+  const diff = stamp - Date.now();
   if (diff <= 0) return "即将重置";
   const minutes = Math.ceil(diff / 60_000);
   if (minutes < 60) return `${minutes} 分钟后重置`;
@@ -61,25 +66,64 @@ export function resetCountdown(iso: string | null | undefined): string {
   return `${Math.floor(hours / 24)} 天后重置`;
 }
 
+/**
+ * Compact token counts: one decimal where it helps, none once the rounded
+ * integer would be exact. Boundaries round up instead of jumping to "1000K"
+ * or "10.0M", so 999_999 renders as "1.0M" (LOGIC-20).
+ */
 export function compactNumber(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return "—";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}K`;
+  if (value == null || !Number.isFinite(value)) return "—";
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs >= 999_950) {
+    const scaled = abs / 1_000_000;
+    return `${sign}${scaled.toFixed(scaled >= 9.95 ? 0 : 1)}M`;
+  }
+  if (abs >= 1_000) {
+    const scaled = abs / 1_000;
+    return `${sign}${scaled.toFixed(scaled >= 99.95 ? 0 : 1)}K`;
+  }
   return String(value);
 }
 
 export function fullNumber(value: number | null | undefined): string {
-  if (value == null) return "—";
+  if (value == null || !Number.isFinite(value)) return "—";
   return value.toLocaleString("zh-CN");
 }
 
+/**
+ * Dollar costs: sub-dollar amounts keep three decimals, but the switch to two
+ * happens at the rounded value so 0.9995 never renders as "$1.000" (LOGIC-20).
+ */
 export function money(value: number | null | undefined): string {
-  if (value == null) return "—";
+  if (value == null || !Number.isFinite(value)) return "—";
   if (value === 0) return "$0.00";
-  return `$${value.toFixed(value < 1 ? 3 : 2)}`;
+  return `$${value.toFixed(Math.abs(value) < 0.9995 ? 3 : 2)}`;
+}
+
+/**
+ * macOS exposes ⌘ shortcuts while Windows/Linux users press Ctrl; the UI must
+ * show the key they actually have (copy P1-7 / A11Y-24).
+ */
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const platform = nav.userAgentData?.platform ?? navigator.platform ?? "";
+  if (/mac|iphone|ipad|ipod/i.test(platform)) return true;
+  return /mac os x|macintosh/i.test(navigator.userAgent ?? "");
+}
+
+export function commandKeyLabel(): "⌘" | "Ctrl" {
+  return isMacPlatform() ? "⌘" : "Ctrl";
+}
+
+/** Accessible `aria-keyshortcuts` value for the global search shortcut. */
+export function searchShortcutAria(): string {
+  return isMacPlatform() ? "Meta+K" : "Control+K";
 }
 
 export function pct(value: number): number {
+  if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 

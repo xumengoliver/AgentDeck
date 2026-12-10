@@ -1,5 +1,5 @@
 use crate::model::*;
-use crate::state::SharedState;
+use crate::state::{AppState, SharedState};
 use crate::util;
 use crate::zcode_pool::ZcodePoolBlock;
 use axum::body::{Body, Bytes};
@@ -124,45 +124,89 @@ async fn ingest_event(
         .into_response()
 }
 
+/// Outcome of an HTTP approval resolve, kept axum-free so the read-only guard
+/// and the decision parsing can be unit tested against a plain `AppState`.
+#[derive(Debug)]
+enum HttpResolve {
+    InvalidDecision,
+    ReadOnly,
+    NotFound,
+    Resolved(Approval),
+}
+
+/// Apply `POST /api/v1/approvals/{id}/resolve` to the state.
+///
+/// The read-only check goes through the same `state::guard_write` as the Tauri
+/// IPC command and native notification actions (LOGIC-02); the state-level
+/// `resolve_approval_guarded` enforces it again so this endpoint cannot become
+/// a bypass even if a future edit drops the first check.
+fn resolve_approval_http(state: &mut AppState, approval_id: &str, body: &Value) -> HttpResolve {
+    if crate::state::guard_write(state.settings.read_only).is_some() {
+        // Refuse the write before parsing the body: a read-only gateway must
+        // not even reveal whether the approval exists.
+        return HttpResolve::ReadOnly;
+    }
+    let decision = match body
+        .get("decision")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+    {
+        "approved" | "approve" | "allow" => ApprovalDecisionKind::Approved,
+        "denied" | "deny" | "reject" => ApprovalDecisionKind::Denied,
+        _ => return HttpResolve::InvalidDecision,
+    };
+    match state.resolve_approval_guarded(approval_id, decision) {
+        crate::state::ApprovalWrite::Resolved(approval) => HttpResolve::Resolved(approval),
+        crate::state::ApprovalWrite::NotFound => HttpResolve::NotFound,
+        crate::state::ApprovalWrite::ReadOnly => HttpResolve::ReadOnly,
+    }
+}
+
+fn http_resolve_response(outcome: HttpResolve, raw_decision: &str) -> Response {
+    match outcome {
+        HttpResolve::ReadOnly => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": crate::state::READ_ONLY_MESSAGE})),
+        )
+            .into_response(),
+        HttpResolve::InvalidDecision => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "decision must be approved or denied"})),
+        )
+            .into_response(),
+        HttpResolve::NotFound => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"ok": false, "error": "approval not found"})),
+        )
+            .into_response(),
+        HttpResolve::Resolved(approval) => Json(json!({
+            "ok": true,
+            "id": approval.id,
+            "status": approval.status,
+            "decision": raw_decision,
+        }))
+        .into_response(),
+    }
+}
+
 async fn resolve_approval(
     AxumState(shared): AxumState<SharedState>,
     Path(approval_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let raw = body
+    let raw_decision = body
         .get("decision")
         .and_then(|value| value.as_str())
-        .unwrap_or_default();
-    let decision = match raw {
-        "approved" | "approve" | "allow" => ApprovalDecisionKind::Approved,
-        "denied" | "deny" | "reject" => ApprovalDecisionKind::Denied,
-        _ => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"ok": false, "error": "decision must be approved or denied"})),
-            )
-                .into_response();
-        }
-    };
-    let resolved = {
+        .unwrap_or_default()
+        .to_string();
+    let outcome = {
         let mut inner = shared.inner.lock().await;
-        inner.resolve_approval(&approval_id, decision)
+        resolve_approval_http(&mut inner, &approval_id, &body)
     };
-    let Some(approval) = resolved else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({"ok": false, "error": "approval not found"})),
-        )
-            .into_response();
-    };
-    shared.emit_snapshot().await;
-    Json(json!({
-        "ok": true,
-        "id": approval.id,
-        "status": approval.status,
-        "decision": raw,
-    }))
-    .into_response()
+    if matches!(outcome, HttpResolve::Resolved(_)) {
+        shared.emit_snapshot().await;
+    }
+    http_resolve_response(outcome, &raw_decision)
 }
 
 async fn ui_target(
@@ -1299,11 +1343,13 @@ fn parse_statusline_context(payload: &Value) -> Option<ContextUsage> {
         if pct <= 0.0 {
             return None;
         }
-        return Some(ContextUsage {
+        let mut usage = ContextUsage {
             used_pct: pct as f32,
             used_tokens: ((pct / 100.0) * window as f64) as u64,
             window,
-        });
+        };
+        usage.sanitize();
+        return Some(usage);
     }
     Some(ContextUsage::from_tokens(used, window))
 }
@@ -1370,5 +1416,103 @@ mod tests {
         assert_eq!(body["type"], "error");
         assert_eq!(body["error"]["type"], "invalid_request_error");
         assert_eq!(body["error"]["message"], "账号池没有可用账号：a 返回 1113");
+    }
+
+    async fn read_response_json(response: Response) -> Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body");
+        serde_json::from_slice(&bytes).expect("json body")
+    }
+
+    fn test_state() -> (AppState, std::path::PathBuf) {
+        let temp =
+            std::env::temp_dir().join(format!("agentdeck-ingest-test-{}", uuid::Uuid::now_v7()));
+        (AppState::new(crate::util::home_dir(), temp.clone()), temp)
+    }
+
+    fn pending_approval(state: &mut AppState) -> Approval {
+        let (approval, _receiver) = state.create_approval(
+            ProviderId::Claude,
+            "http-session",
+            "Bash".to_string(),
+            "rm -rf /".to_string(),
+            None,
+            String::new(),
+        );
+        approval
+    }
+
+    #[tokio::test]
+    async fn http_resolve_is_rejected_while_read_only() {
+        let (mut state, temp) = test_state();
+        let approval = pending_approval(&mut state);
+        state.settings.read_only = true;
+
+        let outcome =
+            resolve_approval_http(&mut state, &approval.id, &json!({"decision": "approved"}));
+        assert!(matches!(outcome, HttpResolve::ReadOnly));
+        assert_eq!(state.approvals[0].status, ApprovalStatus::Pending);
+
+        // The handler maps that outcome to 403 with the same wording as the
+        // Tauri IPC command, so the two paths cannot drift.
+        let response = http_resolve_response(HttpResolve::ReadOnly, "approved");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = read_response_json(response).await;
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["error"], crate::state::READ_ONLY_MESSAGE);
+
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[tokio::test]
+    async fn http_resolve_applies_a_decision_when_read_only_is_off() {
+        let (mut state, temp) = test_state();
+        let approval = pending_approval(&mut state);
+
+        let outcome = resolve_approval_http(&mut state, &approval.id, &json!({"decision": "deny"}));
+        let resolved = match outcome {
+            HttpResolve::Resolved(resolved) => resolved,
+            other => panic!("expected a resolved approval, got {other:?}"),
+        };
+        assert_eq!(resolved.status, ApprovalStatus::Denied);
+        assert_eq!(state.approvals[0].status, ApprovalStatus::Denied);
+
+        let response = http_resolve_response(HttpResolve::Resolved(resolved), "deny");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = read_response_json(response).await;
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["status"], "denied");
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[tokio::test]
+    async fn http_resolve_reports_bad_decisions_and_unknown_ids() {
+        let (mut state, temp) = test_state();
+        let approval = pending_approval(&mut state);
+
+        assert!(matches!(
+            resolve_approval_http(&mut state, &approval.id, &json!({"decision": "maybe"})),
+            HttpResolve::InvalidDecision
+        ));
+        assert!(matches!(
+            resolve_approval_http(&mut state, "missing-id", &json!({"decision": "approved"})),
+            HttpResolve::NotFound
+        ));
+        assert_eq!(state.approvals[0].status, ApprovalStatus::Pending);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn statusline_context_percentage_is_clamped() {
+        let payload = json!({
+            "context_window": {
+                "context_window_size": 100,
+                "used_percentage": 250.0
+            }
+        });
+        let usage = parse_statusline_context(&payload).expect("context reported");
+        assert_eq!(usage.used_pct, 100.0);
+        assert!(usage.used_pct <= 100.0);
     }
 }

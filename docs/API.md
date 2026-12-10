@@ -22,7 +22,7 @@ GET /api/health
 {
   "ok": true,
   "app": "AgentDeck",
-  "version": "0.11.4",
+  "version": "1.0.0",
   "running": true,
   "port": 47823,
   "approvalsPending": 0,
@@ -57,6 +57,8 @@ GET /api/v1/state
       "project": "agentdeck",
       "projectPath": "/Users/me/agentdeck",
       "model": "deepseek-flash",
+      "startedAt": "2026-11-29T08:00:00.000Z",
+      "updatedAt": "2026-11-29T08:12:31.000Z",
       "tokens": { "input": 71400, "output": 18900, "cached": 242000, "total": 332300 },
       "context": { "usedPct": 47.0, "usedTokens": 90000, "window": 192000 },
       "costUsd": null,
@@ -75,7 +77,9 @@ GET /api/v1/state
       "muted": false,
       "error": null,
       "transcriptPath": "…",
-      "resumeCommand": null
+      "resumeCommand": null,
+      "parentId": null,
+      "isSubagent": false
     }
   ],
   "events": [
@@ -103,13 +107,24 @@ GET /api/v1/state
     "demoMode": false,
     "retentionDays": 30,
     "widgetEnabled": true,
-    "readOnly": false
+    "readOnly": false,
+    "display": {
+      "enabled": false,
+      "port": 47824,
+      "devices": [],
+      "autoPair": false,
+      "pages": ["overview", "progress", "balance", "tasks", "approvals", "clock"],
+      "intervalSecs": 5,
+      "pinned": null,
+      "skipEmptyPages": false,
+      "weatherCity": ""
+    }
   },
   "server": {
     "running": true,
     "host": "127.0.0.1",
     "port": 47823,
-    "version": "0.11.4",
+    "version": "1.0.0",
     "uptimeSec": 342
   },
   "zcodePool": {
@@ -131,9 +146,8 @@ GET /api/v1/state
     "updatedAt": "2026-11-29T08:00:03.000Z"
   },
   "providerPools": {
-    "updatedAt": "2026-11-29T08:00:03.000Z",
-    "providers": {
-      "kimi": {
+    "providers": [
+      {
         "provider": "kimi",
         "title": "Kimi / Moonshot",
         "protocol": "openai",
@@ -145,7 +159,8 @@ GET /api/v1/state
         "currentAccountId": null,
         "accounts": []
       }
-    }
+    ],
+    "updatedAt": "2026-11-29T08:00:03.000Z"
   },
   "sync": {
     "authenticated": false,
@@ -168,7 +183,7 @@ GET /api/v1/state
 账号池与同步相关的四个字段（都不含真实上游 API Key）：
 
 - `zcodePool` / `deepseekPool`：`enabled`、`strategy`（`smart` / `sticky`，ZCode 另有 `drain`，DeepSeek 另有 `balance`）、`proxyUrl`、`proxyKey`、`currentAccountId`、`accounts[]`、`updatedAt`。账号条目用 `hasKey` 表示是否已填 Key，并带额度或余额、状态和最近使用时间（ZCode 账号另有冷却截止时间）。
-- `providerPools.providers`：以 `kimi`、`minimax`、`openai`、`claude` 为键，每个 Provider 一份同构的池状态；`protocol` 为 `openai` 或 `anthropic`，`supportsBalance` 目前只有 `kimi` 为 `true`。
+- `providerPools.providers`：**数组**，不是对象 map。固定 4 项，`provider` 依次为 `kimi`、`minimax`、`openai`、`claude`，每项是一份同构的池状态；`protocol` 为 `openai` 或 `anthropic`，`supportsBalance` 目前只有 `kimi` 为 `true`。按数组遍历、用 `provider` 字段匹配，不要按对象键读取。
 - `sync`：GitHub 同步状态；Device Flow 进行中时 `device` 带 `userCode` / `verificationUri` / `expiresAt`。
 
 > 注意：`proxyKey` 是账号池代理的 Key，会明文出现在这个无鉴权的接口里，详见[账号池本地代理](#账号池本地代理)。
@@ -270,12 +285,15 @@ Content-Type: application/json
 }
 ```
 
+`status` 是审批当前的真实状态：`pending` / `approved` / `denied` / `expired`。对**已处理或已过期**的审批再次调用不会报错，也不会重复生效：返回 `200`，`status` 保持当前状态（已过期的返回 `"expired"`）。「已过期」不是「已拒绝」，两者状态不同。
+
 错误：
 
 - `400`：decision 非法
-- `404`：审批不存在或已过期
+- `403`：只读模式已开启。HTTP 审批与界面内的审批共用同一道只读守卫，响应体与 IPC 一致（`{"ok":false,"message":"只读模式已开启，审批操作已禁用"}`)
+- `404`：审批 ID 不存在（从未创建或已被清理）；已过期的审批**不**返回 404
 
-审批等待最长 55 秒；超时后 hook 会回退到 Claude Code 自己的权限流程。
+审批等待最长 55 秒；超时后 hook 会回退到 Claude Code 自己的权限流程。审批到期未决时，桌面 UI 显示「已过期」。
 
 ---
 
@@ -535,9 +553,11 @@ report("job-1", "idle", "分析完成", result="发现 3 个异常，已生成�
 
 ---
 
-## 版本
+## 版本与兼容性
 
-当前 API 版本为 v1（`/api/v1/*`）。后续若发生不兼容变更，会引入 `/api/v2`，旧的 v1 至少保留一个 minor 版本。
+当前 API 版本为 v1（`/api/v1/*`）。**API v1 自 1.0.0 起冻结：1.x 内只做向后兼容的增量**（新增字段、新增端点、新增枚举值），不删除已有字段、不改变已有字段的含义与类型；不兼容变更会引入 `/api/v2`，v1 至少保留一个 minor 版本。
+
+客户端请按「忽略未知字段、容忍未知枚举值」实现，不要对 `GET /api/v1/state` 做严格的结构校验；字段定义始终以 `src-tauri/src/model.rs` 为准。
 
 ---
 

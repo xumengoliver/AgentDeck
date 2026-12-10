@@ -400,3 +400,208 @@ body.quota-preview .quota-tray-panel {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ============================================================
+   1.0.0 pass: keyboard exit, focus/aria semantics, 11px data text
+   The panel becomes a real dialog with a sticky header and its own
+   scroll area; the card internals keep the 330x420 budget.
+   ============================================================ */
+
+.quota-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.quota-tray-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.quota-tray-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(10, 14, 18, 0.6);
+}
+
+.quota-tray-title {
+  flex: 1;
+  color: #cfd7e0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.quota-tray-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #6f9079;
+}
+
+.quota-tray-dot.is-bad {
+  background: #a76f67;
+}
+
+.quota-tray-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8b96a3;
+  cursor: pointer;
+}
+
+.quota-tray-close:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #e2e8ee;
+}
+
+.quota-tray-scroll {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.quota-tray-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.quota-tray-scroll::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* --- Loading / error / notes (UX-10 / A11Y-22) ------------------------- */
+.quota-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 12px;
+  color: #778494;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.quota-error > svg {
+  color: #d3a15e;
+}
+
+.quota-error strong {
+  color: #cfd7e0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.quota-error p {
+  margin: 0;
+  max-width: 260px;
+}
+
+.quota-error-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.quota-error-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(200, 245, 106, 0.28);
+  border-radius: 5px;
+  background: rgba(200, 245, 106, 0.08);
+  color: #c8f56a;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.quota-error-button.is-ghost {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: #cfd7e0;
+}
+
+.quota-tray-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(110, 231, 249, 0.18);
+  border-radius: 6px;
+  background: rgba(110, 231, 249, 0.06);
+  color: #a9edf7;
+  font-size: 11px;
+}
+
+.quota-tray-note span {
+  flex: 1;
+  min-width: 0;
+}
+
+.quota-tray-note button {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* --- 11px data floor (A11Y-21); card height budget unchanged ----------- */
+.quota-tray-empty strong { font-size: 12px; }
+.quota-tray-empty p { font-size: 11px; }
+.qcard-head { height: 21px; }
+.qcard-meta { font-size: 11px; }
+.qcard-current { font-size: 11px; }
+.qcard-lane-label { font-size: 11px; }
+.qcard-reset { font-size: 11px; }
+.qcard-balance { font-size: 11px; }
+.qcard-ds-balance > span { font-size: 11px; }
+.qcard-ds-meta { font-size: 11px; }
+.quota-section-label { font-size: 11px; }
+
+/* The close/Esc feedback must stay visible while the card list scrolls. */
+.quota-tray-note {
+  flex: 0 0 auto;
+  margin: 0 8px 8px;
+}
+
+/* Leave room for a readable provider name in front of the meta line. */
+.qcard-name {
+  max-width: 108px;
+}

@@ -1,8 +1,10 @@
 import {
+  AlertTriangle,
   Bell,
   Check,
   Database,
   Download,
+  ExternalLink,
   FolderOpen,
   Info,
   Keyboard,
@@ -16,7 +18,17 @@ import {
   Sparkles,
   Volume2
 } from "lucide-react";
-import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
 import type {
   DashboardSnapshot,
   DeckSettings,
@@ -38,18 +50,40 @@ import { ProviderPoolsSettings } from "../components/ProviderPoolsSettings";
 import { GithubSyncSettings } from "../components/GithubSyncSettings";
 import { ModelConfigEntry } from "../components/ModelConfigEntry";
 
+/**
+ * The page's dirty state and a save the app shell may call before leaving,
+ * so navigation can be intercepted without importing the page itself.
+ */
+export interface SettingsGuard {
+  dirty: boolean;
+  save: () => Promise<boolean>;
+}
+
 /** In-page index of the settings page; each id sits on the matching card. */
 const SECTIONS = [
   { id: "settings-general", label: "通用" },
-  { id: "settings-approval", label: "监控与审批" },
+  { id: "settings-approval", label: "审批与网关" },
   { id: "settings-sync", label: "GitHub 同步" },
   { id: "settings-zcode", label: "ZCode 账号池" },
   { id: "settings-deepseek", label: "DeepSeek 账号池" },
   { id: "settings-provider-pools", label: "其他 API 账号池" },
   { id: "settings-notifications", label: "通知" },
   { id: "settings-display", label: "外接监视屏" },
-  { id: "settings-models", label: "模型配置" }
+  { id: "settings-models", label: "模型参数" }
 ];
+
+/** Id of the persistent read-only notice; disabled controls describe themselves through it. */
+const READONLY_BANNER_ID = "settings-readonly-banner";
+
+/** Why a write control is locked, used as title on the locked controls. */
+const READONLY_WRITE_TITLE = "只读模式下设置只能查看、不能保存；先在「通用 → 只读模式」关闭开关再保存";
+
+/** The search shortcut is shown for the platform the console runs on. */
+function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const platform = `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`;
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
 
 /**
  * Settings are compared without the paired-screen list: a connected screen
@@ -61,17 +95,39 @@ function withoutVolatileDisplay(settings: DeckSettings): DeckSettings {
   return { ...settings, display: { ...settings.display, devices: [] } };
 }
 
+/** Every top-level setting whose value differs, used for the dirty badge count. */
+function changedSettingKeys(current: DeckSettings, baseline: DeckSettings): (keyof DeckSettings)[] {
+  const keys = new Set<string>([...Object.keys(current), ...Object.keys(baseline)]);
+  return [...keys].filter(
+    (key) =>
+      JSON.stringify((current as unknown as Record<string, unknown>)[key]) !==
+      JSON.stringify((baseline as unknown as Record<string, unknown>)[key])
+  ) as (keyof DeckSettings)[];
+}
+
+function sameSettings(left: DeckSettings, right: DeckSettings): boolean {
+  return changedSettingKeys(withoutVolatileDisplay(left), withoutVolatileDisplay(right)).length === 0;
+}
+
+/** Tells "turning read-only off" apart from ordinary edits; it is the only save allowed in read-only. */
+function isReadOnlySwitchOnly(keys: (keyof DeckSettings)[]): boolean {
+  return keys.length > 0 && keys.every((key) => key === "readOnly");
+}
+
 function SettingRow({
   id,
   icon,
   title,
   description,
+  badge,
   children
 }: {
   id?: string;
   icon?: React.ReactNode;
   title: string;
   description: string;
+  /** Optional status label next to the control, e.g. the instant-apply badge. */
+  badge?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const titleId = useId();
@@ -89,6 +145,7 @@ function SettingRow({
       {/* A lone control takes the row title as its name; a group of controls is
           announced through the row itself. */}
       <div className="setting-control">
+        {badge}
         {isValidElement<{ "aria-labelledby"?: string }>(children)
           ? cloneElement(children, { "aria-labelledby": titleId })
           : children}
@@ -143,6 +200,11 @@ interface SettingsProps {
   /** Section to scroll to when the page opens, e.g. from a link elsewhere. */
   anchor?: string | null;
   onAnchorConsumed?: () => void;
+  /**
+   * Reports the page's dirty state to the app shell so it can intercept
+   * navigation; `null` means there is nothing to guard anymore.
+   */
+  onGuardChange?: (guard: SettingsGuard | null) => void;
 }
 
 export function Settings({
@@ -153,11 +215,20 @@ export function Settings({
   onToast,
   onRefresh,
   anchor,
-  onAnchorConsumed
+  onAnchorConsumed,
+  onGuardChange
 }: SettingsProps) {
   const workspaceAgent = primaryWorkspaceAgent(snapshot.agents);
   const readOnly = snapshot.settings.readOnly;
-  const [form, setForm] = useState<DeckSettings>({ ...snapshot.settings, demoMode: snapshot.demo });
+  // The snapshot side of the form. A memo keeps the sync effect from looping:
+  // every render would otherwise produce a new object identity.
+  const serverBaseline = useMemo<DeckSettings>(
+    () => ({ ...snapshot.settings, demoMode: snapshot.demo }),
+    [snapshot.settings, snapshot.demo]
+  );
+  const [form, setForm] = useState<DeckSettings>(serverBaseline);
+  /** After a successful save, compare against what was written until the server echoes it back. */
+  const [savedBaseline, setSavedBaseline] = useState<DeckSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -207,15 +278,29 @@ export function Settings({
   }, []);
 
   const jumpTo = (id: string, smooth = true) => {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const target = document.getElementById(id);
-    target?.scrollIntoView({ behavior: smooth && !reduceMotion ? "smooth" : "auto", block: "start" });
+    if (!target) return;
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: smooth && !reduceMotion ? "smooth" : "auto", block: "start" });
+    }
+    setActiveSection(id);
     // A short flash marks the landing spot when the jump was triggered from elsewhere.
-    if (!target || reduceMotion) return;
-    target.classList.remove("is-anchor-flash");
-    void target.offsetWidth;
-    target.classList.add("is-anchor-flash");
-    window.setTimeout(() => target.classList.remove("is-anchor-flash"), 1600);
+    if (!reduceMotion) {
+      target.classList.remove("is-anchor-flash");
+      void target.offsetWidth;
+      target.classList.add("is-anchor-flash");
+      window.setTimeout(() => target.classList.remove("is-anchor-flash"), 1600);
+    }
+    // Keyboard and screen-reader users land on the section heading itself, not
+    // just visually at its top.
+    const heading = target.querySelector<HTMLElement>("h1, h2, h3, [role='heading']");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
   };
 
   // A link from another page lands directly on its section.
@@ -263,6 +348,16 @@ export function Settings({
     }
   };
 
+  /** Opens the GitHub release page; the only entry point when the assets are not uploaded yet. */
+  const openReleaseNotes = async () => {
+    if (!update?.releaseUrl) return;
+    try {
+      await deck.openExternal(update.releaseUrl);
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
   useEffect(() => {
     if (snapshot.demo) return;
     void checkForUpdate(false);
@@ -270,47 +365,95 @@ export function Settings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot.demo]);
 
-  const dirty =
-    JSON.stringify(withoutVolatileDisplay(form)) !==
-    JSON.stringify(withoutVolatileDisplay({ ...snapshot.settings, demoMode: snapshot.demo }));
+  const baseline = savedBaseline ?? serverBaseline;
+  const changedKeys = changedSettingKeys(withoutVolatileDisplay(form), withoutVolatileDisplay(baseline));
+  const dirty = changedKeys.length > 0;
+  // Read-only locks saving; the one exception is the switch that turns it off.
+  const readOnlySwitchOnly = isReadOnlySwitchOnly(changedKeys);
+  const canSave = dirty && !saving && (!readOnly || readOnlySwitchOnly);
 
   useEffect(() => {
     // Live snapshots arrive every 3s. Do not overwrite changes the user is
     // still editing; only synchronize when the form is clean or after save.
+    if (savedBaseline) {
+      // Keep the form on what was just written until the server echoes it back.
+      if (sameSettings(serverBaseline, savedBaseline)) setSavedBaseline(null);
+      return;
+    }
     if (dirty) return;
-    setForm({ ...snapshot.settings, demoMode: snapshot.demo });
-  }, [snapshot.settings, snapshot.demo, dirty]);
+    setForm(serverBaseline);
+  }, [serverBaseline, savedBaseline, dirty]);
+
+  const persist = useCallback(
+    async (settings: DeckSettings) => {
+      setSaving(true);
+      try {
+        const live = snapshot.settings.display?.devices;
+        const outgoing =
+          live && settings.display
+            ? { ...settings, display: { ...settings.display, devices: live } }
+            : settings;
+        await onSave(outgoing);
+        setForm(outgoing);
+        setSavedBaseline(outgoing);
+        setSaved(true);
+        window.setTimeout(() => setSaved(false), 2_500);
+      } finally {
+        setSaving(false);
+      }
+    },
+    [onSave, snapshot.settings.display?.devices]
+  );
+
+  /**
+   * One save path for the page button and for the shell's unsaved-changes
+   * dialog. Returns whether the write landed; the shell uses that to decide
+   * whether it may navigate away.
+   */
+  const saveForm = async (): Promise<boolean> => {
+    if (saving) return false;
+    if (readOnly && !readOnlySwitchOnly) {
+      onToast("只读模式下不能保存设置；请先在「通用 → 只读模式」关闭开关");
+      return false;
+    }
+    try {
+      await persist(form);
+      if (readOnly && readOnlySwitchOnly) onToast("已关闭只读模式，停止/审批等写操作重新可用");
+      onGuardChange?.(null);
+      return true;
+    } catch (cause) {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+      return false;
+    }
+  };
+
+  // The guard must always expose the live form and save path; building it per
+  // dirty edit keeps the shell's "save and leave" on the newest draft.
+  const guard = useMemo<SettingsGuard>(
+    () => ({ dirty, save: saveForm }),
+    // saveForm closes over `form`, `readOnly` and the busy flags; rebuild it
+    // whenever any of them can change the outcome.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dirty, form, readOnly, readOnlySwitchOnly, saving, persist]
+  );
+
+  useEffect(() => {
+    onGuardChange?.(guard);
+  }, [guard, onGuardChange]);
+
+  // Unmounting the page means the shell no longer has anything to guard.
+  useEffect(() => () => onGuardChange?.(null), [onGuardChange]);
+
+  const discardChanges = () => {
+    setSavedBaseline(null);
+    setForm(serverBaseline);
+    setSaved(false);
+  };
 
   const patch = <K extends keyof DeckSettings>(key: K, value: DeckSettings[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
     setSaved(false);
   };
-
-  // Screens pair and poll independently of the settings form; keep whatever the
-  // snapshot knows so saving a page edit cannot drop a screen paired meanwhile.
-  const withLiveDisplayDevices = (settings: DeckSettings): DeckSettings => {
-    const live = snapshot.settings.display?.devices;
-    if (!settings.display || !live) return settings;
-    return { ...settings, display: { ...settings.display, devices: live } };
-  };
-
-  const persist = async (settings: DeckSettings) => {
-    setSaving(true);
-    try {
-      const outgoing = withLiveDisplayDevices(settings);
-      await onSave(outgoing);
-      setForm(outgoing);
-      setSaved(true);
-      window.setTimeout(() => setSaved(false), 2_500);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const save = () =>
-    persist(form).catch((cause) => {
-      onToast(cause instanceof Error ? cause.message : String(cause));
-    });
 
   const toggleWidget = async (enabled: boolean) => {
     if (widgetBusy) return;
@@ -369,10 +512,26 @@ export function Settings({
   // form is only updated after the save lands, so a rejected save leaves the
   // page form untouched and the dialog open on its draft.
   const saveDisplay = async (nextDisplay: DisplaySettings) => {
+    if (readOnly) throw new Error("只读模式下不能修改监视屏设置");
     const next: DeckSettings = { ...form, display: nextDisplay };
     await persist(next);
     setForm(next);
   };
+
+  const readOnlyDescription = readOnly
+    ? "只读模式已开启：除本开关外，页面里的写控件与保存都已禁用。关闭开关后点「关闭只读并保存」即可恢复写入。"
+    : "开启后，停止/恢复、审批、账号池、GitHub 同步、接入安装与设置保存都会被禁用；关闭只读本身仍可保存一次。";
+  const saveButtonLabel = saving
+    ? "保存中…"
+    : saved
+      ? "已保存"
+      : readOnly && readOnlySwitchOnly
+        ? "关闭只读并保存"
+        : "保存设置";
+  const saveButtonTitle =
+    readOnly && !readOnlySwitchOnly
+      ? "只读模式下不能保存设置；关闭「只读模式」开关后才能保存"
+      : undefined;
 
   return (
     <div className="page settings-page">
@@ -385,16 +544,50 @@ export function Settings({
           <h1 className="page-title">
             设置<span className="title-slash">/</span>
           </h1>
-          <p className="page-subtitle">监控频率、审批策略、通知与数据保留策略。设置只保存在本机。</p>
+          <p className="page-subtitle">只读、审批、账号池、通知与显示；设置只保存在本机。</p>
         </div>
         <div className="page-heading-actions">
-          {dirty && <span className="dirty-indicator">有未保存的更改</span>}
-          <button type="button" className="button button-primary" onClick={save} disabled={!dirty || saving}>
+          {dirty && (
+            <span className="dirty-indicator" role="status">
+              有 {changedKeys.length} 项未保存
+            </span>
+          )}
+          {dirty && !canSave && !saving && (
+            <button type="button" className="button button-quiet" onClick={discardChanges}>
+              放弃更改
+            </button>
+          )}
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => void saveForm()}
+            disabled={!canSave}
+            aria-disabled={!canSave || undefined}
+            aria-describedby={readOnly && !readOnlySwitchOnly ? READONLY_BANNER_ID : undefined}
+            title={saveButtonTitle}
+          >
             {saving ? <span className="button-spinner" /> : saved ? <Check size={14} /> : <Save size={14} />}
-            {saving ? "保存中…" : saved ? "已保存" : "保存设置"}
+            {saveButtonLabel}
           </button>
+          <span className="sr-only" role="status" aria-live="polite">
+            {saving ? "正在保存设置…" : saved ? "设置已保存" : ""}
+          </span>
         </div>
       </div>
+
+      {readOnly && (
+        <div className="readonly-banner" id={READONLY_BANNER_ID} role="status">
+          <ShieldCheck size={15} aria-hidden="true" />
+          <div>
+            <strong>只读模式已开启</strong>
+            <p>已禁用：停止/恢复、审批、账号池、GitHub 同步、接入安装、设置保存。</p>
+            <p>
+              仍可改：悬浮组件显示、演示模式（即时生效）。要修改其他设置，先在「通用 →
+              只读模式」关闭开关，再点「关闭只读并保存」。
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="settings-layout">
         <div className="settings-main">
@@ -408,27 +601,32 @@ export function Settings({
                 <p>界面行为与启动方式</p>
               </div>
             </div>
-            <SettingRow
-              title="只读模式"
-              description="只查看本机 Agent 数据；禁止停止/恢复、审批、修改账号池与 GitHub 同步、安装接入与清空记录。"
-            >
+            <SettingRow title="只读模式" description={readOnlyDescription}>
               <Toggle
                 checked={form.readOnly}
+                aria-label="只读模式"
+                title={readOnly ? "关闭开关后点「关闭只读并保存」即可恢复写入" : undefined}
+                aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
                 onChange={(checked) => patch("readOnly", checked)}
               />
             </SettingRow>
             <SettingRow
-              title="开机自动启动"
+              title="开机自启"
               description="登录后自动启动 AgentDeck，并默认以贴边悬浮小组件出现。"
             >
               <Toggle
                 checked={form.launchAtLogin}
+                disabled={readOnly}
+                aria-disabled={readOnly || undefined}
+                title={readOnly ? READONLY_WRITE_TITLE : undefined}
+                aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
                 onChange={(checked) => patch("launchAtLogin", checked)}
               />
             </SettingRow>
             <SettingRow
               title="显示悬浮小组件"
-              description="在桌面右侧显示 Agent 浮窗；关闭后只保留菜单栏入口。Dock / 任务栏始终隐藏。"
+              description="在桌面右侧显示悬浮小组件；关闭后只保留菜单栏入口，Dock / 任务栏始终隐藏。悬浮组件为鼠标优先；键盘用户可用托盘菜单打开控制台。"
+              badge={<span className="instant-badge" title="开关立即生效，不需要页面保存">即时生效</span>}
             >
               <Toggle
                 checked={form.widgetEnabled}
@@ -438,18 +636,19 @@ export function Settings({
             </SettingRow>
             <SettingRow
               title="活动记录"
-              description="当前版本在内存中保留最近 240 条事件，重启后由各 Agent 的本地历史自动重建。"
+              description="本次运行在内存中保留最近 240 条事件；重启后根据各 Agent 的本地记录重新生成。"
             >
-              <span className="setting-soon">内存模式</span>
+              <span className="setting-soon">仅本次运行</span>
             </SettingRow>
             <SettingRow
               id="setting-demo-mode"
               title="演示模式"
               description={
                 deck.canToggleDemo
-                  ? "用内置的示例数据预览界面，不读取也不影响本机的真实会话。"
+                  ? "用内置的演示数据预览界面，不读取也不影响本机的真实会话。"
                   : "浏览器预览固定使用演示数据；在桌面版里可以在这里切换回真实数据。"
               }
+              badge={<span className="instant-badge" title="切换立即生效，不需要页面保存">即时生效</span>}
             >
               <Toggle
                 checked={snapshot.demo}
@@ -465,28 +664,28 @@ export function Settings({
                 <ShieldCheck size={16} />
               </span>
               <div>
-                <h2>监控与审批</h2>
+                <h2>审批与网关</h2>
                 <p>控制 Agent 在敏感操作前是否需要人工确认</p>
               </div>
             </div>
-            <div className="approval-mode-grid">
+            <div className="approval-mode-grid" role="group" aria-label="审批模式">
               {[
                 {
                   id: "ask" as const,
                   title: "逐项审批",
-                  description: "Claude hooks 安装后，敏感工具调用会暂停并等待你处理。",
+                  description: "安装 Claude Hook 后，敏感工具调用会暂停并等待你处理。",
                   badge: "推荐"
                 },
                 {
                   id: "auto" as const,
-                  title: "自动批准",
+                  title: "自动放行（只记录）",
                   description: "仅记录不拦截，适合低风险或受信任的项目。",
                   badge: ""
                 },
                 {
                   id: "off" as const,
-                  title: "关闭审批",
-                  description: "不安装审批钩子，只做状态与额度监控。",
+                  title: "关闭审批拦截",
+                  description: "不安装审批 Hook，只做状态与额度监控。",
                   badge: ""
                 }
               ].map((mode) => (
@@ -494,6 +693,11 @@ export function Settings({
                   key={mode.id}
                   type="button"
                   className={cn("approval-mode-card", form.approvalMode === mode.id && "is-active")}
+                  aria-pressed={form.approvalMode === mode.id}
+                  disabled={readOnly}
+                  aria-disabled={readOnly || undefined}
+                  aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
+                  title={readOnly ? READONLY_WRITE_TITLE : undefined}
                   onClick={() => patch("approvalMode", mode.id)}
                 >
                   <span className="approval-mode-radio">
@@ -509,6 +713,12 @@ export function Settings({
                 </button>
               ))}
             </div>
+            {form.approvalMode !== "ask" && (
+              <p className="approval-mode-warning" role="note">
+                <AlertTriangle size={12} aria-hidden="true" />
+                选择「自动放行（只记录）」或「关闭审批拦截」后，敏感操作不再等待人工确认。
+              </p>
+            )}
             <SettingRow
               title="本地网关端口"
               description="Hook 与通用 HTTP 上报使用该端口，修改后需要重启应用。"
@@ -521,6 +731,10 @@ export function Settings({
                   value={form.port}
                   min={1024}
                   max={65535}
+                  disabled={readOnly}
+                  aria-disabled={readOnly || undefined}
+                  aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
+                  title={readOnly ? READONLY_WRITE_TITLE : undefined}
                   onChange={(event) => patch("port", Number(event.target.value))}
                 />
               </div>
@@ -529,18 +743,17 @@ export function Settings({
 
           {/* Read-only mode disables every sync and account-pool control at once. */}
           <fieldset className="settings-lock-fieldset" id="settings-sync" disabled={readOnly}>
+            <legend className="sr-only">GitHub 同步（即时生效）</legend>
             <GithubSyncSettings sync={snapshot.sync} onToast={onToast} />
           </fieldset>
 
           <fieldset className="settings-lock-fieldset" id="settings-zcode" disabled={readOnly}>
-            <ZcodePoolSettings
-              pool={snapshot.zcodePool}
-              onRefresh={onRefresh}
-              onToast={onToast}
-            />
+            <legend className="sr-only">ZCode 账号池（即时生效）</legend>
+            <ZcodePoolSettings pool={snapshot.zcodePool} onRefresh={onRefresh} onToast={onToast} />
           </fieldset>
 
           <fieldset className="settings-lock-fieldset" id="settings-deepseek" disabled={readOnly}>
+            <legend className="sr-only">DeepSeek 账号池（即时生效）</legend>
             <DeepseekPoolSettings
               pool={snapshot.deepseekPool}
               onRefresh={onRefresh}
@@ -549,6 +762,7 @@ export function Settings({
           </fieldset>
 
           <fieldset className="settings-lock-fieldset" id="settings-provider-pools" disabled={readOnly}>
+            <legend className="sr-only">其他 API 账号池（即时生效）</legend>
             <ProviderPoolsSettings
               pool={snapshot.providerPools}
               onRefresh={onRefresh}
@@ -569,21 +783,28 @@ export function Settings({
             <SettingRow
               icon={<Bell size={15} />}
               title="系统通知"
-              description="审批请求与异常出现时发送原生通知；审批通知可直接批准或拒绝。"
+              description="审批请求与异常出现时发送原生通知；审批通知可直接批准或拒绝，只读模式下不能直接处理审批。"
             >
               <Toggle
                 checked={form.notifications}
+                disabled={readOnly}
+                aria-disabled={readOnly || undefined}
+                title={readOnly ? READONLY_WRITE_TITLE : undefined}
+                aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
                 onChange={(checked) => patch("notifications", checked)}
               />
             </SettingRow>
             <SettingRow
               icon={<Bell size={15} />}
               title="主 Agent 完成通知"
-              description="主 Agent 从执行状态进入完成/空闲时发送通知，并显示仍有多少子 Agent 未完成。"
+              description="主 Agent 从执行状态进入完成/空闲时发送通知，并显示仍有多少个子 Agent 未完成。"
             >
               <Toggle
                 checked={form.completionNotifications}
-                disabled={!form.notifications}
+                disabled={readOnly || !form.notifications}
+                aria-disabled={readOnly || undefined}
+                title={readOnly ? READONLY_WRITE_TITLE : undefined}
+                aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
                 onChange={(checked) => patch("completionNotifications", checked)}
               />
             </SettingRow>
@@ -594,14 +815,17 @@ export function Settings({
             >
               <Toggle
                 checked={form.subagentCompletionNotifications}
-                disabled={!form.notifications}
+                disabled={readOnly || !form.notifications}
+                aria-disabled={readOnly || undefined}
+                title={readOnly ? READONLY_WRITE_TITLE : undefined}
+                aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
                 onChange={(checked) => patch("subagentCompletionNotifications", checked)}
               />
             </SettingRow>
             <SettingRow
               icon={<Volume2 size={15} />}
               title="提示音"
-              description="事件到达时的轻提示音，与系统通知一同规划。"
+              description="事件到达时播放轻提示音，目前还未实现。"
             >
               <span className="setting-soon">规划中</span>
               <Toggle aria-label="提示音" checked={false} onChange={() => undefined} disabled />
@@ -612,19 +836,20 @@ export function Settings({
             display={display}
             feed={displayFeed}
             readOnly={readOnly}
+            instant
             onSave={saveDisplay}
             onToast={onToast}
             onRefresh={onRefresh}
           />
 
           <div id="settings-models">
-            <ModelConfigEntry />
+            <ModelConfigEntry readOnly={readOnly} />
           </div>
         </div>
 
         <aside className="settings-side">
           <nav className="settings-jump" aria-label="设置分区">
-            <span className="settings-jump-label">跳转到</span>
+            <span className="settings-jump-label">本页目录</span>
             {SECTIONS.map((section) => (
               <button
                 key={section.id}
@@ -652,7 +877,7 @@ export function Settings({
               <code>v{snapshot.server.version}</code>
             </div>
             <div className="settings-info-row">
-              <span>网关状态</span>
+              <span>网关</span>
               <span className="inline-status">
                 <span className={cn("status-dot", snapshot.server.running && "is-live")} />
                 {snapshot.server.running ? "运行中" : "未启动"}
@@ -660,12 +885,12 @@ export function Settings({
             </div>
             <div className="settings-info-row">
               <span>数据目录</span>
-              <button type="button" className="path-copy" onClick={copyDir}>
+              <button type="button" className="path-copy" onClick={copyDir} title="复制数据目录路径">
                 ~/.agentdeck
               </button>
             </div>
             <div className="settings-info-row">
-              <span>工作区</span>
+              <span>当前项目</span>
               {workspaceAgent ? (
                 <button
                   type="button"
@@ -692,7 +917,7 @@ export function Settings({
                 className="button button-ghost full"
                 onClick={() => void openDesktopPanel(() => deck.openQuotaWidget())}
               >
-                <Timer size={14} /> 打开限额监控
+                <Timer size={14} /> 打开限额面板
               </button>
               <button type="button" className="button button-ghost full" onClick={() => onOpenPath("~/.agentdeck")}>
                 <FolderOpen size={14} /> 打开数据目录
@@ -701,6 +926,8 @@ export function Settings({
                 type="button"
                 className="button button-ghost full danger-text"
                 disabled={readOnly}
+                aria-disabled={readOnly || undefined}
+                aria-describedby={readOnly ? READONLY_BANNER_ID : undefined}
                 title={readOnly ? "只读模式下不能清空记录" : undefined}
                 onClick={() => void clearEvents()}
               >
@@ -722,10 +949,10 @@ export function Settings({
             <div className="shortcut-list">
               <div>
                 <span>全局搜索</span>
-                <kbd>⌘ K</kbd>
+                <kbd>{isMacPlatform() ? "⌘K" : "Ctrl+K"}</kbd>
               </div>
               <div>
-                <span>关闭详情 / 搜索</span>
+                <span>关闭详情或搜索</span>
                 <kbd>Esc</kbd>
               </div>
               <div>
@@ -744,7 +971,7 @@ export function Settings({
                 </span>
               </div>
             </div>
-            <p className="shortcut-note">高风险请求要按两次 A 才会批准，和按钮的两次点击一致。</p>
+            <p className="shortcut-note">高风险请求需在 4 秒内按两次 A 才会批准，和按钮的两次点击一致。</p>
           </section>
 
           <section className="settings-card compact about-card">
@@ -763,7 +990,7 @@ export function Settings({
             <div className="about-badges">
               <span><Sparkles size={11} /> 本地优先</span>
               <span><ShieldCheck size={11} /> 无遥测</span>
-              <span><Monitor size={11} /> Win / macOS / Linux</span>
+              <span><Monitor size={11} /> Windows / macOS / Linux</span>
             </div>
             <div className="update-card">
               <div className="update-copy">
@@ -777,6 +1004,14 @@ export function Settings({
                   </small>
                 )}
               </div>
+              {update?.updateAvailable && update.releaseName && (
+                <p className="update-release-name">{update.releaseName}</p>
+              )}
+              {update?.updateAvailable && !update.downloadUrl && (
+                <p className="update-fallback" role="note">
+                  发布资产仍在构建，请前往发布页下载。
+                </p>
+              )}
               <div className="update-actions">
                 <button
                   type="button"
@@ -785,7 +1020,7 @@ export function Settings({
                   disabled={checkingUpdate || downloadingUpdate}
                 >
                   <RefreshCw size={13} className={checkingUpdate ? "spin" : undefined} />
-                  {checkingUpdate ? "检查中" : "检查更新"}
+                  {checkingUpdate ? "检查中…" : "检查更新"}
                 </button>
                 {update?.updateAvailable && update.downloadUrl && (
                   <button
@@ -795,10 +1030,26 @@ export function Settings({
                     disabled={downloadingUpdate}
                   >
                     <Download size={13} />
-                    {downloadingUpdate ? "下载中" : "下载并打开"}
+                    {downloadingUpdate ? "下载中" : "下载并打开安装包"}
                   </button>
                 )}
               </div>
+              {update?.updateAvailable && update.releaseUrl && (
+                <button
+                  type="button"
+                  className="button button-quiet update-release-link"
+                  onClick={() => void openReleaseNotes()}
+                >
+                  <ExternalLink size={13} />
+                  {update.downloadUrl ? "查看发布说明" : "前往发布页"}
+                </button>
+              )}
+              {update?.updateAvailable && update.notes && (
+                <details className="update-notes">
+                  <summary>更新说明</summary>
+                  <p>{update.notes}</p>
+                </details>
+              )}
               {downloadingUpdate && <UpdateProgressBar progress={updateProgress} />}
             </div>
           </section>

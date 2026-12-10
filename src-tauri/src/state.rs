@@ -15,6 +15,34 @@ use tokio::sync::{oneshot, Mutex};
 pub const EVENT_LIMIT: usize = 240;
 pub const APPROVAL_LIMIT: usize = 30;
 
+/// Refusal returned by every write entry point while read-only mode is on.
+/// Tauri IPC, the local HTTP API and native notification actions all share this
+/// wording (and `guard_write`) so a new write path cannot drift to a different
+/// message or slip past the check.
+pub const READ_ONLY_MESSAGE: &str = "只读模式已开启，请先在设置中关闭只读模式";
+
+/// The standard refusal result for a blocked write.
+pub fn read_only_result() -> ControlResult {
+    ControlResult::err(READ_ONLY_MESSAGE)
+}
+
+/// `Some(result)` when a write must be refused, `None` when it may proceed.
+/// Callers pass the current `settings.read_only`; this is the single policy
+/// helper behind IPC, HTTP and notification writes.
+pub fn guard_write(read_only: bool) -> Option<ControlResult> {
+    read_only.then(read_only_result)
+}
+
+/// Outcome of applying a user decision to an approval. Produced by
+/// `AppState::resolve_approval_guarded`, the one place the read-only policy is
+/// enforced for the IPC, HTTP and notification approval writes.
+#[derive(Debug)]
+pub enum ApprovalWrite {
+    ReadOnly,
+    NotFound,
+    Resolved(Approval),
+}
+
 pub type SharedState = Arc<AppCtx>;
 
 pub struct AppCtx {
@@ -262,7 +290,8 @@ impl AppCtx {
     }
 
     /// Resolve an approval from a notification action, if the notification
-    /// still maps to a pending request.
+    /// still maps to a pending request. Read-only mode is enforced inside
+    /// `resolve_approval_guarded`, together with the IPC and HTTP paths.
     pub async fn resolve_approval_from_notification(&self, notification_id: i32, action: &str) {
         let decision = match action {
             "approve" => ApprovalDecisionKind::Approved,
@@ -276,13 +305,23 @@ impl AppCtx {
         let Some(approval_id) = approval_id else {
             return;
         };
-        let resolved = {
+        let outcome = {
             let mut inner = self.inner.lock().await;
-            inner.resolve_approval(&approval_id, decision)
+            inner.resolve_approval_guarded(&approval_id, decision)
         };
-        if resolved.is_some() {
-            self.emit_snapshot().await;
+        match outcome {
+            ApprovalWrite::Resolved(_) => self.emit_snapshot().await,
+            ApprovalWrite::ReadOnly => {
+                tracing::warn!("只读模式已开启，已忽略通知审批动作：{approval_id}");
+            }
+            ApprovalWrite::NotFound => {}
         }
+    }
+
+    /// Current read-only flag for write paths outside the Tauri commands
+    /// (native notification actions), so they can be guarded in the same way.
+    pub async fn read_only(&self) -> bool {
+        self.inner.lock().await.settings.read_only
     }
 }
 
@@ -367,12 +406,28 @@ impl AppState {
 
     pub fn snapshot(&self, uptime_sec: u64) -> DashboardSnapshot {
         let pool_url = format!("http://127.0.0.1:{}/zcode-pool", self.server_port);
+        let agents = self
+            .agents
+            .iter()
+            .cloned()
+            .map(|mut agent| {
+                // Contract boundary: clamp whatever percentage an adapter, a
+                // hook overlay or a future write path left in the state, so
+                // no snapshot can carry >100%, negative or NaN values.
+                agent.sanitize_usage();
+                agent
+            })
+            .collect();
+        let mut settings = self.settings.clone();
+        // Bearer tokens stay out of every webview and out of the local HTTP
+        // API; the settings file and the live state keep them (LOGIC-09).
+        settings.display.redact_tokens();
         DashboardSnapshot {
-            agents: self.agents.clone(),
+            agents,
             events: self.events.iter().cloned().collect(),
             approvals: self.approvals.clone(),
             integrations: self.integrations.clone(),
-            settings: self.settings.clone(),
+            settings,
             zcode_pool: self
                 .zcode_pool
                 .snapshot(pool_url, Utc::now().timestamp_millis()),
@@ -471,13 +526,29 @@ impl AppState {
             }
         }
 
+        self.apply_scan_results(merged, provider_states);
+    }
+
+    /// Publish one scan: expire approvals before applying hook overlays, then
+    /// refresh agents, events and integrations. Split out of `scan` so tests
+    /// can drive the snapshot pipeline without running every adapter.
+    fn apply_scan_results(
+        &mut self,
+        mut merged: HashMap<String, Agent>,
+        provider_states: Vec<(ProviderId, IntegrationStatus, Option<String>)>,
+    ) {
+        // Expire first so an expired approval downgrades its hook overlay
+        // before overlays are applied: the same snapshot must never show
+        // "待审批" on the agent while the approval page says "已过期"
+        // (LOGIC-03).
+        self.expire_approvals();
+
         let overlays = self.hook_overlays.clone();
         for agent in merged.values_mut() {
             apply_overlay(agent, &overlays);
             normalize_parent_id(agent);
         }
 
-        self.expire_approvals();
         self.agents = merged.into_values().collect();
         self.sort_agents();
 
@@ -506,7 +577,7 @@ impl AppState {
 
     fn expire_approvals(&mut self) {
         let now = Utc::now();
-        let mut expired: Vec<(String, String, ProviderId, String)> = Vec::new();
+        let mut expired: Vec<(String, String, ProviderId, String, String)> = Vec::new();
         for approval in self.approvals.iter_mut() {
             if approval.status != ApprovalStatus::Pending {
                 continue;
@@ -523,12 +594,14 @@ impl AppState {
                     approval.id.clone(),
                     approval.agent_id.clone(),
                     approval.provider,
+                    approval.session_id.clone(),
                     approval.command.clone(),
                 ));
             }
         }
-        for (approval_id, agent_id, provider, command) in expired {
+        for (approval_id, agent_id, provider, session_id, command) in expired {
             self.waiters.remove(&approval_id);
+            self.downgrade_expired_approval_overlay(provider, &session_id);
             self.add_event(
                 &agent_id,
                 provider,
@@ -555,6 +628,25 @@ impl AppState {
                 self.approvals.remove(index);
             }
         }
+    }
+
+    /// Mirror an expired approval into its hook overlay. The Agent card reads
+    /// the overlay status for up to ten minutes, so without this downgrade the
+    /// card would keep showing "待审批" while the approval page already says
+    /// "已过期" (LOGIC-03).
+    fn downgrade_expired_approval_overlay(&mut self, provider: ProviderId, session_id: &str) {
+        let key = overlay_key(provider, session_id);
+        let Some(overlay) = self.hook_overlays.get_mut(&key) else {
+            return;
+        };
+        // A later hook may already have reported newer activity; only clear the
+        // state that still points at the expired approval.
+        if overlay.status != Some(AgentStatus::Approval) {
+            return;
+        }
+        overlay.status = Some(AgentStatus::Idle);
+        overlay.updated_at = Some(util::iso_now());
+        overlay.activity = Some("审批已过期，Agent 恢复空闲".to_string());
     }
 
     fn rebuild_integrations(
@@ -695,7 +787,25 @@ impl AppState {
         (approval, receiver)
     }
 
-    pub fn resolve_approval(
+    /// Resolve an approval on behalf of the user, enforcing read-only mode right
+    /// here so the Tauri IPC command, the local HTTP endpoint and the native
+    /// notification actions all share one guard (LOGIC-02). `resolve_approval`
+    /// itself is private so no unguarded path can call it.
+    pub fn resolve_approval_guarded(
+        &mut self,
+        approval_id: &str,
+        decision: ApprovalDecisionKind,
+    ) -> ApprovalWrite {
+        if guard_write(self.settings.read_only).is_some() {
+            return ApprovalWrite::ReadOnly;
+        }
+        match self.resolve_approval(approval_id, decision) {
+            Some(approval) => ApprovalWrite::Resolved(approval),
+            None => ApprovalWrite::NotFound,
+        }
+    }
+
+    fn resolve_approval(
         &mut self,
         approval_id: &str,
         decision: ApprovalDecisionKind,
@@ -1065,6 +1175,9 @@ fn apply_overlay(agent: &mut Agent, overlays: &HashMap<String, HookOverlay>) {
             agent.todos = mapped;
         }
     }
+    // Overlays are applied after `Agent::normalize`, so clamp the percentages
+    // they just copied: a hook cannot push the UI above 100% (LOGIC-08).
+    agent.sanitize_usage();
     agent.progress_pct = Agent::progress_from_todos(&agent.todos);
 }
 
@@ -1512,6 +1625,181 @@ mod tests {
         assert_eq!(provider, ProviderId::Generic);
         assert!(state.generic_agents.contains_key(&id));
         assert_eq!(state.events.len(), 1);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    fn test_state() -> (AppState, PathBuf) {
+        let temp = std::env::temp_dir().join(format!("agentdeck-test-{}", uuid::Uuid::now_v7()));
+        (AppState::new(util::home_dir(), temp.clone()), temp)
+    }
+
+    fn ingest_working_agent(state: &mut AppState, provider: ProviderId, session: &str) -> String {
+        let (id, _) = state.ingest_generic(IngestEvent {
+            provider: Some(provider),
+            session_id: Some(session.to_string()),
+            title: Some("等待审批".to_string()),
+            status: Some("working".to_string()),
+            ..Default::default()
+        });
+        id
+    }
+
+    #[test]
+    fn guard_write_uses_the_shared_read_only_message() {
+        assert!(guard_write(false).is_none());
+        let blocked = guard_write(true).expect("read-only must block writes");
+        assert!(!blocked.ok);
+        assert_eq!(blocked.message, READ_ONLY_MESSAGE);
+        assert_eq!(blocked.message, "只读模式已开启，请先在设置中关闭只读模式");
+    }
+
+    #[test]
+    fn read_only_blocks_approval_writes_at_the_shared_state_guard() {
+        let (mut state, temp) = test_state();
+        let (approval, _receiver) = state.create_approval(
+            ProviderId::Claude,
+            "s1",
+            "Bash".to_string(),
+            "rm -rf /".to_string(),
+            None,
+            String::new(),
+        );
+        state.settings.read_only = true;
+
+        match state.resolve_approval_guarded(&approval.id, ApprovalDecisionKind::Approved) {
+            ApprovalWrite::ReadOnly => {}
+            other => panic!("read-only approval write must be refused, got {other:?}"),
+        }
+        assert_eq!(state.approvals[0].status, ApprovalStatus::Pending);
+        assert!(state
+            .hook_overlays
+            .get(&overlay_key(ProviderId::Claude, "s1"))
+            .is_some_and(|overlay| overlay.status == Some(AgentStatus::Approval)));
+
+        // Turning read-only off restores the normal behaviour.
+        state.settings.read_only = false;
+        match state.resolve_approval_guarded(&approval.id, ApprovalDecisionKind::Approved) {
+            ApprovalWrite::Resolved(resolved) => {
+                assert_eq!(resolved.status, ApprovalStatus::Approved)
+            }
+            other => panic!("approval write should resolve once read-only is off, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn expiring_an_approval_clears_the_agent_status_in_the_same_snapshot() {
+        let (mut state, temp) = test_state();
+        ingest_working_agent(&mut state, ProviderId::Claude, "waiting-session");
+        let (approval, _receiver) = state.create_approval(
+            ProviderId::Claude,
+            "waiting-session",
+            "Bash".to_string(),
+            "rm -rf /".to_string(),
+            None,
+            String::new(),
+        );
+
+        // First scan: the pending approval is what the agent card shows.
+        let merged = state.generic_agents.clone();
+        state.apply_scan_results(merged, Vec::new());
+        assert_eq!(state.snapshot(0).agents[0].status, AgentStatus::Approval);
+
+        // Force the approval past its expiry, then publish the next scan.
+        state
+            .approvals
+            .iter_mut()
+            .find(|item| item.id == approval.id)
+            .expect("approval exists")
+            .expires_at = Some(util::iso_from(Utc::now() - ChronoDuration::seconds(1)));
+        let merged = state.generic_agents.clone();
+        state.apply_scan_results(merged, Vec::new());
+
+        let snapshot = state.snapshot(0);
+        assert_eq!(snapshot.approvals[0].status, ApprovalStatus::Expired);
+        assert_ne!(snapshot.agents[0].status, AgentStatus::Approval);
+        assert_eq!(snapshot.agents[0].status, AgentStatus::Idle);
+        assert_eq!(
+            state
+                .hook_overlays
+                .get(&overlay_key(ProviderId::Claude, "waiting-session"))
+                .and_then(|overlay| overlay.status),
+            Some(AgentStatus::Idle)
+        );
+        assert!(state
+            .events
+            .iter()
+            .any(|event| event.title == "审批请求已过期"));
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn snapshot_clamps_out_of_range_percentages() {
+        let (mut state, temp) = test_state();
+        ingest_working_agent(&mut state, ProviderId::Generic, "clamp-session");
+        // A hook overlay that reported 250% context and a negative quota.
+        state.update_overlay(ProviderId::Generic, "clamp-session", |overlay| {
+            overlay.context = Some(ContextUsage {
+                used_pct: 250.0,
+                used_tokens: 250,
+                window: 100,
+            });
+            overlay.quota = vec![QuotaWindow {
+                id: "5h".to_string(),
+                label: "5 小时窗口".to_string(),
+                used_pct: -20.0,
+                resets_at: None,
+                detail: None,
+                kind: QuotaKind::Session,
+            }];
+        });
+        let merged = state.generic_agents.clone();
+        state.apply_scan_results(merged, Vec::new());
+
+        let snapshot = state.snapshot(0);
+        let agent = &snapshot.agents[0];
+        assert_eq!(agent.context.used_pct, 100.0);
+        assert_eq!(agent.quota[0].used_pct, 0.0);
+
+        // The snapshot boundary also clamps state written directly.
+        let mut forged = snapshot.agents[0].clone();
+        forged.context.used_pct = 250.0;
+        forged.quota[0].used_pct = 250.0;
+        state.agents = vec![forged];
+        let snapshot = state.snapshot(0);
+        assert!(snapshot.agents[0].context.used_pct <= 100.0);
+        assert!(snapshot.agents[0].quota[0].used_pct <= 100.0);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn snapshot_redacts_display_tokens_but_the_settings_file_keeps_them() {
+        let (mut state, temp) = test_state();
+        state.settings.display.devices.push(DisplayDevice::new(
+            "dev-1".to_string(),
+            "状态屏".to_string(),
+            "192.168.1.9".to_string(),
+            "secret-screen-token".to_string(),
+        ));
+        state.save_settings().expect("settings must be saved");
+
+        let snapshot = state.snapshot(0);
+        let value = serde_json::to_value(&snapshot).expect("snapshot serializes");
+        let device = &value["settings"]["display"]["devices"][0];
+        assert!(
+            device.get("token").is_none(),
+            "snapshots must not expose display bearer tokens: {device}"
+        );
+
+        let disk = std::fs::read_to_string(temp.join("settings.json")).expect("settings file");
+        assert!(disk.contains("secret-screen-token"));
+
+        // A webview sending the redacted device list back still deserializes;
+        // `commands::save_settings` replaces it with the live record.
+        let parsed: Settings =
+            serde_json::from_value(value["settings"].clone()).expect("redacted settings parse");
+        assert_eq!(parsed.display.devices.len(), 1);
+        assert!(parsed.display.devices[0].token.is_empty());
         let _ = std::fs::remove_dir_all(temp);
     }
 }

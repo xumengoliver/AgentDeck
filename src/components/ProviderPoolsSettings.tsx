@@ -98,9 +98,9 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
       <section className="settings-card prov-pools-card">
         <div className="settings-card-head">
           <span className="settings-card-icon"><Wallet size={16} /></span>
-          <div><h2>其他账号池</h2><p>Kimi · MiniMax · GPT · Claude</p></div>
+          <div><h2>其他 API 账号池</h2><p>Kimi · MiniMax · GPT · Claude</p></div>
         </div>
-        <p className="prov-empty">演示模式不读取本机其他账号池。</p>
+        <p className="prov-empty">演示模式不读取本机其他 API 账号池。</p>
       </section>
     );
   }
@@ -150,9 +150,10 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
       <div className="settings-card-head">
         <span className="settings-card-icon"><Wallet size={16} /></span>
         <div>
-          <h2>其他账号池</h2>
+          <h2>其他 API 账号池</h2>
           <p>API Key 池 · 自动切换 · Kimi / MiniMax / GPT / Claude</p>
         </div>
+        <span className="instant-badge" title="账号池修改会立即保存，不需要页面「保存设置」">即时生效</span>
         {current && (
           <span className="pool-head-actions">
             <button
@@ -176,6 +177,7 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
             key={provider.provider}
             type="button"
             className={cn("prov-tab", provider.provider === current?.provider && "is-active")}
+            aria-pressed={provider.provider === current?.provider}
             onClick={() => { setSelected(provider.provider); setEditing(null); }}
           >
             <span>{SHORT[provider.provider] ?? provider.title}</span>
@@ -228,11 +230,11 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
             <div className="prov-editor">
               <div className="prov-editor-head">
                 <strong>{editing.id ? "编辑账号" : `添加 ${SHORT[current.provider] ?? current.title} 账号`}</strong>
-                <button type="button" className="prov-icon" onClick={() => setEditing(null)}>×</button>
+                <button type="button" className="prov-icon" onClick={() => setEditing(null)} aria-label="关闭账号编辑器">×</button>
               </div>
               <div className="prov-editor-grid">
                 <label><span>名称</span><input value={editing.label} onChange={(event) => setEditing({ ...editing, label: event.target.value })} placeholder="主号" /></label>
-                <label><span>API Key</span><div className="prov-key"><input type={showKey ? "text" : "password"} value={editing.apiKey ?? ""} onChange={(event) => setEditing({ ...editing, apiKey: event.target.value })} placeholder={editing.id ? "留空不改" : "sk-..."} /><button type="button" onClick={() => setShowKey((value) => !value)}>{showKey ? "隐藏" : "显示"}</button></div></label>
+                <label><span>API Key</span><div className="prov-key"><input type={showKey ? "text" : "password"} value={editing.apiKey ?? ""} onChange={(event) => setEditing({ ...editing, apiKey: event.target.value })} placeholder={editing.id ? "留空不改" : "sk-..."} /><button type="button" onClick={() => setShowKey((value) => !value)} aria-label={showKey ? "隐藏账号 API Key" : "显示账号 API Key"}>{showKey ? "隐藏" : "显示"}</button></div></label>
                 <label><span>Base URL</span><input value={editing.baseUrl ?? ""} onChange={(event) => setEditing({ ...editing, baseUrl: event.target.value })} placeholder={current.proxyUrl.replace(/\/provider-pool\/.*$/, "")} /></label>
               </div>
               <div className="prov-editor-actions">
@@ -258,7 +260,7 @@ export function ProviderPoolsSettings({ pool, onRefresh, onToast }: Props) {
               <span>API Key</span>
               <code>{showProxyKey ? current.proxyKey : "••••••••••••••••"}</code>
               <button type="button" className="pool-icon-button" onClick={() => void copy(current.proxyKey, "代理 Key")} title="复制"><Copy size={13} /></button>
-              <button type="button" className="pool-icon-button" onClick={() => setShowProxyKey((value) => !value)} title={showProxyKey ? "隐藏" : "显示"}>{showProxyKey ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+              <button type="button" className="pool-icon-button" onClick={() => setShowProxyKey((value) => !value)} title={showProxyKey ? "隐藏代理 Key" : "显示代理 Key"} aria-label={showProxyKey ? "隐藏代理 Key" : "显示代理 Key"}>{showProxyKey ? <EyeOff size={13} /> : <Eye size={13} />}</button>
             </div>
             <p className="pool-proxy-help">
               {current.protocol === "anthropic" ? "把 Anthropic 客户端的 Base URL 指向这里，使用代理 Key。" : "把 OpenAI 兼容客户端的 Base URL 指向这里，使用代理 Key。"}

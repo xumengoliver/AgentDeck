@@ -262,7 +262,10 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
   };
 
   return (
-    <section className={cn("settings-card zcode-pool-card account-pool-card", !expanded && "is-collapsed")}>
+    <section
+      id="zcode-pool-card"
+      className={cn("settings-card zcode-pool-card account-pool-card", !expanded && "is-collapsed")}
+    >
       <div className="settings-card-head zcode-pool-head">
         <span className="settings-card-icon">
           <Wallet size={16} />
@@ -271,6 +274,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
           <h2>ZCode 账号池</h2>
           <p>国内 BigModel Coding Plan · 必须使用 Coding Plan 专用 Key</p>
         </div>
+        <span className="instant-badge" title="账号池修改会立即保存，不需要页面「保存设置」">即时生效</span>
         <span className="pool-head-actions">
           <button
             type="button"
@@ -293,6 +297,9 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
             type="button"
             className="pool-collapse-button"
             onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+            aria-controls="zcode-pool-card"
+            aria-label={expanded ? "收起 ZCode 账号池" : "展开 ZCode 账号池"}
             title={expanded ? "收起账号池" : "展开账号池"}
           >
             <ChevronDown size={14} className={expanded ? undefined : "is-collapsed"} />
@@ -302,7 +309,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
 
       <div className="pool-collapsed-note">
         <span>{pool.accounts.length === 0 ? "未配置账号 · 默认收起" : `${pool.accounts.length} 个账号 · 已收起`}</span>
-        <button type="button" onClick={() => setExpanded(true)}>
+        <button type="button" onClick={() => setExpanded(true)} aria-expanded={expanded} aria-controls="zcode-pool-card">
           {pool.accounts.length === 0 ? "配置账号池" : "展开"}
         </button>
       </div>
@@ -362,7 +369,7 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
         <div className="pool-editor">
           <div className="pool-editor-head">
             <strong>{editing.id ? "编辑账号" : "添加 ZCode 账号"}</strong>
-            <button type="button" className="pool-icon-button" onClick={() => setEditing(null)} title="关闭">
+            <button type="button" className="pool-icon-button" onClick={() => setEditing(null)} title="关闭" aria-label="关闭账号编辑器">
               <X size={14} />
             </button>
           </div>
@@ -396,7 +403,13 @@ export function ZcodePoolSettings({ pool, onRefresh, onToast }: ZcodePoolSetting
                 placeholder={editing.id ? "留空保留原 Key" : "粘贴 Coding Plan API Key"}
                 onChange={(event) => setEditing({ ...editing, apiKey: event.target.value })}
               />
-              <button type="button" className="pool-key-toggle" onClick={() => setShowKey((value) => !value)}>
+              <button
+                type="button"
+                className="pool-key-toggle"
+                onClick={() => setShowKey((value) => !value)}
+                aria-label={showKey ? "隐藏账号 API Key" : "显示账号 API Key"}
+                title={showKey ? "隐藏账号 API Key" : "显示账号 API Key"}
+              >
                 {showKey ? "隐藏" : "显示"}
               </button>
             </label>

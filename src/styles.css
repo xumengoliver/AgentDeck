@@ -9674,3 +9674,1213 @@ kbd {
   border-top: 0;
   background: linear-gradient(180deg, rgba(11, 16, 23, 0), rgba(11, 16, 23, 0.97) 34%);
 }
+
+/* The pinned decision bar must be opaque where it overlaps the detail text:
+   a translucent band made body copy show through (worst at 1080x700). The
+   soft edge lives in a pseudo-element above the bar instead. */
+.approval-actions {
+  background: #0b1017;
+  border-top: 1px solid var(--border-soft);
+}
+
+.approval-actions::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 16px;
+  background: linear-gradient(180deg, rgba(11, 16, 23, 0), #0b1017);
+  pointer-events: none;
+}
+
+/* ============================================================
+   1.0.0 release polish — tokens, minimum-window layout, hit
+   areas, contrast and the small surfaces added in this release.
+   Kept as one auditable pass, like the earlier "Flight Deck v2"
+   and "Console tonal pass" sections above.
+   ============================================================ */
+
+:root {
+  /* `--line` was referenced 37 times but never defined, so those borders
+     fell back to currentColor. Give them the hairline they asked for. */
+  --line: rgba(255, 255, 255, 0.085);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  /* Titles keep the Song serif; instrument numbers use a DIN-style face.
+     One token used to carry both, so Windows rendered 68px numbers in a
+     serif by accident. */
+  --font-title: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "PingFang SC", serif;
+  --font-num: "DIN Alternate", "Bahnschrift", "DIN Next Condensed", "Roboto Condensed",
+    "Segoe UI", sans-serif;
+  --z-sticky: 30;
+  --z-rail: 60;
+  --z-drawer: 90;
+  --z-modal: 120;
+  --z-toast: 130;
+}
+
+/* --- Typography: titles vs instrument numbers -------------------------- */
+
+.page-title {
+  font-family: var(--font-title);
+}
+
+.deck-readiness-number strong,
+.deck-metric > strong {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-readiness-number strong {
+  letter-spacing: -0.035em;
+}
+
+.deck-metric > strong {
+  letter-spacing: 0;
+}
+
+/* Numbers that change while you watch must not shift their column. */
+.deck-metric > strong,
+.deck-metric > small,
+.deck-readiness-number,
+.quota-radar-value,
+.strip-progress-head strong,
+.strip-data b,
+.session-progress-top strong,
+.session-context-cell,
+.session-quota-cell,
+.sum-value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Contrast: retire the light-paper leftovers ------------------------ */
+
+.app-shell .strip-error {
+  color: #d98a80; /* 2.59:1 -> 7.04:1 on #0d1316 */
+}
+
+.app-shell .strip-clearance {
+  background: rgba(240, 180, 41, 0.12);
+}
+
+.app-shell .strip-clearance span {
+  color: #e8bd72; /* 2.99:1 -> 8.05:1 */
+}
+
+.prov-tab em {
+  color: var(--faint); /* 4.21:1 -> 5.6:1 */
+}
+
+/* The clearance block used to be a 190px column with one line and ~85%
+   empty space. It now reads as a three-line clearance note. */
+.app-shell .strip-clearance {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-width: 176px;
+}
+
+.strip-clearance-title {
+  font-weight: 600;
+}
+
+/* The legacy rule let the label grow and pushed the CTA to the bottom;
+   in the column layout it must keep its own height. */
+.strip-clearance > span {
+  flex: 0 0 auto;
+}
+
+.strip-clearance-meta {
+  color: var(--paper-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.strip-clearance button {
+  min-height: 24px;
+  align-items: center;
+}
+
+/* --- Hit areas: WCAG 2.5.8 AA (24x24), primary controls 28-36 --------- */
+
+.activity-open {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -3px -4px;
+  padding: 0;
+}
+
+.activity-item:hover .activity-open,
+.activity-item:focus-within .activity-open,
+.activity-open:focus-visible {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.rail-link {
+  min-height: 24px;
+  margin: -2px;
+  padding: 2px;
+}
+
+.path-copy,
+.link-button,
+.meta-link,
+.strip-clearance button {
+  min-height: 24px;
+}
+
+.strip-action,
+.strip-actions .icon-button,
+.icon-button.tiny {
+  width: 28px;
+  height: 28px;
+}
+
+.segment {
+  min-height: 26px;
+  white-space: nowrap;
+}
+
+.filter-chip {
+  min-height: 26px;
+  white-space: nowrap;
+}
+
+.approval-tab,
+.code-tab,
+.prov-tab {
+  min-height: 28px;
+}
+
+.toggle {
+  min-height: 24px;
+}
+
+.sidebar-filter-clear {
+  min-height: 24px;
+}
+
+/* --- Focus visibility ------------------------------------------------ */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  top: -56px;
+  left: 12px;
+  z-index: 999;
+  padding: 8px 12px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: #11150a;
+  font-size: 12px;
+  font-weight: 600;
+  transition: top 0.12s ease;
+}
+
+.skip-link:focus-visible {
+  top: 10px;
+  outline: 2px solid #11150a;
+  outline-offset: 2px;
+}
+
+.main-scroll:focus,
+.main-scroll:focus-visible {
+  outline: none;
+}
+
+.session-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Controls inside `overflow:hidden` strips lose their ring at the edges;
+   keep the ring inside the clip box instead. */
+.flight-strip .strip-tools button:focus-visible,
+.flight-strip .strip-child:focus-visible,
+.strip-child-list button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* --- Activity right rail: three aligned panels ----------------------- */
+
+.activity-layout > .activity-rail {
+  flex: 1 1 auto;
+  align-items: stretch;
+  justify-items: normal;
+}
+
+.activity-layout > .activity-rail > * {
+  width: 100%;
+}
+
+/* --- Command palette: no half-cut rows at the scroll edge ------------- */
+
+.palette-body {
+  mask-image: linear-gradient(180deg, #000 calc(100% - 20px), transparent);
+}
+
+/* --- Hover gaps on switches and tabs --------------------------------- */
+
+.toggle:hover {
+  border-color: var(--border-strong);
+}
+
+.prov-tab:hover,
+.code-tab:hover {
+  color: var(--text-soft);
+  border-color: var(--border-strong);
+}
+
+/* --- Frame alignment: top bar actions share the page's right edge ----- */
+
+.topbar {
+  padding-right: 30px;
+}
+
+/* --- Surfaces added in 1.0.0 ----------------------------------------- */
+
+.readonly-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 180, 41, 0.26);
+  border-radius: 4px;
+  background: rgba(240, 180, 41, 0.07);
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.readonly-banner svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: #e8bd72;
+}
+
+.readonly-banner strong {
+  color: #e8bd72;
+  font-weight: 600;
+}
+
+.instant-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 2px;
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.provider-scope-hint {
+  margin-top: 4px;
+  padding: 6px 2px 0;
+  border-top: 1px dashed var(--line);
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.data-stale-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 9px;
+  border: 1px solid rgba(240, 180, 41, 0.3);
+  border-radius: 999px;
+  background: rgba(240, 180, 41, 0.08);
+  color: #e8bd72;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.data-stale-pill i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #e8bd72;
+}
+
+.unsaved-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 121;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(3, 5, 8, 0.68);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.unsaved-dialog {
+  width: min(430px, 92vw);
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #0d1219;
+  box-shadow: var(--shadow-lg);
+}
+
+.unsaved-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.unsaved-dialog p {
+  margin: 0 0 16px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.unsaved-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.unsaved-dialog-actions .button {
+  height: 32px;
+}
+
+/* --- Compact desktop: 1080-1160, the application's minimum window -----
+   The 1040/1060 breakpoints never fire inside the desktop app
+   (tauri.conf.json minWidth = 1080), and the Flight Deck base grid is
+   declared after them, so 1080 rendered the full 1440 layout squeezed
+   into 784px. This block is the single consolidation point for the
+   compact window: one column for overview/settings/activity, two aligned
+   rail panels, a 2x2 metric grid and 8-column sessions table. */
+
+@media (max-width: 1160px) {
+  .page {
+    --page-pad-x: 24px;
+    --page-pad-y: 22px;
+  }
+
+  .page-title {
+    font-size: 34px;
+  }
+
+  .page-heading {
+    flex-wrap: wrap;
+    row-gap: 12px;
+    align-items: flex-start;
+  }
+
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    margin-top: 18px;
+  }
+
+  .overview-rail {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 22px;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .rail-panel:nth-child(2) {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .source-panel {
+    grid-column: auto;
+  }
+
+  .deck-board {
+    grid-template-columns: minmax(0, 1fr) 240px;
+  }
+
+  .deck-tape {
+    display: none;
+  }
+
+  .deck-readiness-row {
+    gap: 16px;
+  }
+
+  .deck-readiness-number strong {
+    font-size: 56px;
+  }
+
+  .deck-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .deck-metric {
+    padding: 10px 12px 11px 0;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .deck-metric:nth-child(-n + 2) {
+    border-top: 0;
+  }
+
+  .deck-metric + .deck-metric {
+    padding-left: 0;
+  }
+
+  .deck-metric:nth-child(2n) {
+    padding-left: 14px;
+    border-left: 1px solid var(--line);
+  }
+
+  .deck-metric > small {
+    white-space: normal;
+  }
+
+  .section-head {
+    flex-wrap: wrap;
+    row-gap: 10px;
+    align-items: flex-start;
+  }
+
+  .fleet-toolbar {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .section-heading-title,
+  .section-heading-sub {
+    white-space: nowrap;
+  }
+
+  .sessions-toolbar {
+    gap: 8px;
+    row-gap: 8px;
+  }
+
+  .activity-toolbar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .activity-search {
+    flex: 1 1 220px;
+    width: auto;
+  }
+
+  .search-field {
+    flex: 1 1 240px;
+    width: auto;
+    min-width: 200px;
+  }
+
+  .toolbar-chips {
+    flex: 1 0 100%;
+  }
+
+  /* Keep all eight session columns at the minimum window instead of
+     silently dropping the quota column. */
+  .sessions-table-head,
+  .session-row {
+    grid-template-columns: minmax(140px, 1.4fr) 72px minmax(118px, 1.2fr) 84px 62px 72px 54px 66px;
+    gap: 7px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .sessions-table-head > span:nth-child(6),
+  .session-quota-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  /* At the minimum window the identity column needs its width for the
+     session name: shrink the provider mark and drop the duplicate child
+     count chip (the subagent row still shows its parent below). */
+  .session-identity .provider-mark {
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 7px;
+  }
+
+  .session-name .session-child-count {
+    display: none;
+  }
+
+  .settings-layout,
+  .activity-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-side,
+  .activity-rail {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px;
+  }
+
+  .activity-layout > .activity-rail > .info-panel {
+    grid-column: 1 / -1;
+  }
+
+  .approval-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agent-drawer {
+    width: min(600px, 88vw);
+  }
+
+  .topbar {
+    gap: 10px;
+    padding-right: 20px;
+  }
+
+  .topbar-context {
+    display: flex;
+    min-width: 0;
+  }
+
+  .topbar-context-path {
+    max-width: 110px;
+  }
+
+  .topbar-clock {
+    display: none;
+  }
+
+  .brand {
+    min-width: 178px;
+  }
+
+  .search-trigger {
+    width: 200px;
+  }
+}
+
+/* --- Motion: no endless spinners under reduced motion ----------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .spin,
+  .activity-spinner,
+  .is-spinning svg,
+  .loading-bar span {
+    animation: none;
+  }
+}
+
+/* ============================================================
+   1.0.0 track integration — styles requested by the review fixes
+   (flight strip title button, clearance meta, connection states,
+   approval resolution tones, activity rail headings, integration
+   notes, 1080 session actions).
+   ============================================================ */
+
+/* Flight strip title is a real button now (A11Y-04): keep heading look. */
+.strip-titleline h3 {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.strip-titleline h3 .strip-open {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  cursor: pointer;
+}
+
+.strip-titleline h3 .strip-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 2px;
+}
+
+/* Clearance block: title stays the warning tone, meta line recedes. */
+.app-shell .strip-clearance .strip-clearance-meta {
+  color: var(--paper-muted); /* ≈4.9:1 on the clearance background */
+}
+
+.app-shell .strip-clearance {
+  min-width: 170px;
+  gap: 5px;
+  padding: 12px;
+}
+
+/* Zero-state restraint: four zeros should not shout. */
+.deck-metrics.is-dimmed,
+.deck-readiness-number.is-empty {
+  opacity: 0.55;
+}
+
+/* Read-only surfaces explain themselves instead of only using title. */
+.strip-readonly-hint {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border: 1px solid var(--paper-line);
+  color: var(--paper-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.session-readonly-note {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.session-actions .icon-button {
+  flex: 0 0 auto;
+}
+
+/* Connection states in the top bar. */
+.live-pill.is-degraded {
+  border-color: rgba(251, 113, 133, 0.32);
+  background: rgba(251, 113, 133, 0.08);
+  color: #f2a3ae;
+}
+
+.live-pill-dot.is-degraded {
+  background: currentColor;
+  box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.12);
+  animation: none;
+}
+
+/* Fatal screen / ErrorBoundary: readable diagnostics, still compact. */
+.fatal-checklist {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  text-align: left;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.fatal-checklist li {
+  margin: 1px 0;
+}
+
+.fatal-details {
+  margin-top: 13px;
+  text-align: left;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.fatal-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 2px 0;
+}
+
+.fatal-details summary:hover {
+  color: var(--text-soft);
+}
+
+.fatal-details pre {
+  margin: 7px 0 0;
+  max-height: 150px;
+  overflow: auto;
+  padding: 8px 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.028);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.loading-hint {
+  max-width: 340px;
+  padding: 0 20px;
+  text-align: center;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.search-kbd-text {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.toast-close,
+.search-clear {
+  width: 28px;
+  height: 28px;
+}
+
+/* Activity right-rail panels use h2 now (no heading level skip). */
+.rail-head h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Approval detail context. */
+.approval-detail-project {
+  display: block;
+  margin: 0 0 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.approval-session-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.approval-session-row code {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.approval-session-row .icon-button.tiny {
+  flex: 0 0 auto;
+}
+
+/* Third resolution tone: expired is neither success nor rejection. */
+.approval-resolution.is-expired {
+  color: var(--warn);
+  background: rgba(240, 180, 41, 0.1);
+}
+
+.approval-resolved-banner.is-denied {
+  border-color: rgba(251, 113, 133, 0.18);
+  background: rgba(251, 113, 133, 0.05);
+  color: var(--danger);
+}
+
+.approval-resolved-banner.is-expired {
+  border-color: rgba(240, 180, 41, 0.22);
+  background: rgba(240, 180, 41, 0.05);
+  color: var(--warn);
+}
+
+.approval-wait.is-resolved {
+  color: var(--faint);
+}
+
+/* Integrations: state text instead of a disabled-looking button. */
+.integration-actions-note {
+  display: inline-flex;
+  align-items: center;
+  min-height: 27px;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.gateway-uptime {
+  white-space: nowrap;
+}
+
+/* Events whose agent is no longer in the snapshot are not buttons. */
+.timeline-card.is-static {
+  cursor: default;
+}
+
+.timeline-card.is-static:hover {
+  border-color: var(--border-soft);
+  background: rgba(12, 17, 25, 0.62);
+}
+
+@media (max-width: 1120px) {
+  .session-readonly-note {
+    flex: 1 0 100%;
+    margin-left: 0;
+  }
+}
+
+/* ============================================================
+   1.0.0 dialog / settings integration styles
+   ============================================================ */
+
+/* Agent detail: inline approval context + risk reason (no string soup). */
+.inline-approval-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.inline-approval-context-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.inline-approval-context-item svg {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.inline-approval-context-label {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.inline-approval-session {
+  min-width: 0;
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.inline-approval-context-item .icon-button.tiny {
+  flex: 0 0 auto;
+}
+
+.inline-approval-risk-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 7px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+.inline-approval-risk-note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.inline-approval.risk-high .inline-approval-risk-note svg {
+  color: var(--danger);
+}
+
+.inline-approval.risk-low .inline-approval-risk-note svg {
+  color: var(--muted);
+}
+
+.inline-approval-actions .button-small {
+  min-height: 28px;
+  padding: 4px 10px;
+}
+
+.drawer-readonly-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--accent-dim);
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.drawer-readonly-note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.meta-link:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+/* Command palette: truncation hint, empty-state action, option reset. */
+.palette-hint {
+  margin: 0;
+  padding: 6px 14px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--faint);
+  border-top: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.palette-hint::before {
+  content: "…";
+  margin-right: 4px;
+  color: var(--muted);
+}
+
+.palette-empty-action {
+  margin-top: 2px;
+  padding: 5px 10px;
+  min-height: 24px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.palette-empty-action:hover {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+.palette-empty-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.palette-option {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  user-select: none;
+}
+
+.palette-option:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.palette-body {
+  scroll-padding-block: 24px;
+}
+
+.palette-group-label {
+  position: sticky;
+  top: -7px;
+  z-index: 1;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  background: #0b1017;
+  padding: 5px 8px;
+}
+
+/* Scrims are click-to-close surfaces, not buttons in the tab order. */
+.drawer-scrim,
+.palette-scrim {
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: default;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.main-scroll {
+  scrollbar-gutter: stable;
+}
+
+/* Settings: approval downgrade warning + update card + disabled tones. */
+.approval-mode-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 9px 15px;
+  border-bottom: 1px solid var(--border-soft);
+  color: #e8bd72;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.approval-mode-warning svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.update-release-name {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.update-fallback {
+  margin: 0;
+  color: #e8bd72;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.update-release-link {
+  width: 100%;
+  justify-content: center;
+  height: 28px;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.update-notes {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.update-notes summary {
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.update-notes summary::-webkit-details-marker {
+  display: none;
+}
+
+.update-notes summary::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 4px;
+  transition: transform 0.12s ease;
+}
+
+.update-notes[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.update-notes p {
+  margin: 6px 0 0;
+  max-height: 132px;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--faint);
+}
+
+.readonly-banner p {
+  margin: 2px 0 0;
+}
+
+.readonly-banner p + p {
+  margin-top: 3px;
+}
+
+/* Read-only must dim controls, not the explanation text. */
+.settings-lock-fieldset:disabled .settings-card {
+  opacity: 1;
+}
+
+.settings-lock-fieldset:disabled .settings-card > .settings-card-head,
+.settings-lock-fieldset:disabled .settings-card .pool-head-actions,
+.settings-lock-fieldset:disabled .settings-card .prov-tabs,
+.settings-lock-fieldset:disabled .settings-card .pool-toolbar,
+.settings-lock-fieldset:disabled .settings-card .pool-empty-box,
+.settings-lock-fieldset:disabled .settings-card .pool-proxy-box {
+  opacity: 0.6;
+}
+
+.prov-tab em {
+  color: var(--muted);
+}
+
+.model-add-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Release-gate follow-ups: close the last sub-24px pointer targets. */
+.strip-titleline h3 {
+  line-height: 24px;
+}
+
+.strip-titleline h3 .strip-open {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.strip-child {
+  height: 24px;
+}
+
+.code-copy {
+  min-height: 24px;
+}
+
+.pool-collapse-button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  flex: 0 0 auto;
+}
+
+.pool-reset-cards button {
+  min-height: 24px;
+  padding: 2px 8px;
+}
+
+/* Programmatic focus lands on the page h1 / drawer container after a view
+   change; it is not an interactive control, so it takes no visible ring. */
+.page-title:focus,
+.page-title:focus-visible,
+h1[tabindex="-1"]:focus,
+h1[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
+/* The palette input is frameless inside a bordered row: highlight the row,
+   not a rectangle hugging the text caret. */
+.palette-input-row:focus-within {
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.palette-input-row input:focus,
+.palette-input-row input:focus-visible {
+  outline: none;
+}

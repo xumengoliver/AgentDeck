@@ -9,13 +9,33 @@ import {
 } from "./quotaSubscriptions";
 
 describe("quotaSubscriptions", () => {
-  it("collects Claude, Codex and each ZCode account as one subscription", () => {
+  it("collects each provider, including weekly-only ones, and every ZCode account", () => {
     const subscriptions = collectQuotaSubscriptions(demoSnapshot);
-    expect(subscriptions).toHaveLength(5);
+    expect(subscriptions).toHaveLength(6);
     expect(subscriptions.map((item) => item.name)).toEqual(
-      expect.arrayContaining(["Claude Code", "Codex CLI", "Max 主号", "Max 备号", "Max 三号"])
+      expect.arrayContaining([
+        "Claude Code",
+        "Codex CLI",
+        "DeepSeek Harness",
+        "Max 主号",
+        "Max 备号",
+        "Max 三号"
+      ])
     );
     expect(subscriptions.filter((item) => item.provider === "zcode")).toHaveLength(3);
+  });
+
+  it("keeps a weekly-only provider as its own card instead of dropping it", () => {
+    const weeklyOnly = demoSnapshot.agents.find(
+      (agent) => agent.provider === "dsh" && agent.quota.some((quota) => quota.kind === "weekly")
+    );
+    expect(weeklyOnly).toBeTruthy();
+    const subscriptions = collectQuotaSubscriptions(demoSnapshot);
+    const dsh = subscriptions.find((item) => item.provider === "dsh");
+    expect(dsh).toBeTruthy();
+    expect(dsh!.weekly).toBeTruthy();
+    expect(dsh!.five).toBeUndefined();
+    expect(dsh!.status).toBe("ready");
   });
 
   it("keeps ZCode accounts visible when pool routing is disabled", () => {
@@ -66,7 +86,7 @@ describe("quotaSubscriptions", () => {
 
   it("formats countdowns and remaining balance", () => {
     expect(formatQuotaCountdown(2 * 3_600_000 + 14 * 60_000 + 32_000)).toBe("02:14:32");
-    expect(formatQuotaCountdown(3 * 86_400_000 + 4 * 3_600_000 + 12 * 60_000)).toBe("3天 04:12");
+    expect(formatQuotaCountdown(3 * 86_400_000 + 4 * 3_600_000 + 12 * 60_000)).toBe("3 天 04:12");
     expect(formatQuotaCountdown(-1)).toBe("即将重置");
     expect(formatQuotaResetClock(null)).toBe("重置时间未知");
     expect(quotaRemainingPct({ usedPct: 62, resetsAt: null, label: "5h" })).toBe(38);

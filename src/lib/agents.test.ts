@@ -6,9 +6,13 @@ import {
   compactPath,
   countSubagents,
   findParent,
+  flattenGroups,
   groupAgents,
+  groupPriority,
+  groupUpdatedAt,
   isAgentUnfinished,
-  primaryWorkspaceAgent
+  primaryWorkspaceAgent,
+  statusPriority
 } from "./agents";
 
 describe("agent grouping", () => {
@@ -153,5 +157,92 @@ describe("workspace context", () => {
     expect(compactPath("C:\\Users\\me\\project")).toBe("~\\project");
     expect(compactPath("")).toBe("本地工作区");
     expect(compactPath(null)).toBe("本地工作区");
+  });
+});
+
+describe("agent grouping with malformed parents", () => {
+  const session = (
+    id: string,
+    parentId: string | null,
+    overrides: Partial<(typeof demoSnapshot.agents)[number]> = {}
+  ) => ({
+    ...demoSnapshot.agents[0],
+    id,
+    parentId,
+    isSubagent: parentId !== null,
+    ...overrides
+  });
+
+  it("degrades two parents that point at each other to roots", () => {
+    const a = session("cycle:a", "cycle:b", { status: "working" as const });
+    const b = session("cycle:b", "cycle:a", { status: "idle" as const });
+    const groups = groupAgents([a, b]);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.agent.id)).toEqual(["cycle:a", "cycle:b"]);
+    expect(flattenGroups(groups).map((agent) => agent.id)).toEqual(["cycle:a", "cycle:b"]);
+  });
+
+  it("rounds a longer parent ring back to roots so no session vanishes", () => {
+    const a = session("ring:a", "ring:b");
+    const b = session("ring:b", "ring:c");
+    const c = session("ring:c", "ring:a");
+    const groups = groupAgents([a, b, c]);
+    expect(groups).toHaveLength(3);
+    expect(flattenGroups(groups)).toHaveLength(3);
+  });
+
+  it("promotes a child that points into a cycle as well", () => {
+    const a = session("ring:a", "ring:b");
+    const b = session("ring:b", "ring:a");
+    const child = session("ring:child", "ring:a");
+    const groups = groupAgents([a, b, child]);
+    expect(flattenGroups(groups).map((agent) => agent.id).sort()).toEqual([
+      "ring:a",
+      "ring:b",
+      "ring:child"
+    ]);
+  });
+
+  it("keeps a self-referencing session visible", () => {
+    const self = session("self:ref", "self:ref");
+    const groups = groupAgents([self]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].agent.id).toBe("self:ref");
+  });
+});
+
+describe("status priority", () => {
+  it("matches the backend snapshot order", () => {
+    const statuses: AgentStatus[] = [
+      "working",
+      "waiting",
+      "approval",
+      "idle",
+      "error",
+      "paused",
+      "offline"
+    ];
+    const ranked = [...statuses].sort((a, b) => statusPriority(a) - statusPriority(b));
+    expect(ranked).toEqual(["approval", "error", "working", "waiting", "paused", "idle", "offline"]);
+  });
+
+  it("ranks a group by its most urgent child and its newest update", () => {
+    const parent = {
+      ...demoSnapshot.agents[0],
+      id: "group:parent",
+      status: "idle" as const,
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    };
+    const child = {
+      ...demoSnapshot.agents[0],
+      id: "group:child",
+      parentId: parent.id,
+      isSubagent: true,
+      status: "error" as const,
+      updatedAt: "2026-01-02T00:00:00.000Z"
+    };
+    const [group] = groupAgents([parent, child]);
+    expect(groupPriority(group)).toBe(statusPriority("error"));
+    expect(groupUpdatedAt(group)).toBe(Date.parse(child.updatedAt));
   });
 });

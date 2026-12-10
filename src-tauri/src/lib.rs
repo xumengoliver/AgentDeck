@@ -155,6 +155,13 @@ fn setup_notifications(state: &SharedState) {
         tauri::async_runtime::spawn(async move {
             match action_id.as_str() {
                 "approve" | "deny" => {
+                    // Native notification buttons are a second write path:
+                    // refuse them while read-only with the same shared guard
+                    // the IPC command and HTTP endpoint use (LOGIC-02).
+                    if let Some(blocked) = state::guard_write(shared.read_only().await) {
+                        tracing::warn!("{}", blocked.message);
+                        return;
+                    }
                     if let Some(notification_id) = notification_id {
                         shared
                             .resolve_approval_from_notification(notification_id, &action_id)

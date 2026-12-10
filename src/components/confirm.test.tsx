@@ -1,13 +1,79 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { createPortal } from "react-dom";
 import { ConfirmButton, confirm, useArmedAction, useBusyAction } from "./confirm";
+import { useDialogFocus } from "./dialogFocus";
 import { Toasts } from "./Toasts";
 
 afterEach(cleanup);
 
 /** Real waits: the confirm logic reads the clock, so faking timers would not reach it. */
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function ContainerDialog({ onClose = () => undefined }: { onClose?: () => void }) {
+  const ref = useDialogFocus<HTMLDivElement>(onClose, { focusContainer: true });
+  return (
+    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label="测试对话框">
+      <button type="button">第一个</button>
+      <button type="button">最后一个</button>
+    </div>
+  );
+}
+
+/** Renders a surface whose focus container is a child of a test-only `.app-body`. */
+function HostedDialog({ inner = false }: { inner?: boolean }) {
+  const outerRef = useDialogFocus<HTMLDivElement>(() => undefined, { focusContainer: true });
+  const innerRef = useDialogFocus<HTMLDivElement>(() => undefined, { focusContainer: true });
+  return (
+    <>
+      <div ref={outerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="外层">
+        <button type="button">外层按钮</button>
+      </div>
+      {inner && (
+        <div ref={innerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="内层">
+          <button type="button">内层按钮</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+const fixture = (className: string, parent: HTMLElement = document.body) => {
+  const element = document.createElement("div");
+  element.className = className;
+  parent.appendChild(element);
+  return element;
+};
+
+/** Outer modal renders inside the `.drawer-layer` fixture; the inner one portals to body. */
+function LayerInner({ open }: { open: boolean }) {
+  const innerRef = useDialogFocus<HTMLDivElement>(() => undefined, { focusContainer: true, open });
+  if (!open) return null;
+  return createPortal(
+    <div ref={innerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="面板">
+      <button type="button">面板按钮</button>
+    </div>,
+    document.body
+  );
+}
+
+function LayerHosted({ inner }: { inner: boolean }) {
+  const outerRef = useDialogFocus<HTMLDivElement>(() => undefined, { focusContainer: true });
+  const layer = document.querySelector<HTMLElement>(".drawer-layer");
+  return (
+    <>
+      {layer &&
+        createPortal(
+          <div ref={outerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="抽屉">
+            <button type="button">抽屉按钮</button>
+          </div>,
+          layer
+        )}
+      <LayerInner open={inner} />
+    </>
+  );
+}
 
 describe("ConfirmButton", () => {
   it("acts only on a second click that comes after the reader has seen the new label", async () => {
@@ -28,6 +94,20 @@ describe("ConfirmButton", () => {
     await wait(400);
     fireEvent.click(screen.getByRole("button", { name: "再次点击确认" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces the armed second-click state through a live region", () => {
+    render(
+      <ConfirmButton confirmLabel="再次点击确认" onConfirm={() => undefined}>
+        删除
+      </ConfirmButton>
+    );
+
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    expect(status.textContent).toBe("再次点击确认");
+    expect(screen.getByRole("button", { name: "再次点击确认" }).getAttribute("data-confirm-armed")).toBe("true");
   });
 
   it("resets by itself when the second click comes too late", async () => {
@@ -239,5 +319,93 @@ describe("Toasts", () => {
     expect(screen.getByRole("alert").textContent).toContain("保存失败");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "关闭提示" })).toHaveLength(2);
+  });
+});
+
+describe("useDialogFocus", () => {
+  it("does not let Shift+Tab escape when the modal container itself has focus", () => {
+    render(<ContainerDialog />);
+    const dialog = screen.getByRole("dialog");
+    expect(document.activeElement).toBe(dialog);
+
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(document.activeElement?.textContent).toBe("最后一个");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Tab" });
+    expect(document.activeElement?.textContent).toBe("第一个");
+  });
+
+  it("pulls focus back into the modal after it escaped to the background", () => {
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    render(<ContainerDialog />);
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+
+    fireEvent.keyDown(outside, { key: "Tab" });
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    outside.remove();
+  });
+
+  it("inerts the app chrome and locks page scrolling while open, releasing both on close", () => {
+    const topbar = fixture("topbar");
+    const appBody = fixture("app-body");
+    const main = fixture("main-scroll", appBody);
+
+    const view = render(<ContainerDialog />);
+    expect(topbar.hasAttribute("inert")).toBe(true);
+    expect(appBody.hasAttribute("inert")).toBe(true);
+    expect(main.style.overflow).toBe("hidden");
+
+    view.unmount();
+    expect(topbar.hasAttribute("inert")).toBe(false);
+    expect(appBody.hasAttribute("inert")).toBe(false);
+    expect(main.style.overflow).toBe("");
+    topbar.remove();
+    appBody.remove();
+  });
+
+  it("keeps the background locked while a nested modal is still open", () => {
+    const appBody = fixture("app-body");
+    const view = render(<HostedDialog inner />);
+    expect(appBody.hasAttribute("inert")).toBe(true);
+
+    view.rerender(<HostedDialog inner={false} />);
+    expect(appBody.hasAttribute("inert")).toBe(true);
+
+    view.unmount();
+    expect(appBody.hasAttribute("inert")).toBe(false);
+    appBody.remove();
+  });
+
+  it("inerts the modal surface underneath a nested modal and restores it on close", () => {
+    const drawerLayer = fixture("drawer-layer");
+    const view = render(<LayerHosted inner />);
+    expect(drawerLayer.hasAttribute("inert")).toBe(true);
+
+    view.rerender(<LayerHosted inner={false} />);
+    expect(drawerLayer.hasAttribute("inert")).toBe(false);
+
+    view.unmount();
+    drawerLayer.remove();
+  });
+
+  it("falls back to the page heading when the opener unmounted instead of stranding focus", () => {
+    const main = document.createElement("main");
+    const heading = document.createElement("h1");
+    heading.textContent = "会话";
+    main.appendChild(heading);
+    document.body.appendChild(main);
+    const opener = document.createElement("button");
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const view = render(<ContainerDialog />);
+    opener.remove();
+    view.unmount();
+
+    expect(document.activeElement).toBe(heading);
+    main.remove();
   });
 });

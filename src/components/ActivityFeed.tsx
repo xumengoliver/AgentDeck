@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   CircleDot,
   MessageSquare,
@@ -10,7 +11,7 @@ import {
 } from "lucide-react";
 import type { Agent, DeckEvent, EventKind } from "../types";
 import { providerOf } from "../lib/providers";
-import { cn, clockTime } from "../lib/format";
+import { cn, clockTime, dateTime } from "../lib/format";
 
 const ICONS: Record<EventKind, typeof Terminal> = {
   status: CircleDot,
@@ -22,6 +23,18 @@ const ICONS: Record<EventKind, typeof Terminal> = {
   quota: Timer,
   approval: ShieldAlert,
   system: Terminal
+};
+
+const KIND_LABEL: Record<EventKind, string> = {
+  status: "状态",
+  tool: "工具调用",
+  todo: "任务",
+  message: "消息",
+  result: "结果",
+  error: "异常",
+  quota: "额度",
+  approval: "审批",
+  system: "系统"
 };
 
 interface ActivityFeedProps {
@@ -43,26 +56,40 @@ export function ActivityFeed({ events, agents, limit = 6, onAgent, dense = false
         return (
           <li key={event.id} className={cn("activity-item", `level-${event.level}`)}>
             <span className="activity-rail">
-              <span className={cn("activity-icon-box", `kind-${event.kind}`)} style={{ color: meta.color }}>
+              <span
+                className={cn("activity-icon-box", `kind-${event.kind}`)}
+                style={{ color: meta.color }}
+                title={KIND_LABEL[event.kind]}
+                aria-hidden="true"
+              >
                 <Icon size={13} />
               </span>
             </span>
             <div className="activity-content">
               <div className="activity-topline">
                 <span className="activity-agent">{agent?.project ?? meta.short}</span>
-                <span className="activity-time">{clockTime(event.at)}</span>
+                <span className="activity-time" title={dateTime(event.at)}>
+                  {clockTime(event.at)}
+                </span>
               </div>
-              <p className="activity-title">{event.title}</p>
-              {event.detail && !dense && <p className="activity-detail">{event.detail}</p>}
+              <p className="activity-title" title={event.title}>
+                {event.title}
+              </p>
+              {event.detail && !dense && (
+                <p className="activity-detail" title={event.detail}>
+                  {event.detail}
+                </p>
+              )}
             </div>
             {agent && onAgent && (
               <button
                 type="button"
                 className="activity-open"
                 onClick={() => onAgent(agent)}
+                aria-label={`查看 ${agent.name} 的会话`}
                 title="查看会话"
               >
-                ↗
+                <ArrowUpRight size={12} aria-hidden="true" />
               </button>
             )}
           </li>

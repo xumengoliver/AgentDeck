@@ -70,6 +70,8 @@ interface DisplaySettingsSectionProps {
   /** Runtime state of the LAN feed, from the dashboard snapshot. */
   feed?: DisplayStatus | null;
   readOnly: boolean;
+  /** Marks the dialog save as immediate (it writes without the page save button). */
+  instant?: boolean;
   /** Persists the full settings with `display` merged in, like the page save button. */
   onSave: (display: DisplaySettings) => Promise<void>;
   onToast: (message: string) => void;
@@ -84,6 +86,7 @@ export function DisplaySettingsSection({
   display,
   feed,
   readOnly,
+  instant = false,
   onSave,
   onToast,
   onRefresh
@@ -112,6 +115,11 @@ export function DisplaySettingsSection({
                 <span className={cn("status-dot", status.tone === "live" && "is-live")} />
                 {status.text}
               </span>
+              {instant && (
+                <span className="instant-badge" title="在对话框里保存后立即生效，不受页面「保存设置」控制">
+                  即时生效
+                </span>
+              )}
             </div>
             <p className="display-card-description">
               把状态、进度与余额显示到桌面上的硬件屏幕。
@@ -178,7 +186,9 @@ function DisplayDialog({
   const sectionTwoId = useId();
   const sectionThreeId = useId();
   const advancedId = useId();
+  const hintId = useId();
   const readOnlyTitle = readOnly ? READ_ONLY_TITLE : undefined;
+  const readOnlyDescription = readOnly ? hintId : undefined;
 
   // Closing always means "discard the draft", so Cancel, X, Escape and the
   // backdrop share one path that is inert while a save is in flight.
@@ -377,6 +387,8 @@ function DisplayDialog({
                 checked={draft.enabled}
                 aria-label="启用状态推送"
                 disabled={readOnly || saving}
+                aria-disabled={readOnly || undefined}
+                aria-describedby={readOnlyDescription}
                 title={readOnlyTitle}
                 onChange={(checked) => setDraft({ ...draft, enabled: checked })}
               />
@@ -457,6 +469,8 @@ function DisplayDialog({
                           type="button"
                           className="button button-quiet"
                           disabled={readOnly || saving || deviceBusy !== null}
+                          aria-disabled={readOnly || undefined}
+                          aria-describedby={readOnlyDescription}
                           title={readOnlyTitle}
                           onClick={() => void forgetDevice(device)}
                         >
@@ -481,6 +495,8 @@ function DisplayDialog({
                         pairingLeft > 0 ||
                         enabledPending
                       }
+                      aria-disabled={readOnly || undefined}
+                      aria-describedby={readOnlyDescription}
                       title={
                         enabledPending
                           ? "保存设置后才能开放配对"
@@ -496,8 +512,10 @@ function DisplayDialog({
                       <button
                         type="button"
                         className="button button-quiet"
-                        disabled={readOnly || saving || deviceBusy !== null}
-                        title={readOnlyTitle}
+                          disabled={readOnly || saving || deviceBusy !== null}
+                          aria-disabled={readOnly || undefined}
+                          aria-describedby={readOnlyDescription}
+                          title={readOnlyTitle}
                         onClick={() => void forgetAllDevices()}
                       >
                         <Unplug size={13} /> 全部解除
@@ -547,6 +565,8 @@ function DisplayDialog({
                 aria-label="隐藏空数据页面"
                 checked={draft.skipEmptyPages}
                 disabled={readOnly || saving}
+                aria-disabled={readOnly || undefined}
+                aria-describedby={readOnlyDescription}
                 title={readOnlyTitle}
                 onChange={(checked) => setDraft({ ...draft, skipEmptyPages: checked })}
               />
@@ -561,6 +581,8 @@ function DisplayDialog({
                       checked={on}
                       aria-label={`显示${page.label}页面`}
                       disabled={readOnly || saving}
+                      aria-disabled={readOnly || undefined}
+                      aria-describedby={readOnlyDescription}
                       title={readOnlyTitle}
                       onChange={(checked) => setDraft(toggleDisplayPage(draft, page.id, checked))}
                     />
@@ -574,6 +596,8 @@ function DisplayDialog({
                         type="button"
                         aria-label={`上移${page.label}页面`}
                         disabled={readOnly || saving || !on || position <= 0}
+                        aria-disabled={readOnly || undefined}
+                        aria-describedby={readOnlyDescription}
                         title={readOnlyTitle}
                         onClick={() => setDraft(moveDisplayPage(draft, page.id, -1))}
                       >
@@ -583,6 +607,8 @@ function DisplayDialog({
                         type="button"
                         aria-label={`下移${page.label}页面`}
                         disabled={readOnly || saving || !on || position === draft.pages.length - 1}
+                        aria-disabled={readOnly || undefined}
+                        aria-describedby={readOnlyDescription}
                         title={readOnlyTitle}
                         onClick={() => setDraft(moveDisplayPage(draft, page.id, 1))}
                       >
@@ -601,6 +627,8 @@ function DisplayDialog({
                     aria-label="显示方式"
                     value={draft.pinned ?? ""}
                     disabled={readOnly || saving}
+                    aria-disabled={readOnly || undefined}
+                    aria-describedby={readOnlyDescription}
                     title={readOnlyTitle}
                     onChange={(event) =>
                       setDraft({
@@ -629,6 +657,8 @@ function DisplayDialog({
                       aria-label="每屏停留时间"
                       value={draft.intervalSecs}
                       disabled={readOnly || saving}
+                      aria-disabled={readOnly || undefined}
+                      aria-describedby={readOnlyDescription}
                       title={readOnlyTitle}
                       onChange={(event) =>
                         setDraft({ ...draft, intervalSecs: Number(event.target.value) })
@@ -686,6 +716,8 @@ function DisplayDialog({
                         min={1024}
                         max={65535}
                         disabled={readOnly || saving}
+                        aria-disabled={readOnly || undefined}
+                        aria-describedby={readOnlyDescription}
                         title={readOnlyTitle}
                         onChange={(event) =>
                           setDraft({ ...draft, port: Number(event.target.value) })
@@ -703,6 +735,8 @@ function DisplayDialog({
                       aria-label="允许新屏幕自动配对"
                       checked={draft.autoPair}
                       disabled={readOnly || saving}
+                      aria-disabled={readOnly || undefined}
+                      aria-describedby={readOnlyDescription}
                       title={readOnlyTitle}
                       onChange={(checked) => setDraft({ ...draft, autoPair: checked })}
                     />
@@ -722,6 +756,8 @@ function DisplayDialog({
                         placeholder="例如：上海，留空不显示"
                         value={draft.weatherCity}
                         disabled={readOnly || saving}
+                        aria-disabled={readOnly || undefined}
+                        aria-describedby={readOnlyDescription}
                         title={readOnlyTitle}
                         onChange={(event) =>
                           setDraft({ ...draft, weatherCity: event.target.value })
@@ -764,7 +800,7 @@ function DisplayDialog({
         </div>
 
         <footer className="display-dialog-foot">
-          <p className="display-dialog-hint">
+          <p className="display-dialog-hint" id={hintId}>
             修改只在保存后生效，屏幕下一次轮询就会切换。
             {readOnly && " 只读模式下不能修改监视屏设置。"}
           </p>
@@ -781,6 +817,8 @@ function DisplayDialog({
               type="button"
               className="button button-primary"
               disabled={readOnly || saving}
+              aria-disabled={readOnly || undefined}
+              aria-describedby={readOnlyDescription}
               title={readOnlyTitle}
               onClick={() => void saveDraft()}
             >

@@ -11,7 +11,7 @@ import type {
 } from "../types";
 import { demoSnapshot } from "../demo/demoSnapshot";
 import { deck } from "../lib/deckClient";
-import { Settings } from "./Settings";
+import { Settings, type SettingsGuard } from "./Settings";
 
 afterEach(() => {
   cleanup();
@@ -28,6 +28,7 @@ const snapshotWith = (overrides: Partial<DashboardSnapshot> = {}): DashboardSnap
 interface RenderOptions {
   onRefresh?: () => Promise<void>;
   onSave?: (settings: DeckSettings) => Promise<void>;
+  onGuardChange?: (guard: SettingsGuard | null) => void;
 }
 
 const renderSettings = (overrides: Partial<DashboardSnapshot> = {}, options: RenderOptions = {}) => {
@@ -41,6 +42,7 @@ const renderSettings = (overrides: Partial<DashboardSnapshot> = {}, options: Ren
       onClearEvents={noop}
       onToast={noop}
       onRefresh={onRefresh}
+      onGuardChange={options.onGuardChange}
     />
   );
   return { onSave, onRefresh };
@@ -120,7 +122,7 @@ describe("Settings hardware display section", () => {
         onRefresh={async () => undefined}
       />
     );
-    expect(screen.queryByText("有未保存的更改")).toBeNull();
+    expect(screen.queryByText(/项未保存/)).toBeNull();
 
     const display = first.settings.display!;
     const device = display.devices[0];
@@ -144,7 +146,7 @@ describe("Settings hardware display section", () => {
         onRefresh={async () => undefined}
       />
     );
-    expect(screen.queryByText("有未保存的更改")).toBeNull();
+    expect(screen.queryByText(/项未保存/)).toBeNull();
   });
 
   it("opens a dialog inside the focus trap and returns focus to the opener", async () => {
@@ -437,7 +439,7 @@ describe("Settings hardware display section", () => {
 });
 
 const availableUpdate: UpdateInfo = {
-  currentVersion: "0.11.3",
+  currentVersion: "1.0.0",
   latestVersion: "0.12.0",
   updateAvailable: true,
   releaseName: "AgentDeck 0.12.0",
@@ -470,7 +472,7 @@ describe("Settings update download", () => {
 
     renderSettings();
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
-    fireEvent.click(await screen.findByRole("button", { name: "下载并打开" }));
+    fireEvent.click(await screen.findByRole("button", { name: "下载并打开安装包" }));
 
     await waitFor(() => expect(subscribe).toHaveBeenCalledTimes(1));
     expect(download).toHaveBeenCalledWith(availableUpdate.downloadUrl, "0.12.0");
@@ -503,6 +505,221 @@ describe("Settings update download", () => {
     });
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
     expect(unsubscribe).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "下载并打开" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "下载并打开安装包" })).toBeTruthy();
   });
 });
+
+const readOnlySnapshot = () => ({
+  settings: { ...demoSnapshot.settings, readOnly: true }
+});
+
+describe("Settings read-only closure", () => {
+  it("shows the persistent scope banner and locks every write control", () => {
+    renderSettings(readOnlySnapshot());
+
+    const banner = document.getElementById("settings-readonly-banner");
+    expect(banner).toBeTruthy();
+    expect(banner!.textContent).toContain("已禁用：停止/恢复、审批、账号池、GitHub 同步、接入安装、设置保存");
+    expect(banner!.textContent).toContain("仍可改：悬浮组件显示、演示模式（即时生效）");
+
+    // Saving is disabled and points at the banner, not only at a hover title.
+    const save = screen.getByRole("button", { name: "保存设置" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(save.getAttribute("aria-describedby")).toBe("settings-readonly-banner");
+
+    // Read-only is a matrix: every form write control is locked.
+    const port = screen.getByRole("spinbutton", { name: "本地网关端口" }) as HTMLInputElement;
+    expect(port.disabled).toBe(true);
+    expect(port.getAttribute("aria-describedby")).toBe("settings-readonly-banner");
+    expect((screen.getByRole("switch", { name: "开机自启" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("switch", { name: "系统通知" }) as HTMLButtonElement).disabled).toBe(true);
+    for (const name of [/自动放行/, /关闭审批拦截/]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect((screen.getByRole("button", { name: /清空活动记录/ }) as HTMLButtonElement).disabled).toBe(true);
+    // The account pools and sync sit in disabled fieldsets.
+    expect(document.getElementById("settings-sync")!.hasAttribute("disabled")).toBe(true);
+    expect(document.getElementById("settings-provider-pools")!.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("keeps the interface-preference switches usable and labeled as immediate", () => {
+    renderSettings(readOnlySnapshot());
+    // The widget toggle is an instant interface preference; the demo switch is
+    // only available in the desktop app, so a browser preview disables it.
+    expect((screen.getByRole("switch", { name: "显示悬浮小组件" }) as HTMLButtonElement).disabled).toBe(
+      false
+    );
+    expect(screen.getAllByText("即时生效").length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("only saves the switch that turns read-only off", async () => {
+    const onSave = vi.fn<(settings: DeckSettings) => Promise<void>>(async () => undefined);
+    renderSettings(readOnlySnapshot(), { onSave });
+
+    // The read-only switch itself stays interactive: it is the way out.
+    fireEvent.click(screen.getByRole("switch", { name: "只读模式" }));
+    const save = screen.getByRole("button", { name: "关闭只读并保存" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    expect(screen.getByText("有 1 项未保存")).toBeTruthy();
+
+    fireEvent.click(save);
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].readOnly).toBe(false);
+  });
+});
+
+describe("Settings dirty guard", () => {
+  it("reports the dirty state and exposes a save the shell can await", async () => {
+    const guards: (SettingsGuard | null)[] = [];
+    const onSave = vi.fn(async () => undefined);
+    renderSettings({}, { onSave, onGuardChange: (guard) => guards.push(guard) });
+    const latest = () => guards[guards.length - 1];
+
+    expect(latest()?.dirty).toBe(false);
+    fireEvent.click(screen.getByRole("switch", { name: "开机自启" }));
+    await waitFor(() => expect(latest()?.dirty).toBe(true));
+    expect(screen.getByText("有 1 项未保存")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("switch", { name: "系统通知" }));
+    await waitFor(() => expect(screen.getByText("有 2 项未保存")).toBeTruthy());
+
+    let saved = false;
+    await act(async () => {
+      saved = await latest()!.save();
+    });
+    expect(saved).toBe(true);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(latest()?.dirty).toBe(false));
+    expect(screen.queryByText(/项未保存/)).toBeNull();
+  });
+
+  it("keeps the guard dirty when the save is rejected", async () => {
+    const guards: (SettingsGuard | null)[] = [];
+    renderSettings(
+      {},
+      { onSave: () => Promise.reject(new Error("保存失败")), onGuardChange: (guard) => guards.push(guard) }
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "开机自启" }));
+    await waitFor(() => expect(guards[guards.length - 1]?.dirty).toBe(true));
+
+    let saved = true;
+    await act(async () => {
+      saved = await guards[guards.length - 1]!.save();
+    });
+    expect(saved).toBe(false);
+    expect(guards[guards.length - 1]!.dirty).toBe(true);
+    expect(screen.getByText("有 1 项未保存")).toBeTruthy();
+  });
+});
+
+describe("Settings update card", () => {
+  it("shows the release name and opens the release page", async () => {
+    vi.spyOn(deck, "checkUpdate").mockResolvedValue(availableUpdate);
+    const openExternal = vi.spyOn(deck, "openExternal").mockResolvedValue(undefined);
+    renderSettings();
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+
+    expect(await screen.findByText("AgentDeck 0.12.0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "查看发布说明" }));
+    await waitFor(() =>
+      expect(openExternal).toHaveBeenCalledWith(availableUpdate.releaseUrl)
+    );
+  });
+
+  it("falls back to the release page while the download assets are still building", async () => {
+    vi.spyOn(deck, "checkUpdate").mockResolvedValue({ ...availableUpdate, downloadUrl: null });
+    renderSettings();
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+
+    expect(
+      await screen.findByText("发布资产仍在构建，请前往发布页下载。")
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "前往发布页" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "下载并打开安装包" })).toBeNull();
+  });
+
+  it("folds the release notes behind a summary", async () => {
+    vi.spyOn(deck, "checkUpdate").mockResolvedValue({
+      ...availableUpdate,
+      notes: "1.0.0：更稳的更新链路与只读闭环"
+    });
+    renderSettings();
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+
+    const summary = await screen.findByText("更新说明");
+    const details = summary.closest("details") as HTMLDetailsElement;
+    expect(details).toBeTruthy();
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain("1.0.0：更稳的更新链路与只读闭环");
+  });
+});
+
+describe("Settings copy and accessibility", () => {
+  it("uses the reviewed copy for the page and the approval modes", () => {
+    renderSettings();
+    expect(
+      screen.getByText("只读、审批、账号池、通知与显示；设置只保存在本机。")
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: /自动放行（只记录）/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /关闭审批拦截/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "其他 API 账号池" })).toBeTruthy();
+    expect(screen.getByText("仅本次运行")).toBeTruthy();
+    expect(screen.getByText(/悬浮组件为鼠标优先/)).toBeTruthy();
+  });
+
+  it("marks the active index entry with aria-current and focuses the jumped-to heading", () => {
+    renderSettings();
+    // happy-dom has no IntersectionObserver, so the first section stays current.
+    let nav = screen.getByRole("navigation", { name: "设置分区" });
+    expect(
+      within(nav).getByRole("button", { name: "通用" }).getAttribute("aria-current")
+    ).toBe("true");
+
+    fireEvent.click(within(nav).getByRole("button", { name: "通知" }));
+    const heading = screen.getByRole("heading", { name: "通知" });
+    expect(document.activeElement).toBe(heading);
+    expect(heading.getAttribute("tabindex")).toBe("-1");
+
+    nav = screen.getByRole("navigation", { name: "设置分区" });
+    expect(within(nav).getByRole("button", { name: "通知" }).getAttribute("aria-current")).toBe(
+      "true"
+    );
+  });
+
+  it("localizes reasoning depth and locks model parameters in read-only mode", () => {
+    renderSettings({ settings: { ...demoSnapshot.settings, readOnly: true } });
+    fireEvent.click(screen.getByRole("button", { name: /检查 \/ 配置/ }));
+    const dialog = screen.getByRole("dialog", { name: "模型参数" });
+
+    // Raw English effort values never reach the table.
+    expect(within(dialog).queryByText("low")).toBeNull();
+    expect(within(dialog).queryByText("medium")).toBeNull();
+    expect(within(dialog).getAllByText(/^(低|中|高|最高)$/).length).toBeGreaterThan(0);
+
+    expect(
+      (within(dialog).getByRole("button", { name: /自定义模型/ }) as HTMLButtonElement).disabled
+    ).toBe(true);
+    expect(
+      (within(dialog).getByRole("button", { name: /恢复内置/ }) as HTMLButtonElement).disabled
+    ).toBe(true);
+    expect(within(dialog).getByText(/只读模式下模型参数只能查看/)).toBeTruthy();
+  });
+
+  it("explains the reasoning labels in the custom model editor", () => {
+    renderSettings();
+    fireEvent.click(screen.getByRole("button", { name: /检查 \/ 配置/ }));
+    const dialog = screen.getByRole("dialog", { name: "模型参数" });
+    fireEvent.click(within(dialog).getByRole("button", { name: /自定义模型/ }));
+
+    const selects = within(dialog).getAllByRole("combobox");
+    const reasoning = selects.find((select) =>
+      (select as HTMLSelectElement).querySelector('option[value="max"]')
+    ) as HTMLSelectElement;
+    expect(reasoning).toBeTruthy();
+    expect(reasoning.value).toBe("medium");
+    expect(within(reasoning).getByRole("option", { name: "最高" })).toBeTruthy();
+    expect(within(reasoning).queryByRole("option", { name: "max" })).toBeNull();
+  });
+});
+

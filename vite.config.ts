@@ -13,7 +13,9 @@ export default defineConfig({
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     // Arduino/CMake object files come and go under firmware build dirs; watching
     // them makes the dev server crash with EBUSY while a firmware preview builds.
-    watch: { ignored: ["**/src-tauri/**", "**/firmware/**/build/**"] },
+    // Editors on Windows also write through `.NAME.tmpdir` folders during atomic
+    // saves; chokidar may hit EBUSY there and kill the watcher, so skip them.
+    watch: { ignored: ["**/src-tauri/**", "**/firmware/**/build/**", "**/.*.tmpdir/**"] },
     proxy: {
       "/agentdeck-api": {
         target: "http://127.0.0.1:47823",

@@ -1,6 +1,6 @@
 use crate::control;
 use crate::model::*;
-use crate::state::SharedState;
+use crate::state::{guard_write, read_only_result, ApprovalWrite, SharedState};
 use crate::util;
 use tauri::{Emitter, Manager, State};
 use tokio::io::AsyncWriteExt;
@@ -9,8 +9,12 @@ async fn read_only(state: &State<'_, SharedState>) -> bool {
     state.inner.lock().await.settings.read_only
 }
 
-fn read_only_result() -> ControlResult {
-    ControlResult::err("只读模式已开启，请先在设置中关闭只读模式")
+/// Shared guard for Tauri IPC writes: `Some(refusal)` when read-only mode
+/// blocks the command. The same `state::guard_write` backs the local HTTP API
+/// and native notification actions, so all three entry points cannot drift
+/// apart (LOGIC-02).
+async fn write_guard(state: &State<'_, SharedState>) -> Option<ControlResult> {
+    guard_write(read_only(state).await)
 }
 
 #[tauri::command]
@@ -29,8 +33,8 @@ pub async fn control_agent(
     state: State<'_, SharedState>,
     request: ControlRequest,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     Ok(control::control(&state, request).await)
 }
@@ -40,15 +44,19 @@ pub async fn resolve_approval(
     state: State<'_, SharedState>,
     decision: ApprovalDecision,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
-    }
+    // The read-only check lives in the shared state guard so the IPC command,
+    // the local HTTP endpoint and native notification actions all enforce it
+    // the same way (LOGIC-02).
     let resolved = {
         let mut inner = state.inner.lock().await;
-        inner.resolve_approval(&decision.approval_id, decision.decision)
+        inner.resolve_approval_guarded(&decision.approval_id, decision.decision)
     };
-    let Some(approval) = resolved else {
-        return Ok(ControlResult::err("审批请求不存在或已被处理"));
+    let approval = match resolved {
+        ApprovalWrite::ReadOnly => return Ok(read_only_result()),
+        ApprovalWrite::NotFound => {
+            return Ok(ControlResult::err("审批请求不存在或已被处理"));
+        }
+        ApprovalWrite::Resolved(approval) => approval,
     };
     state.emit_snapshot().await;
     Ok(ControlResult::ok(match approval.status {
@@ -216,6 +224,9 @@ pub async fn display_open_pairing(
     state: State<'_, SharedState>,
     seconds: Option<u64>,
 ) -> Result<ControlResult, String> {
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
+    }
     let secs = seconds.unwrap_or(120).clamp(30, 600);
     {
         let mut inner = state.inner.lock().await;
@@ -238,6 +249,9 @@ pub async fn display_forget_device(
     state: State<'_, SharedState>,
     device_id: String,
 ) -> Result<ControlResult, String> {
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
+    }
     {
         let mut inner = state.inner.lock().await;
         let before = inner.settings.display.devices.len();
@@ -264,6 +278,9 @@ pub async fn display_forget_device(
 pub async fn display_forget_all_devices(
     state: State<'_, SharedState>,
 ) -> Result<ControlResult, String> {
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
+    }
     {
         let mut inner = state.inner.lock().await;
         if inner.settings.display.devices.is_empty() {
@@ -374,8 +391,8 @@ pub async fn install_integration(
     state: State<'_, SharedState>,
     provider: ProviderId,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let (home, app_home, port, settings) = {
         let inner = state.inner.lock().await;
@@ -397,8 +414,8 @@ pub async fn uninstall_integration(
     state: State<'_, SharedState>,
     provider: ProviderId,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let (home, app_home, port, settings) = {
         let inner = state.inner.lock().await;
@@ -422,8 +439,8 @@ pub async fn open_path(path: String) -> Result<ControlResult, String> {
 
 #[tauri::command]
 pub async fn clear_events(state: State<'_, SharedState>) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     {
         let mut inner = state.inner.lock().await;
@@ -505,6 +522,15 @@ pub struct UpdateInfo {
     pub notes: String,
 }
 
+/// Numeric key for comparing a release tag with `APP_VERSION`.
+///
+/// Every dot-separated segment is parsed as a number, so `0.11.10` sorts above
+/// `0.11.4` instead of comparing as strings; a leading `v` is dropped and a
+/// non-numeric segment falls back to 0. Two documented limits, both acceptable
+/// because `check_update` reads GitHub's `/releases/latest`, which never
+/// returns a prerelease or a draft: `1.0.0-rc.1` parses as `[1, 0, 0, 1]` and
+/// would sort *above* `1.0.0`, and a two-part tag like `1.0` (`[1, 0]`) sorts
+/// below `1.0.0` (`[1, 0, 0]`).
 fn version_key(value: &str) -> Vec<u64> {
     value
         .trim()
@@ -552,45 +578,32 @@ fn update_file_name(download_url: &str) -> Option<&str> {
         .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\'))
 }
 
-#[tauri::command]
-pub async fn check_update(state: State<'_, SharedState>) -> Result<UpdateInfo, String> {
-    let response = state
-        .http
-        .get("https://api.github.com/repos/xumengoliver/AgentDeck/releases/latest")
-        .header(reqwest::header::USER_AGENT, "AgentDeck-update-check")
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-        .timeout(std::time::Duration::from_secs(20))
-        .send()
-        .await
-        .map_err(|error| format!("检查更新失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!("GitHub 返回 {}", response.status().as_u16()));
-    }
-    let value: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|error| format!("更新响应解析失败：{error}"))?;
+/// Build the settings-page update card from a GitHub `releases/latest`
+/// payload. Kept as a pure function so the 0.11.4 → 1.0.0 upgrade contract can
+/// be tested with fixtures instead of the network (engineering P0-2); it keeps
+/// the behaviour that used to be inlined in `check_update`.
+fn parse_update_info(value: &serde_json::Value, current: &str) -> UpdateInfo {
     let latest = value
         .get("tag_name")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
         .trim_start_matches('v')
         .to_string();
-    let current = crate::model::APP_VERSION.to_string();
-    let available = !latest.is_empty() && version_key(&latest) > version_key(&current);
+    let available = !latest.is_empty() && version_key(&latest) > version_key(current);
+    let suffixes = update_asset_suffixes();
     let download_url = value
         .get("assets")
         .and_then(serde_json::Value::as_array)
         .and_then(|assets| {
-            find_update_asset(assets, &update_asset_suffixes()).and_then(|asset| {
+            find_update_asset(assets, &suffixes).and_then(|asset| {
                 asset
                     .get("browser_download_url")?
                     .as_str()
                     .map(str::to_string)
             })
         });
-    Ok(UpdateInfo {
-        current_version: current,
+    UpdateInfo {
+        current_version: current.to_string(),
         latest_version: latest,
         update_available: available,
         release_name: value
@@ -611,7 +624,28 @@ pub async fn check_update(state: State<'_, SharedState>) -> Result<UpdateInfo, S
             .chars()
             .take(4000)
             .collect(),
-    })
+    }
+}
+
+#[tauri::command]
+pub async fn check_update(state: State<'_, SharedState>) -> Result<UpdateInfo, String> {
+    let response = state
+        .http
+        .get("https://api.github.com/repos/xumengoliver/AgentDeck/releases/latest")
+        .header(reqwest::header::USER_AGENT, "AgentDeck-update-check")
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|error| format!("检查更新失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub 返回 {}", response.status().as_u16()));
+    }
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| format!("更新响应解析失败：{error}"))?;
+    Ok(parse_update_info(&value, crate::model::APP_VERSION))
 }
 
 /// Streaming progress for the settings page's update card. Single-word fields,
@@ -747,8 +781,8 @@ pub async fn save_zcode_account(
     state: State<'_, SharedState>,
     account: crate::zcode_pool::ZcodeAccountInput,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -770,8 +804,8 @@ pub async fn delete_zcode_account(
     state: State<'_, SharedState>,
     id: String,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -792,8 +826,8 @@ pub async fn set_zcode_pool_enabled(
     state: State<'_, SharedState>,
     enabled: bool,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -819,8 +853,8 @@ pub async fn set_zcode_pool_strategy(
     state: State<'_, SharedState>,
     strategy: crate::zcode_pool::ZcodePoolStrategy,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -848,8 +882,8 @@ pub async fn save_provider_pool_account(
     provider: String,
     account: crate::provider_pool::AccountInput,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -871,8 +905,8 @@ pub async fn delete_provider_pool_account(
     provider: String,
     id: String,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -894,8 +928,8 @@ pub async fn set_provider_pool_enabled(
     provider: String,
     enabled: bool,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -919,8 +953,8 @@ pub async fn set_provider_pool_strategy(
     provider: String,
     strategy: crate::provider_pool::PoolStrategy,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -945,8 +979,8 @@ pub async fn save_deepseek_account(
     state: State<'_, SharedState>,
     account: crate::deepseek_pool::DeepseekAccountInput,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -968,8 +1002,8 @@ pub async fn delete_deepseek_account(
     state: State<'_, SharedState>,
     id: String,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -990,8 +1024,8 @@ pub async fn set_deepseek_pool_enabled(
     state: State<'_, SharedState>,
     enabled: bool,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -1017,8 +1051,8 @@ pub async fn set_deepseek_pool_strategy(
     state: State<'_, SharedState>,
     strategy: crate::deepseek_pool::DeepseekStrategy,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let app_home = { state.inner.lock().await.app_home.clone() };
     {
@@ -1047,8 +1081,8 @@ pub async fn use_zcode_reset_card(
     account_id: String,
     reset_type: String,
 ) -> Result<ControlResult, String> {
-    if read_only(&state).await {
-        return Ok(read_only_result());
+    if let Some(blocked) = write_guard(&state).await {
+        return Ok(blocked);
     }
     let (account, card) = {
         let inner = state.inner.lock().await;
@@ -1195,5 +1229,148 @@ mod tests {
             serde_json::to_value(unknown).unwrap(),
             json!({"downloaded": 50, "total": null})
         );
+    }
+
+    #[test]
+    fn version_key_compares_numerically_across_the_1_0_boundary() {
+        // The first cross-major upgrade: 0.11.4 must see 1.0.0 as newer.
+        assert!(version_key("1.0.0") > version_key("0.11.4"));
+        // Numeric, not string, comparison.
+        assert!(version_key("0.11.10") > version_key("0.11.4"));
+        assert!(version_key("0.11.4") < version_key("1.0.0"));
+        // Tags carry a `v` prefix; both spellings are equal.
+        assert_eq!(version_key("v1.0.0"), version_key("1.0.0"));
+        assert!(version_key(" v1.0.0 ") > version_key("0.11.4"));
+        // Documented prerelease behaviour: a dash segment becomes an extra
+        // numeric part, so 1.0.0-rc.1 ranks above 1.0.0. That is acceptable
+        // only because `/releases/latest` never returns prereleases; this test
+        // makes the limitation explicit instead of accidental.
+        assert_eq!(version_key("1.0.0-rc.1"), vec![1, 0, 0, 1]);
+        assert!(version_key("1.0.0-rc.1") > version_key("1.0.0"));
+        // A two-part tag sorts below its three-part spelling.
+        assert!(version_key("1.0") < version_key("1.0.0"));
+        // Garbage never panics and never beats a real version.
+        assert_eq!(version_key("nightly"), vec![0]);
+        assert!(version_key("nightly") < version_key("1.0.0"));
+    }
+
+    #[test]
+    fn parses_a_real_release_payload_for_the_1_0_upgrade() {
+        let value = json!({
+            "tag_name": "v1.0.0",
+            "name": "AgentDeck 1.0.0",
+            "html_url": "https://github.com/xumengoliver/AgentDeck/releases/tag/v1.0.0",
+            "body": "正式版",
+            "assets": [
+                {
+                    "name": "AgentDeck-1.0.0-windows-x64.msi",
+                    "browser_download_url": "https://github.com/xumengoliver/AgentDeck/releases/download/v1.0.0/AgentDeck-1.0.0-windows-x64.msi"
+                },
+                {
+                    "name": "AgentDeck-1.0.0-windows-x64-setup.exe",
+                    "browser_download_url": "https://github.com/xumengoliver/AgentDeck/releases/download/v1.0.0/AgentDeck-1.0.0-windows-x64-setup.exe"
+                }
+            ]
+        });
+        let info = parse_update_info(&value, "0.11.4");
+        assert_eq!(info.current_version, "0.11.4");
+        assert_eq!(info.latest_version, "1.0.0");
+        assert!(info.update_available);
+        assert_eq!(info.release_name, "AgentDeck 1.0.0");
+        assert_eq!(
+            info.release_url,
+            "https://github.com/xumengoliver/AgentDeck/releases/tag/v1.0.0"
+        );
+        assert_eq!(info.notes, "正式版");
+        // This fixture only publishes Windows installers, so the picker must
+        // find one on Windows and fall back to the release page elsewhere.
+        #[cfg(target_os = "windows")]
+        assert!(info
+            .download_url
+            .as_deref()
+            .is_some_and(|url| url.ends_with("windows-x64-setup.exe")));
+        #[cfg(not(target_os = "windows"))]
+        assert!(info.download_url.is_none());
+    }
+
+    #[test]
+    fn an_already_current_release_is_not_an_update() {
+        let value = json!({"tag_name": "v0.11.4", "assets": []});
+        let info = parse_update_info(&value, "0.11.4");
+        assert!(!info.update_available);
+        assert_eq!(info.latest_version, "0.11.4");
+        assert!(info.download_url.is_none());
+    }
+
+    #[test]
+    fn release_without_assets_still_parses() {
+        let value = json!({"tag_name": "v1.0.0", "name": "AgentDeck 1.0.0"});
+        let info = parse_update_info(&value, "0.11.4");
+        assert!(info.update_available);
+        assert!(info.download_url.is_none());
+        assert_eq!(
+            info.release_url,
+            "https://github.com/xumengoliver/AgentDeck/releases"
+        );
+    }
+
+    #[test]
+    fn a_non_semver_tag_is_reported_but_never_a_newer_version() {
+        let value = json!({"tag_name": "nightly", "assets": []});
+        let info = parse_update_info(&value, "1.0.0");
+        assert_eq!(info.latest_version, "nightly");
+        assert!(!info.update_available);
+    }
+
+    #[test]
+    fn release_notes_are_capped_and_missing_fields_fall_back() {
+        let value = json!({"tag_name": "v1.0.0", "body": "a".repeat(5000)});
+        let info = parse_update_info(&value, "0.11.4");
+        assert_eq!(info.notes.chars().count(), 4000);
+        assert_eq!(info.release_name, "AgentDeck");
+        // Empty payload: no tag, no panic, no update.
+        let info = parse_update_info(&json!({}), "0.11.4");
+        assert_eq!(info.latest_version, "");
+        assert!(!info.update_available);
+        assert_eq!(info.current_version, "0.11.4");
+        assert!(info.download_url.is_none());
+    }
+
+    #[test]
+    fn finds_macos_and_linux_installers_by_suffix() {
+        let assets = vec![
+            json!({
+                "name": "AgentDeck-1.0.0-linux-amd64.deb",
+                "browser_download_url": "https://example.com/a.deb"
+            }),
+            json!({
+                "name": "AgentDeck-1.0.0-linux-x64.AppImage",
+                "browser_download_url": "https://example.com/a.AppImage"
+            }),
+            json!({
+                "name": "AgentDeck-1.0.0-macOS-arm64.dmg",
+                "browser_download_url": "https://example.com/a-arm64.dmg"
+            }),
+        ];
+        let picked = find_update_asset(&assets, &[".AppImage", ".deb"]).unwrap();
+        assert_eq!(
+            picked["browser_download_url"],
+            "https://example.com/a.AppImage"
+        );
+        // Intel macOS falls back to the plain `.dmg` suffix (the arm64 build).
+        let picked =
+            find_update_asset(&assets, &["-macOS-x64.dmg", "-macOS-x86_64.dmg", ".dmg"]).unwrap();
+        assert_eq!(
+            picked["browser_download_url"],
+            "https://example.com/a-arm64.dmg"
+        );
+        let picked = find_update_asset(&assets, &["-macOS-arm64.dmg"]).unwrap();
+        assert_eq!(
+            picked["browser_download_url"],
+            "https://example.com/a-arm64.dmg"
+        );
+        // A release with no installer for this platform reports none rather
+        // than picking an unrelated file.
+        assert!(find_update_asset(&assets, &["-windows-x64-setup.exe"]).is_none());
     }
 }

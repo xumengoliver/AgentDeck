@@ -10,7 +10,7 @@ import {
   Timer,
   Wrench
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { Agent, DashboardSnapshot, DeckEvent, EventKind } from "../types";
 import { providerOf } from "../lib/providers";
 import { cn, clockTime, dateTime } from "../lib/format";
@@ -18,9 +18,10 @@ import { ProviderMark } from "../components/ProviderMark";
 import { confirm } from "../components/confirm";
 import { CLEAR_EVENTS_CONFIRM } from "../lib/confirmCopy";
 
+/** One vocabulary for both the filter chips and the per-event type chip (copy P2-7). */
 const KIND_META: Record<EventKind, { label: string; icon: typeof Terminal }> = {
   status: { label: "状态", icon: CircleDot },
-  tool: { label: "工具", icon: Wrench },
+  tool: { label: "工具调用", icon: Wrench },
   todo: { label: "任务", icon: CheckCircle2 },
   message: { label: "消息", icon: MessageSquare },
   result: { label: "结果", icon: CheckCircle2 },
@@ -32,12 +33,15 @@ const KIND_META: Record<EventKind, { label: string; icon: typeof Terminal }> = {
 
 const KIND_FILTERS: Array<{ id: "all" | EventKind; label: string }> = [
   { id: "all", label: "全部事件" },
-  { id: "tool", label: "工具调用" },
-  { id: "approval", label: "审批" },
-  { id: "error", label: "异常" },
-  { id: "result", label: "结果" },
-  { id: "quota", label: "额度" }
+  { id: "tool", label: KIND_META.tool.label },
+  { id: "approval", label: KIND_META.approval.label },
+  { id: "error", label: KIND_META.error.label },
+  { id: "result", label: KIND_META.result.label },
+  { id: "quota", label: KIND_META.quota.label }
 ];
+
+/** Record cap kept by the local gateway while it runs. */
+const EVENT_LIMIT = 240;
 
 function dayKey(iso: string): string {
   const date = new Date(iso);
@@ -88,9 +92,11 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
     acc[event.kind] = (acc[event.kind] ?? 0) + 1;
     return acc;
   }, {});
-  const errors = snapshot.events.filter((event) => event.level === "error").length;
-  const approvals = snapshot.events.filter((event) => event.kind === "approval").length;
-  const toolEvents = counts.tool ?? 0;
+  const filtering = kind !== "all" || query.trim().length > 0;
+  const clearFilters = useCallback(() => {
+    setKind("all");
+    setQuery("");
+  }, []);
 
   const clearEvents = async () => {
     if (await confirm(CLEAR_EVENTS_CONFIRM)) onClear();
@@ -100,12 +106,8 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
     <div className="page activity-page">
       <div className="page-heading">
         <div>
-          <div className="eyebrow">
-            <span className="eyebrow-pulse" />
-            事件流
-          </div>
           <h1 className="page-title">
-            活动<span className="title-slash">/</span>
+            活动<span className="title-slash" aria-hidden="true">/</span>
           </h1>
           <p className="page-subtitle">来自所有 Agent 的统一事件流：状态变化、工具调用、审批、额度与结果。</p>
         </div>
@@ -115,49 +117,22 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
             type="button"
             className="button button-ghost"
             disabled={readOnly}
-            title={readOnly ? "只读模式下不能清空记录" : undefined}
+            title={readOnly ? "只读模式下不能清空活动记录" : undefined}
             onClick={() => void clearEvents()}
           >
-            <Eraser size={14} /> 清空活动
+            <Eraser size={14} aria-hidden="true" /> 清空活动记录
           </button>
         </div>
       </div>
 
-      <div className="activity-summary-strip">
-        <div className="activity-summary">
-          <span className="summary-dot live" />
-          <span>事件总数</span>
-          <strong>{snapshot.events.length}</strong>
-        </div>
-        <div className="activity-summary">
-          <span className="summary-dot violet" />
-          <span>工具调用</span>
-          <strong>{toolEvents}</strong>
-        </div>
-        <div className="activity-summary">
-          <span className="summary-dot warn" />
-          <span>审批事件</span>
-          <strong>{approvals}</strong>
-        </div>
-        <div className="activity-summary">
-          <span className="summary-dot danger" />
-          <span>异常</span>
-          <strong>{errors}</strong>
-        </div>
-        <div className="activity-summary">
-          <span className="summary-dot cyan" />
-          <span>覆盖 Agent</span>
-          <strong>{new Set(snapshot.events.map((event) => event.agentId)).size}</strong>
-        </div>
-      </div>
-
       <div className="activity-toolbar">
-        <div className="toolbar-chips">
+        <div className="toolbar-chips" role="group" aria-label="按事件类型筛选">
           {KIND_FILTERS.map((item) => (
             <button
               key={item.id}
               type="button"
               className={cn("filter-chip", kind === item.id && "is-active")}
+              aria-pressed={kind === item.id}
               onClick={() => setKind(item.id)}
             >
               {item.label}
@@ -166,12 +141,12 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
           ))}
         </div>
         <div className="activity-search">
-          <Filter size={13} />
+          <Filter size={13} aria-hidden="true" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="筛选事件关键词"
-            aria-label="筛选事件"
+            placeholder="搜索事件"
+            aria-label="搜索事件"
           />
         </div>
       </div>
@@ -179,10 +154,10 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
       <div className="activity-layout">
         <div className="activity-timeline-panel">
           {groups.map(([day, dayEvents]) => (
-            <section key={day} className="activity-day">
+            <section key={day} className="activity-day" aria-label={day}>
               <div className="activity-day-head">
                 <span>{day}</span>
-                <span className="activity-day-line" />
+                <span className="activity-day-line" aria-hidden="true" />
                 <span className="activity-day-count">{dayEvents.length} 条</span>
               </div>
               <ol className="full-timeline">
@@ -190,27 +165,52 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
                   const meta = providerOf(event.provider);
                   const Icon = KIND_META[event.kind].icon;
                   const agent = agentMap.get(event.agentId);
+                  const card = (
+                    <>
+                      <div className="timeline-card-head">
+                        <span className="timeline-agent">
+                          <ProviderMark provider={event.provider} size={22} />
+                          {meta.short}
+                          <span className="timeline-agent-project">· {agent?.project ?? "未知项目"}</span>
+                        </span>
+                        <span className={cn("event-kind-chip", `kind-${event.kind}`)}>
+                          {KIND_META[event.kind].label}
+                        </span>
+                      </div>
+                      <p className="timeline-title" title={event.title}>
+                        {event.title}
+                      </p>
+                      {event.detail && (
+                        <p className="timeline-detail" title={event.detail}>
+                          {event.detail}
+                        </p>
+                      )}
+                    </>
+                  );
                   return (
                     <li key={event.id} className={cn("timeline-row", `level-${event.level}`)}>
-                      <span className="timeline-time-col">{clockTime(event.at)}</span>
-                      <span className="timeline-rail">
+                      <span className="timeline-time-col" title={dateTime(event.at)}>
+                        {clockTime(event.at)}
+                      </span>
+                      <span className="timeline-rail" aria-hidden="true">
                         <span className={cn("timeline-node", `kind-${event.kind}`)}>
-                          <Icon size={13} />
+                          <Icon size={13} aria-hidden="true" />
                         </span>
                       </span>
-                      <button type="button" className="timeline-card" onClick={() => agent && onOpenAgent(agent)}>
-                        <div className="timeline-card-head">
-                          <span className="timeline-agent">
-                            <ProviderMark provider={event.provider} size={22} />
-                            {meta.short}
-                            <span className="timeline-agent-project">· {agent?.project ?? "未知项目"}</span>
-                          </span>
-                          <span className={cn("event-kind-chip", `kind-${event.kind}`)}>{KIND_META[event.kind].label}</span>
-                        </div>
-                        <p className="timeline-title">{event.title}</p>
-                        {event.detail && <p className="timeline-detail">{event.detail}</p>}
-                        <span className="timeline-fulltime">{dateTime(event.at)}</span>
-                      </button>
+                      {agent ? (
+                        <button
+                          type="button"
+                          className="timeline-card"
+                          aria-label={`${event.title} · ${KIND_META[event.kind].label} · ${
+                            agent.name
+                          } · ${clockTime(event.at)}`}
+                          onClick={() => onOpenAgent(agent)}
+                        >
+                          {card}
+                        </button>
+                      ) : (
+                        <article className="timeline-card is-static">{card}</article>
+                      )}
                     </li>
                   );
                 })}
@@ -220,8 +220,17 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
           {events.length === 0 && (
             <div className="empty-panel large">
               <span className="empty-check">◎</span>
-              <p>没有匹配的事件</p>
-              <span>调整筛选条件，或等待 Agent 产生新的动态。</span>
+              <p>{snapshot.events.length === 0 ? "还没有事件" : "没有匹配的事件"}</p>
+              <span>
+                {snapshot.events.length === 0
+                  ? "Agent 产生动态后，事件会实时出现在这里。"
+                  : "清空筛选后重试，或等待新的动态。"}
+              </span>
+              {snapshot.events.length > 0 && filtering && (
+                <button type="button" className="button button-ghost" onClick={clearFilters}>
+                  清除筛选
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -230,8 +239,8 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
           <section className="rail-panel">
             <div className="rail-head">
               <div>
-                <h3>事件类型分布</h3>
-                <p>当前会话窗口</p>
+                <h2>事件类型分布</h2>
+                <p>当前记录（最多 {EVENT_LIMIT} 条）</p>
               </div>
             </div>
             <div className="kind-breakdown">
@@ -241,11 +250,11 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
                 const total = snapshot.events.length || 1;
                 return (
                   <div key={eventKind} className="kind-row">
-                    <span className={cn("kind-row-icon", `kind-${eventKind}`)}>
+                    <span className={cn("kind-row-icon", `kind-${eventKind}`)} aria-hidden="true">
                       <Icon size={12} />
                     </span>
                     <span className="kind-row-label">{KIND_META[eventKind].label}</span>
-                    <span className="kind-row-track">
+                    <span className="kind-row-track" aria-hidden="true">
                       <span
                         className={cn("kind-row-fill", `kind-${eventKind}`)}
                         style={{ width: `${(count / total) * 100}%` }}
@@ -261,7 +270,7 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
           <section className="rail-panel">
             <div className="rail-head">
               <div>
-                <h3>最活跃会话</h3>
+                <h2>最活跃会话</h2>
                 <p>按事件数量排序</p>
               </div>
             </div>
@@ -278,6 +287,7 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
                     key={agent.id}
                     type="button"
                     className="active-agent-row"
+                    aria-label={`查看 ${agent.name} 的会话，${count} 条事件`}
                     onClick={() => onOpenAgent(agent)}
                   >
                     <span className="active-agent-rank">{String(index + 1).padStart(2, "0")}</span>
@@ -295,14 +305,14 @@ export function Activity({ snapshot, onOpenAgent, onClear }: ActivityProps) {
           <section className="rail-panel info-panel">
             <div className="rail-head">
               <div>
-                <h3>事件从哪来</h3>
+                <h2>数据来源</h2>
               </div>
             </div>
             <p>
-              优先使用各 Agent 的官方 hooks / 本地 API；没有事件源时，才回退到会话文件尾随。
-              事件流只保留最近记录，完整记录仍在各 Agent 自己的目录中。
+              优先使用各 Agent 官方 Hook 或本地 API；不可用时回退读取会话文件。事件只在本次运行的内存中保留最近{" "}
+              {EVENT_LIMIT} 条，完整记录见各 Agent 自己的目录。
             </p>
-            <span className="info-panel-foot">隐私优先 · 仅本机读取</span>
+            <span className="info-panel-foot">仅本机读取</span>
           </section>
         </aside>
       </div>

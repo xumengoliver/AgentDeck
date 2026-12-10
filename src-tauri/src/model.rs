@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.11.4";
+pub const APP_VERSION: &str = "1.0.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -171,6 +171,17 @@ pub struct ContextUsage {
     pub window: u64,
 }
 
+/// A contract percentage clamped to `0..=100`. Non-finite values (a `NaN` from
+/// a bad division, infinities from a malformed payload) become 0 so they can
+/// never reach a progress bar or a `NaN%` label.
+fn clamp_pct(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
+}
+
 impl ContextUsage {
     pub fn from_tokens(used_tokens: u64, window: u64) -> Self {
         let used_pct = if window == 0 {
@@ -183,6 +194,12 @@ impl ContextUsage {
             used_tokens,
             window,
         }
+    }
+
+    /// Hook overlays and the generic event API can report a percentage outside
+    /// the contract range; clamp it before it is copied onto an agent.
+    pub fn sanitize(&mut self) {
+        self.used_pct = clamp_pct(self.used_pct);
     }
 }
 
@@ -337,9 +354,19 @@ impl Agent {
                 .unwrap_or("workspace")
                 .to_string();
         }
-        self.quota
-            .iter_mut()
-            .for_each(|quota| quota.used_pct = quota.used_pct.clamp(0.0, 100.0));
+        self.sanitize_usage();
+    }
+
+    /// Clamp every percentage the snapshot exposes. `normalize` runs before
+    /// hook overlays are applied and the generic event API assigns context
+    /// directly, so the overlay path and the snapshot exit call this too; that
+    /// way no entry point can put >100%, negative or NaN percentages on screen
+    /// (LOGIC-08).
+    pub fn sanitize_usage(&mut self) {
+        self.context.sanitize();
+        for quota in &mut self.quota {
+            quota.used_pct = clamp_pct(quota.used_pct);
+        }
     }
 }
 
@@ -540,7 +567,11 @@ pub struct DisplayDevice {
     /// Last address the screen polled from.
     #[serde(default)]
     pub ip: String,
-    /// Bearer token this one screen sends with every poll.
+    /// Bearer token this one screen sends with every poll. Snapshot copies are
+    /// redacted before serialization (`DisplaySettings::redact_tokens`), so the
+    /// field is omitted from the wire when empty; only the on-disk settings
+    /// file keeps the real value.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub token: String,
     /// Stored in UTC; the UI formats it in the local zone.
     pub paired_at: DateTime<Utc>,
@@ -652,6 +683,16 @@ impl DisplaySettings {
             seen.push(device.token.clone());
             true
         });
+    }
+
+    /// Strip the per-screen bearer tokens from a settings copy before it is
+    /// serialized to a webview or the local HTTP API. Only snapshot copies are
+    /// redacted; `AppState::settings` and the settings file keep the tokens so
+    /// paired screens keep working after a restart (LOGIC-09).
+    pub fn redact_tokens(&mut self) {
+        for device in &mut self.devices {
+            device.token.clear();
+        }
     }
 
     /// A screen record by the name it probes with, if it has paired before.

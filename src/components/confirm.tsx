@@ -180,30 +180,41 @@ export function ConfirmButton({
     if (disabled) reset();
   }, [disabled, reset]);
 
+  // The button itself changes label when armed, which screen readers do not
+  // hear while focus stays on it. A polite live region (outside the button so
+  // it does not alter the button's name) announces the second-click state.
+  const announcement = armed ? (typeof confirmLabel === "string" ? confirmLabel : "再次点击确认") : "";
+
   return (
-    <button
-      type="button"
-      {...rest}
-      className={cn(armed && "is-confirming", confirmOverlay && "is-confirm-overlay", className)}
-      title={armed ? confirmTitle ?? title : title}
-      disabled={disabled}
-      onClick={(event) => {
-        onClick?.(event);
-        if (disabled || event.defaultPrevented) return;
-        run("confirm", true, onConfirm);
-      }}
-    >
-      {confirmOverlay ? (
-        <>
-          <span className={cn("confirm-idle", armed && "is-hidden")}>{children}</span>
-          {armed && <span className="confirm-label">{confirmLabel}</span>}
-        </>
-      ) : armed ? (
-        confirmLabel
-      ) : (
-        children
-      )}
-    </button>
+    <>
+      <button
+        type="button"
+        {...rest}
+        className={cn(armed && "is-confirming", confirmOverlay && "is-confirm-overlay", className)}
+        title={armed ? confirmTitle ?? title : title}
+        data-confirm-armed={armed || undefined}
+        disabled={disabled}
+        onClick={(event) => {
+          onClick?.(event);
+          if (disabled || event.defaultPrevented) return;
+          run("confirm", true, onConfirm);
+        }}
+      >
+        {confirmOverlay ? (
+          <>
+            <span className={cn("confirm-idle", armed && "is-hidden")}>{children}</span>
+            {armed && <span className="confirm-label">{confirmLabel}</span>}
+          </>
+        ) : armed ? (
+          confirmLabel
+        ) : (
+          children
+        )}
+      </button>
+      <span className="sr-only confirm-announce" role="status" aria-live="polite">
+        {announcement}
+      </span>
+    </>
   );
 }
 

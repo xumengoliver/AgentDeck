@@ -2424,3 +2424,406 @@ body.widget-preview.widget-preview-collapsed .widget-shell.dock-top {
 .widget-foot-button {
   font-size: 10px;
 }
+
+/* ============================================================
+   1.0.0 pass: legibility, hit areas, keyboard and error states
+   Rules below intentionally close out the layered overrides above:
+   - content text >= 10px, decision-critical text 11px (visual P2-3 / A11Y-21)
+   - 9px is kept only for decorative rails/hints
+   - icon buttons >= 24x24, primary actions >= 28px (A11Y-20)
+   ============================================================ */
+
+/* Screen-reader-only text for the HUD heading and live regions. */
+.widget-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The focused panel container is a region, not a control: no ring. */
+.widget-panel:focus,
+.widget-panel:focus-visible {
+  outline: none;
+}
+
+/* --- Collapsed rail is a real button now (Tab + Enter expand) ---------- */
+.widget-collapsed-trigger {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.widget-collapsed-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.widget-collapsed-trigger:focus-visible .widget-rail,
+.widget-collapsed-trigger:focus-visible .widget-top-rail {
+  border-color: var(--accent-line);
+}
+
+.widget-rail-count.is-failed {
+  color: var(--danger);
+}
+
+/* --- Loading / connection failure (UX-10) ------------------------------ */
+.widget-loading-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 14px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.widget-loading-logo {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  animation: widget-pulse 1.4s infinite;
+}
+
+.widget-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px 14px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.widget-error > svg {
+  color: var(--warn);
+}
+
+.widget-error strong {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.widget-error p {
+  margin: 0;
+  max-width: 210px;
+}
+
+.widget-error-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.widget-error-actions .widget-btn {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 10px;
+}
+
+.widget-error-note {
+  margin-top: 2px;
+  color: var(--cyan) !important;
+}
+
+.widget-conn-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 7px 0;
+  padding: 4px 7px;
+  border: 1px solid rgba(251, 113, 133, 0.28);
+  border-radius: 6px;
+  background: rgba(251, 113, 133, 0.07);
+  color: #fda4af;
+  font-size: 10px;
+}
+
+.widget-conn-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-conn-retry {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(251, 113, 133, 0.3);
+  border-radius: 4px;
+  background: transparent;
+  color: #fda4af;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.widget-conn-retry:hover {
+  background: rgba(251, 113, 133, 0.12);
+}
+
+/* --- Messages become a status region with a proper close button -------- */
+.widget-message {
+  padding: 5px 9px;
+  font-size: 10px;
+  cursor: default;
+}
+
+.widget-message span {
+  min-width: 0;
+}
+
+.widget-message-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -5px -6px -5px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.widget-message-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* --- Hit areas --------------------------------------------------------- */
+.widget-icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.widget-focus-head .widget-icon-button,
+.widget-pool-view-head .widget-icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.widget-quota-alert-close {
+  width: 24px;
+  height: 24px;
+  margin: -6px -6px -6px 0;
+  border-radius: 4px;
+}
+
+.widget-foot-button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 10px;
+}
+
+.widget-foot-quit {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid rgba(251, 113, 133, 0.22);
+  border-radius: 5px;
+  background: rgba(251, 113, 133, 0.06);
+  color: #fda4af;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.widget-foot-quit:hover {
+  background: rgba(251, 113, 133, 0.13);
+}
+
+.widget-foot-quit.is-confirming {
+  border-color: rgba(251, 113, 133, 0.6);
+  background: rgba(251, 113, 133, 0.16);
+  color: #ffd3d8;
+}
+
+.widget-btn {
+  min-height: 24px;
+  font-size: 10px;
+}
+
+.widget-approval-actions .widget-btn {
+  min-height: 28px;
+  font-size: 11px;
+}
+
+.widget-alert-viewall {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 28px;
+  margin-top: 5px;
+  padding: 0 8px;
+  border: 1px solid rgba(240, 180, 41, 0.24);
+  border-radius: 5px;
+  background: rgba(240, 180, 41, 0.06);
+  color: #f6cc63;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.widget-alert-viewall:hover {
+  background: rgba(240, 180, 41, 0.13);
+}
+
+/* --- Data typography: 10px floor, 11px for what a decision needs ------- */
+.widget-brand-sub { font-size: 10px; }
+.widget-brand-name { font-size: 11px; }
+.widget-top-rail,
+.widget-top-rail-label { font-size: 10px; }
+.widget-rail-count,
+.widget-rail-pending,
+.widget-rail-warning { font-size: 10px; }
+.widget-rail-label { font-size: 9px; } /* decorative vertical rail label */
+.widget-message { font-size: 10px; }
+.widget-section-head { font-size: 10px; }
+.widget-section-hint { font-size: 10px; }
+.widget-alert-head { font-size: 11px; }
+.widget-alert-count { font-size: 10px; }
+.widget-approval-top,
+.widget-approval-agent,
+.widget-approval-time { font-size: 10px; }
+.widget-approval-command { font-size: 11px; }
+.widget-quota-alert-text,
+.widget-quota-alert-count { font-size: 10px; }
+.widget-agent-row .widget-agent-name { font-size: 11px; }
+.widget-agent-row-meta { font-size: 10px; }
+.widget-agent-pending { font-size: 10px; }
+.widget-empty,
+.widget-empty p { font-size: 10px; }
+.widget-pool-strip-title { font-size: 11px; }
+.widget-pool-strip-meta { font-size: 10px; }
+.widget-focus-name { font-size: 11px; }
+.widget-focus-meta { font-size: 10px; }
+.widget-focus-summary span,
+.widget-focus-summary strong { font-size: 10px; }
+.widget-focus-next span,
+.widget-focus-next p { font-size: 10px; }
+.widget-focus-child-name { font-size: 10px; }
+.widget-focus-child-state { font-size: 10px; }
+.widget-focus-empty { font-size: 10px; }
+.widget-pool-view-title { font-size: 11px; }
+.widget-pool-view-count { font-size: 10px; }
+.widget-pool-account-head strong { font-size: 11px; }
+.widget-pool-current,
+.widget-pool-status { font-size: 10px; }
+.widget-pool-account-stats { font-size: 10px; }
+.widget-pool-account-stats strong { font-size: 11px; }
+.widget-pool-account-stats em { font-size: 10px; }
+.widget-pool-account-foot,
+.widget-pool-error { font-size: 10px; }
+.widget-shell .risk-chip,
+.widget-shell .widget-risk-chip { font-size: 10px; }
+.progress-ring-label { font-size: 10px; }
+
+/* The footer hint is decorative; it stays at 9px so the footer keeps 28px. */
+.widget-foot-mode {
+  max-width: 64px;
+  font-size: 9px;
+}
+
+/* Footer keeps only the two actions (the docking hint moved to the header's
+   drag tooltip, because a visible hint truncated at 260px). */
+.widget-foot-quit {
+  margin-left: auto;
+}
+
+.widget-focus-next {
+  font-size: 10px;
+}
+
+/* Inline quit confirmation: the idle button uses an explicit name, the armed
+   state swaps in a named group (取消 / 确认退出) instead of mutating one label. */
+.widget-foot-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.widget-foot-confirm .widget-foot-quit {
+  margin-left: 0;
+}
+
+.widget-foot-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-soft);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.widget-foot-cancel:hover {
+  background: rgba(255, 255, 255, 0.075);
+  color: var(--text);
+}
+
+/* The collapsed rail is the only way into the HUD: show focus even when the
+   browser's focus-visible heuristic does not classify the focus as keyboard. */
+.widget-collapsed-trigger:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.widget-shell.is-collapsed:focus-within .widget-rail,
+.widget-shell.is-collapsed:focus-within .widget-top-rail {
+  border-color: var(--accent-line);
+}
+
+/* 1.0.0 release gate: keep the 24px icon targets from shrinking inside the
+   narrow header, and pin the panel to the 260px widget width. */
+.widget-icon-button,
+.widget-quota-alert-close,
+.widget-message-close {
+  flex: 0 0 auto;
+}
+
+.widget-shell,
+.widget-panel {
+  max-width: 100vw;
+}
+
+.widget-head {
+  min-width: 0;
+}

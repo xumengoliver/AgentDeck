@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to attach the installers to (for example v0.10.4)
+        description: Release tag to attach the installers to (for example v1.0.0)
         required: true
       ref:
         description: Git ref to build (defaults to the tag)
@@ -43,6 +43,64 @@ jobs:
         with:
           ref: ${{ steps.target.outputs.ref }}
           fetch-depth: 0
+
+      # Fail fast when the tag and the version manifests disagree. Installer
+      # file names come from tauri.conf.json while the tag only triggers the
+      # upload, so a tag on a commit that was never bumped would silently
+      # publish installers for another version (and the in-app updater would
+      # keep offering the "new" version forever). Keep this check ahead of the
+      # long build so a bad tag fails in seconds on all three platforms.
+      - name: Verify version lockstep (tag vs manifests)
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "$env:TAG_NAME".Trim()
+          if (-not $tag) { throw "No release tag was provided." }
+          $version = $tag -replace '^[vV]', ''
+          # Official semver.org grammar: X.Y.Z with an optional -pre-release
+          # and +build-metadata suffix.
+          $semver = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
+          if ($version -notmatch $semver) {
+            Write-Host "::error::Tag '$tag' is not a valid semantic version (expected vX.Y.Z)."
+            exit 1
+          }
+          $base = ($version -split '[-+]', 2)[0]
+
+          $tauriVersion = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $packageVersion = (Get-Content 'package.json' -Raw | ConvertFrom-Json).version
+          $modelSource = Get-Content 'src-tauri/src/model.rs' -Raw
+          $appVersion = [regex]::Match($modelSource, 'APP_VERSION\s*:\s*&str\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $tauriVersion -or -not $packageVersion -or -not $appVersion) {
+            Write-Host "::error::Could not read one of the version sources (tauri.conf.json / package.json / model.rs)."
+            exit 1
+          }
+          Write-Host "tag=$tag  tauri.conf.json=$tauriVersion  package.json=$packageVersion  model.rs APP_VERSION=$appVersion"
+
+          $problems = @()
+          if ($tauriVersion -ne $appVersion) {
+            $problems += "tauri.conf.json ($tauriVersion) != model.rs APP_VERSION ($appVersion)"
+          }
+          if ($packageVersion -ne $appVersion) {
+            $problems += "package.json ($packageVersion) != model.rs APP_VERSION ($appVersion)"
+          }
+          if ($version -ne $appVersion) {
+            if ($base -eq $appVersion) {
+              Write-Host "::warning::Tag $tag carries pre-release/build metadata; the installers will carry version $appVersion. Publish pre-release tags as a pre-release so they stay out of /releases/latest."
+              if ($version.Contains('-') -and "$env:IS_PRERELEASE" -eq 'false') {
+                $problems += "tag $tag is a pre-release tag but the release is not flagged pre-release; it would enter /releases/latest with version $appVersion installers."
+              }
+            } else {
+              $problems += "tag ($version) != manifests ($appVersion); bump every manifest before tagging."
+            }
+          }
+          if ($problems.Count -gt 0) {
+            $problems | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          Write-Host "Version lockstep check passed."
 
       - uses: pnpm/action-setup@v4
         with:
@@ -109,6 +167,71 @@ jobs:
           ref: ${{ steps.target.outputs.ref }}
           fetch-depth: 0
 
+      # See the Windows job: the tag must match every version manifest before
+      # anything is built or uploaded.
+      - name: Verify version lockstep (tag vs manifests)
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          tag="$(printf '%s' "${TAG_NAME:-}" | tr -d '[:space:]')"
+          if [ -z "$tag" ]; then
+            echo "::error::No release tag was provided."
+            exit 1
+          fi
+          version="${tag#[vV]}"
+          # Official semver.org grammar: X.Y.Z with an optional -pre-release
+          # and +build-metadata suffix.
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
+          if ! [[ "$version" =~ $semver ]]; then
+            echo "::error::Tag '$tag' is not a valid semantic version (expected vX.Y.Z)."
+            exit 1
+          fi
+          base="${version%%[-+]*}"
+
+          tauri_version="$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' src-tauri/tauri.conf.json | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
+          package_version="$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' package.json | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
+          app_version="$(grep -o 'APP_VERSION[[:space:]]*:[[:space:]]*&str[[:space:]]*=[[:space:]]*"[^"]*"' src-tauri/src/model.rs | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
+          if [ -z "$tauri_version" ] || [ -z "$package_version" ] || [ -z "$app_version" ]; then
+            echo "::error::Could not read one of the version sources (tauri.conf.json / package.json / model.rs)."
+            exit 1
+          fi
+          echo "tag=$tag tauri.conf.json=$tauri_version package.json=$package_version model.rs APP_VERSION=$app_version"
+
+          problems=""
+          add_problem() { problems="${problems}${problems:+$'\n'}$1"; }
+          if [ "$tauri_version" != "$app_version" ]; then
+            add_problem "tauri.conf.json ($tauri_version) != model.rs APP_VERSION ($app_version)"
+          fi
+          if [ "$package_version" != "$app_version" ]; then
+            add_problem "package.json ($package_version) != model.rs APP_VERSION ($app_version)"
+          fi
+          if [ "$version" != "$app_version" ]; then
+            if [ "$base" = "$app_version" ]; then
+              echo "::warning::Tag $tag carries pre-release/build metadata; the installers will carry version $app_version. Publish pre-release tags as a pre-release so they stay out of /releases/latest."
+              case "$version" in
+                *-*)
+                  case "${IS_PRERELEASE:-}" in
+                    false|FALSE|False)
+                      add_problem "tag $tag is a pre-release tag but the release is not flagged pre-release; it would enter /releases/latest with version $app_version installers."
+                      ;;
+                  esac
+                  ;;
+              esac
+            else
+              add_problem "tag ($version) != manifests ($app_version); bump every manifest before tagging."
+            fi
+          fi
+          if [ -n "$problems" ]; then
+            while IFS= read -r problem; do
+              echo "::error::$problem"
+            done <<< "$problems"
+            exit 1
+          fi
+          echo "Version lockstep check passed."
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -167,6 +290,71 @@ jobs:
         with:
           ref: ${{ steps.target.outputs.ref }}
           fetch-depth: 0
+
+      # See the Windows job: the tag must match every version manifest before
+      # anything is built or uploaded.
+      - name: Verify version lockstep (tag vs manifests)
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          tag="$(printf '%s' "${TAG_NAME:-}" | tr -d '[:space:]')"
+          if [ -z "$tag" ]; then
+            echo "::error::No release tag was provided."
+            exit 1
+          fi
+          version="${tag#[vV]}"
+          # Official semver.org grammar: X.Y.Z with an optional -pre-release
+          # and +build-metadata suffix.
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?$'
+          if ! [[ "$version" =~ $semver ]]; then
+            echo "::error::Tag '$tag' is not a valid semantic version (expected vX.Y.Z)."
+            exit 1
+          fi
+          base="${version%%[-+]*}"
+
+          tauri_version="$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' src-tauri/tauri.conf.json | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
+          package_version="$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' package.json | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
+          app_version="$(grep -o 'APP_VERSION[[:space:]]*:[[:space:]]*&str[[:space:]]*=[[:space:]]*"[^"]*"' src-tauri/src/model.rs | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
+          if [ -z "$tauri_version" ] || [ -z "$package_version" ] || [ -z "$app_version" ]; then
+            echo "::error::Could not read one of the version sources (tauri.conf.json / package.json / model.rs)."
+            exit 1
+          fi
+          echo "tag=$tag tauri.conf.json=$tauri_version package.json=$package_version model.rs APP_VERSION=$app_version"
+
+          problems=""
+          add_problem() { problems="${problems}${problems:+$'\n'}$1"; }
+          if [ "$tauri_version" != "$app_version" ]; then
+            add_problem "tauri.conf.json ($tauri_version) != model.rs APP_VERSION ($app_version)"
+          fi
+          if [ "$package_version" != "$app_version" ]; then
+            add_problem "package.json ($package_version) != model.rs APP_VERSION ($app_version)"
+          fi
+          if [ "$version" != "$app_version" ]; then
+            if [ "$base" = "$app_version" ]; then
+              echo "::warning::Tag $tag carries pre-release/build metadata; the installers will carry version $app_version. Publish pre-release tags as a pre-release so they stay out of /releases/latest."
+              case "$version" in
+                *-*)
+                  case "${IS_PRERELEASE:-}" in
+                    false|FALSE|False)
+                      add_problem "tag $tag is a pre-release tag but the release is not flagged pre-release; it would enter /releases/latest with version $app_version installers."
+                      ;;
+                  esac
+                  ;;
+              esac
+            else
+              add_problem "tag ($version) != manifests ($app_version); bump every manifest before tagging."
+            fi
+          fi
+          if [ -n "$problems" ]; then
+            while IFS= read -r problem; do
+              echo "::error::$problem"
+            done <<< "$problems"
+            exit 1
+          fi
+          echo "Version lockstep check passed."
 
       - uses: pnpm/action-setup@v4
         with:

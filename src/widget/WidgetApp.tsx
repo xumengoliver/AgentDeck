@@ -8,6 +8,7 @@ import {
   GripVertical,
   LayoutDashboard,
   Loader2,
+  LogOut,
   RefreshCw,
   ShieldAlert,
   Timer,
@@ -18,7 +19,7 @@ import type { Agent, Approval, DashboardSnapshot, QuotaWindow, ZcodeAccountView,
 import { deck, isTauriRuntime } from "../lib/deckClient";
 import { activeAgentsForWidget, groupAgents, type AgentGroup } from "../lib/agents";
 import { dockSideForBounds, dockWindowPosition, type DockSide } from "../lib/dock";
-import { PROVIDERS, STATUS, providerOf } from "../lib/providers";
+import { STATUS, providerOf } from "../lib/providers";
 import { cn, compactNumber, money, relativeTime, resetCountdown, riskLabel } from "../lib/format";
 import { quotaTinyText } from "../lib/quotas";
 import { findQuotaAlerts, type QuotaAlert } from "../lib/quotaAlerts";
@@ -26,7 +27,7 @@ import { AgentDeckLogo } from "../components/AgentDeckLogo";
 import { ProviderMark } from "../components/ProviderMark";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { ProgressRing } from "../components/Progress";
-import { ConfirmButton, useBusyAction } from "../components/confirm";
+import { ConfirmButton, useArmedAction, useBusyAction } from "../components/confirm";
 import "./widget.css";
 
 const EXPANDED = { width: 260, height: 360 };
@@ -71,6 +72,36 @@ function saveSide(side: DockSide): void {
 
 function collapsedSize(side: DockSide): { width: number; height: number } {
   return side === "top" ? TOP_COLLAPSED : SIDE_COLLAPSED;
+}
+
+const LOAD_TIMEOUT_MS = 10_000;
+
+/** Keep raw webview errors out of the HUD (copy P1-13): say what to check. */
+function friendlyError(cause: unknown): string {
+  const raw = cause instanceof Error ? cause.message : String(cause);
+  if (/failed to fetch|networkerror|load failed|fetch/i.test(raw)) {
+    return "无法连接本地网关。请确认 AgentDeck 桌面版正在运行。";
+  }
+  return raw;
+}
+
+/** Demo mode changes are not real decisions; say so in every success message. */
+function demoNote(message: string): string {
+  return deck.isDemo && !message.includes("演示") ? `${message}（演示）` : message;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/**
+ * ISO timestamps are UTC; the widget shows a local calendar day (LOGIC-22).
+ * Slicing the ISO string showed yesterday's date for late-evening UTC times.
+ */
+export function localDateStamp(value: string): string | null {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
 let layoutSuspendedUntil = 0;
@@ -125,6 +156,95 @@ function groupQuotaText(agent: Agent): string | null {
     .join(" · ");
 }
 
+/**
+ * Collapsed rail. It used to be a plain div that only opened on hover, so a
+ * keyboard user could never expand the widget; it is a real button now and the
+ * hover behaviour stays as an extra convenience.
+ */
+function CollapsedRail({
+  side,
+  active,
+  groupCount,
+  statuses,
+  pendingCount,
+  quotaAlertCount,
+  loading,
+  failed,
+  onExpand
+}: {
+  side: DockSide;
+  active: number;
+  groupCount: number;
+  statuses: Agent["status"][];
+  pendingCount: number;
+  quotaAlertCount: number;
+  loading: boolean;
+  failed: boolean;
+  onExpand: () => void;
+}) {
+  const current = loading ? "…" : failed ? "!" : String(active);
+  const label = failed
+    ? "展开 AgentDeck 悬浮小组件（连接失败，可重试）"
+    : loading
+      ? "展开 AgentDeck 悬浮小组件（正在连接）"
+      : `展开 AgentDeck 悬浮小组件：${active} 个进行中，${pendingCount} 项待审批`;
+  return (
+    <button
+      type="button"
+      className="widget-collapsed-trigger"
+      onClick={onExpand}
+      aria-expanded="false"
+      aria-label={label}
+      title={label}
+    >
+      {side === "top" ? (
+        <span className="widget-top-rail">
+          <span className={cn("widget-rail-count", failed && "is-failed")}>{current}</span>
+          <span className="widget-top-rail-label">AgentDeck · {groupCount} 个会话组</span>
+          {pendingCount > 0 && (
+            <span className="widget-rail-pending">
+              <ShieldAlert size={10} aria-hidden="true" /> {pendingCount}
+            </span>
+          )}
+          {quotaAlertCount > 0 && (
+            <span className="widget-rail-warning">
+              <AlertTriangle size={10} aria-hidden="true" /> {quotaAlertCount}
+            </span>
+          )}
+          <span className="widget-top-rail-dots" aria-hidden="true">
+            {statuses.slice(0, 5).map((status, index) => (
+              <span key={index} className={cn("widget-rail-dot", `is-${status}`)} />
+            ))}
+          </span>
+          <ChevronDown size={11} className="widget-top-rail-chevron" aria-hidden="true" />
+        </span>
+      ) : (
+        <span className="widget-rail">
+          <span className={cn("widget-rail-count", failed && "is-failed")}>{current}</span>
+          {pendingCount > 0 && (
+            <span className="widget-rail-pending">
+              <ShieldAlert size={11} aria-hidden="true" />
+              {pendingCount}
+            </span>
+          )}
+          {quotaAlertCount > 0 && (
+            <span className="widget-rail-warning">
+              <AlertTriangle size={11} aria-hidden="true" />
+              {quotaAlertCount}
+            </span>
+          )}
+          <span className="widget-rail-label">活跃中</span>
+          <span className="widget-rail-dots" aria-hidden="true">
+            {statuses.slice(0, 4).map((status, index) => (
+              <span key={index} className={cn("widget-rail-dot", `is-${status}`)} />
+            ))}
+          </span>
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function WidgetApp() {
   const previewCollapsed =
     isPreview() && new URLSearchParams(window.location.search).has("collapsed");
@@ -136,6 +256,9 @@ export function WidgetApp() {
   // One decision at a time, held briefly afterwards so a stray click cannot
   // land on the next request that moves under the pointer.
   const lock = useBusyAction();
+  // Quitting is a two-step action: the first click only arms the inline confirm.
+  const quitConfirm = useArmedAction();
+  const quitArmed = quitConfirm.armedKey !== null;
   const [message, setMessage] = useState<string | null>(null);
   const [quotaBannerOpen, setQuotaBannerOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -151,9 +274,35 @@ export function WidgetApp() {
   const sideRef = useRef(side);
   const expandedRef = useRef(expanded);
   const warnedQuotas = useRef<Record<string, number>>(loadWarnedQuotas());
+  // Loading / error / connectivity states (UX-10): the HUD must never sit on a
+  // silent logo screen or keep claiming data is live after the gateway died.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const failCount = useRef(0);
+  const interruptedRef = useRef(false);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   sideRef.current = side;
   expandedRef.current = expanded;
+
+  const markFailure = useCallback(() => {
+    failCount.current += 1;
+    if (failCount.current >= 2 && !interruptedRef.current) {
+      interruptedRef.current = true;
+      setInterrupted(true);
+    }
+  }, []);
+
+  const markSuccess = useCallback(() => {
+    failCount.current = 0;
+    if (interruptedRef.current) {
+      interruptedRef.current = false;
+      setInterrupted(false);
+    }
+  }, []);
 
   useEffect(() => {
     document.body.classList.add("widget-body");
@@ -255,15 +404,38 @@ export function WidgetApp() {
   useEffect(() => {
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
+    setLoadError(null);
+    setLoadingTimedOut(false);
     (async () => {
       try {
         const initial = await deck.getSnapshot();
         if (cancelled) return;
         setSnapshot(initial);
-        unsubscribe = await deck.subscribe((next) => setSnapshot(next));
+        markSuccess();
+        try {
+          // LOGIC-15: the subscription resolves asynchronously, so a widget
+          // that unmounted meanwhile has to release it immediately.
+          const cleanup = await deck.subscribe((next) => {
+            if (cancelled) return;
+            setSnapshot(next);
+            markSuccess();
+          });
+          if (cancelled) cleanup();
+          else unsubscribe = cleanup;
+        } catch (cause) {
+          console.error("AgentDeck widget: failed to subscribe", cause);
+          if (!cancelled) {
+            failCount.current = 2;
+            markFailure();
+          }
+        }
       } catch (cause) {
         console.error("AgentDeck widget: failed to load snapshot", cause);
-        if (!cancelled) setMessage(cause instanceof Error ? cause.message : String(cause));
+        if (!cancelled) {
+          setLoadError(friendlyError(cause));
+          failCount.current = 2;
+          markFailure();
+        }
       }
     })();
     const poll = window.setInterval(() => {
@@ -271,16 +443,45 @@ export function WidgetApp() {
       void deck
         .getSnapshot()
         .then((next) => {
-          if (!cancelled) setSnapshot(next);
+          if (cancelled) return;
+          setSnapshot(next);
+          markSuccess();
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (!cancelled) markFailure();
+        });
     }, 3_000);
     return () => {
       cancelled = true;
       unsubscribe?.();
       window.clearInterval(poll);
     };
-  }, []);
+  }, [markFailure, markSuccess, reloadKey]);
+
+  // A first snapshot that never arrives (gateway hung) must become an error
+  // state with a retry, not an eternal logo.
+  useEffect(() => {
+    if (snapshot || loadError) return;
+    const timer = window.setTimeout(() => setLoadingTimedOut(true), LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [snapshot, loadError]);
+
+  // Esc collapses the expanded HUD back to the rail (A11Y-08 mitigation).
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      if (!hovered.current) {
+        // Keyboard users are not hovering; do not let the rail re-expand under them.
+        suppressHoverUntil.current = Date.now() + 450;
+      }
+      setExpanded(false);
+      void applyWindowLayout(false, sideRef.current);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded]);
 
   const readOnly = snapshot?.settings.readOnly ?? false;
   const pending = useMemo(
@@ -411,12 +612,18 @@ export function WidgetApp() {
   }, [expanded]);
 
   const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
     try {
       const next = await deck.refresh();
       setSnapshot(next);
-      setMessage("已刷新");
+      markSuccess();
+      setMessage(demoNote("已刷新"));
     } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : String(cause));
+      markFailure();
+      setMessage(friendlyError(cause));
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -424,84 +631,124 @@ export function WidgetApp() {
     void lock.run(approval.id, async () => {
       try {
         const result = await deck.resolveApproval({ approvalId: approval.id, decision });
-        setMessage(result.message);
+        setMessage(demoNote(result.message));
         const next = await deck.getSnapshot();
         setSnapshot(next);
+        markSuccess();
         return result.ok;
       } catch (cause) {
-        setMessage(cause instanceof Error ? cause.message : String(cause));
+        setMessage(friendlyError(cause));
         return false;
       }
     });
 
-  if (!snapshot) {
-    return (
-      <div className={cn("widget-shell", "widget-loading", `dock-${side}`)}>
-        <div className="widget-rail-loading">
-          <AgentDeckLogo size={22} />
-        </div>
-      </div>
-    );
-  }
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
+    setLoadingTimedOut(false);
+    failCount.current = 0;
+    interruptedRef.current = false;
+    setInterrupted(false);
+    setReloadKey((key) => key + 1);
+  }, []);
+
+  const expandFromRail = useCallback(() => {
+    setExpanded(true);
+    void applyWindowLayout(true, sideRef.current);
+    // The control that was just used unmounts; keep focus inside the HUD.
+    window.setTimeout(() => panelRef.current?.focus(), 0);
+  }, []);
+
+  const openConsole = useCallback(async () => {
+    try {
+      const result = await deck.openDashboard();
+      setMessage(result.message);
+    } catch (cause) {
+      setMessage(friendlyError(cause));
+    }
+  }, []);
+
+  const quit = async () => {
+    try {
+      const result = await deck.quitApp();
+      // On the desktop the process is already exiting here; in the browser
+      // preview this message is the honest answer instead of a silent click.
+      setMessage(result.message);
+    } catch (cause) {
+      setMessage(friendlyError(cause));
+    }
+  };
+
+  const armQuit = () => {
+    quitConfirm.run("quit", true, () => {
+      void quit();
+    });
+  };
 
   if (!expanded) {
     return (
       <div
-        className={cn("widget-shell is-collapsed", `dock-${side}`)}
+        className={cn("widget-shell", "is-collapsed", `dock-${side}`)}
+        role="region"
+        aria-label="AgentDeck 悬浮小组件"
         onMouseEnter={cancelCollapse}
         onMouseLeave={scheduleCollapse}
-        onClick={() => toggleExpanded(true)}
       >
-        {side === "top" ? (
-          <div className="widget-top-rail">
-            <span className="widget-rail-count">{active}</span>
-            <span className="widget-top-rail-label">AgentDeck · {groups.length} 组</span>
-            {pending.length > 0 && (
-              <span className="widget-rail-pending">
-                <ShieldAlert size={10} /> {pending.length}
+        <h1 className="widget-sr-only">AgentDeck 悬浮小组件</h1>
+        <CollapsedRail
+          side={side}
+          active={active}
+          groupCount={groups.length}
+          statuses={groups.map((group) => group.agent.status)}
+          pendingCount={pending.length}
+          quotaAlertCount={quotaAlerts.length}
+          loading={!snapshot}
+          failed={Boolean(loadError) || loadingTimedOut}
+          onExpand={expandFromRail}
+        />
+      </div>
+    );
+  }
+
+  if (!snapshot) {
+    const failed = Boolean(loadError) || loadingTimedOut;
+    return (
+      <div
+        className={cn("widget-shell", "is-expanded", `dock-${side}`, failed && "is-unavailable")}
+        role="region"
+        aria-label="AgentDeck 悬浮小组件"
+        onMouseEnter={cancelCollapse}
+        onMouseLeave={scheduleCollapse}
+      >
+        <h1 className="widget-sr-only">AgentDeck 悬浮小组件</h1>
+        <div className="widget-panel" id="widget-panel" ref={panelRef} tabIndex={-1}>
+          {failed ? (
+            <div className="widget-error" role="alert">
+              <AlertTriangle size={18} aria-hidden="true" />
+              <strong>无法连接本地网关</strong>
+              <p>{loadError ?? "连接超时，请确认 AgentDeck 桌面版正在运行。"}</p>
+              <div className="widget-error-actions">
+                <button type="button" className="widget-btn widget-btn-approve" onClick={retryLoad}>
+                  <RefreshCw size={12} /> 重试
+                </button>
+                <button type="button" className="widget-btn" onClick={() => void openConsole()}>
+                  打开控制台
+                </button>
+              </div>
+              {message && (
+                <p className="widget-error-note" role="status" aria-live="polite">
+                  {message}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="widget-loading-state" role="status" aria-live="polite" aria-busy="true">
+              <span className="widget-loading-logo" aria-hidden="true">
+                <AgentDeckLogo size={26} />
               </span>
-            )}
-            {quotaAlerts.length > 0 && (
-              <span className="widget-rail-warning">
-                <AlertTriangle size={10} /> {quotaAlerts.length}
-              </span>
-            )}
-            <span className="widget-top-rail-dots">
-              {groups.slice(0, 5).map((group) => (
-                <span
-                  key={group.agent.id}
-                  className={cn("widget-rail-dot", `is-${group.agent.status}`)}
-                />
-              ))}
-            </span>
-            <ChevronDown size={11} className="widget-top-rail-chevron" />
-          </div>
-        ) : (
-          <div className="widget-rail">
-            <span className="widget-rail-count">{active}</span>
-            {pending.length > 0 && (
-              <span className="widget-rail-pending">
-                <ShieldAlert size={11} />
-                {pending.length}
-              </span>
-            )}
-            {quotaAlerts.length > 0 && (
-              <span className="widget-rail-warning">
-                <AlertTriangle size={11} />
-                {quotaAlerts.length}
-              </span>
-            )}
-            <span className="widget-rail-label">活跃</span>
-            <span className="widget-rail-dots">
-              {groups.slice(0, 4).map((group) => (
-                <span
-                  key={group.agent.id}
-                  className={cn("widget-rail-dot", `is-${group.agent.status}`)}
-                />
-              ))}
-            </span>
-          </div>
-        )}
+              <span>正在连接本地网关…</span>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -509,10 +756,13 @@ export function WidgetApp() {
   return (
     <div
       className={cn("widget-shell is-expanded", `dock-${side}`)}
+      role="region"
+      aria-label="AgentDeck 悬浮小组件"
       onMouseEnter={cancelCollapse}
       onMouseLeave={scheduleCollapse}
     >
-      <div className="widget-panel">
+      <h1 className="widget-sr-only">AgentDeck 悬浮小组件</h1>
+      <div className="widget-panel" id="widget-panel" ref={panelRef} tabIndex={-1}>
         <header className="widget-head">
           <div
             className="widget-drag-handle"
@@ -520,17 +770,21 @@ export function WidgetApp() {
             onPointerDown={() => {
               dragging.current = true;
             }}
-            title="拖动到屏幕边缘停靠"
+            title="拖动到屏幕边缘可停靠"
           >
-            <GripVertical size={12} className="widget-grip" />
-            <span className="widget-brand-mark">
+            <GripVertical size={12} className="widget-grip" aria-hidden="true" />
+            <span className="widget-brand-mark" aria-hidden="true">
               <AgentDeckLogo size={30} />
             </span>
             <div className="widget-brand-copy">
               <span className="widget-brand-name">AgentDeck</span>
               <span className="widget-brand-sub">
-                {active} 活跃 · {groups.length} 组
-                {subagentCount > 0 ? ` · ${subagentCount} 子` : ""}
+                <span
+                  title={`${active} 个进行中 · ${groups.length} 组${subagentCount > 0 ? ` · ${subagentCount} 个子 Agent` : ""}`}
+                >
+                  {active} 个进行中 · {groups.length} 组
+                  {subagentCount > 0 ? ` · ${subagentCount} 个子 Agent` : ""}
+                </span>
               </span>
             </div>
           </div>
@@ -541,8 +795,9 @@ export function WidgetApp() {
                 className="widget-icon-button is-warn"
                 onClick={() => setQuotaBannerOpen(true)}
                 title="额度提醒"
+                aria-label={`额度提醒，${quotaAlerts.length} 条`}
               >
-                <AlertTriangle size={13} />
+                <AlertTriangle size={13} aria-hidden="true" />
               </button>
             )}
             <button
@@ -552,43 +807,79 @@ export function WidgetApp() {
                 void deck
                   .openQuotaWidget()
                   .then((result) => setMessage(result.message))
-                  .catch((error) => setMessage(error instanceof Error ? error.message : String(error)));
+                  .catch((error) => setMessage(friendlyError(error)));
               }}
-              title="打开菜单栏限额监控"
+              title="打开限额面板"
+              aria-label="打开限额面板"
             >
-              <Timer size={13} />
+              <Timer size={13} aria-hidden="true" />
             </button>
-            <button type="button" className="widget-icon-button" onClick={refresh} title="刷新">
-              <RefreshCw size={13} />
+            <button
+              type="button"
+              className="widget-icon-button"
+              onClick={() => void refresh()}
+              title="刷新"
+              aria-label="刷新数据"
+              aria-busy={refreshing}
+            >
+              <RefreshCw size={13} className={refreshing ? "spin" : undefined} aria-hidden="true" />
             </button>
             <button
               type="button"
               className="widget-icon-button"
               onClick={() => toggleExpanded(false)}
-              title="收起"
+              title="收起悬浮小组件"
+              aria-label="收起悬浮小组件"
             >
-              <ChevronRight size={15} />
+              <ChevronRight size={15} aria-hidden="true" />
             </button>
           </div>
         </header>
 
-        {message && (
-          <div className="widget-message" onClick={() => setMessage(null)}>
-            <span>{message}</span>
-            <X size={11} />
+        <div className="widget-sr-only" role="status" aria-live="polite">
+          {pending.length > 0 ? `待审批 ${pending.length} 项` : "没有待审批请求"}
+        </div>
+
+        {interrupted && (
+          <div className="widget-conn-banner" role="status">
+            <span className="widget-status-dot tone-error" aria-hidden="true" />
+            <span className="widget-conn-text">连接中断 · 自动重试中</span>
+            <button
+              type="button"
+              className="widget-conn-retry"
+              onClick={retryLoad}
+              aria-label="立即重试连接"
+            >
+              重试
+            </button>
           </div>
         )}
 
-        {!focusGroup && quotaAlerts.length > 0 && quotaBannerOpen && (
+        {message && (
+          <div className="widget-message" role="status" aria-live="polite">
+            <span title={message}>{message}</span>
+            <button
+              type="button"
+              className="widget-message-close"
+              onClick={() => setMessage(null)}
+              aria-label="关闭提示"
+              title="关闭提示"
+            >
+              <X size={11} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {!focusGroup && !focusPool && quotaAlerts.length > 0 && quotaBannerOpen && (
           <section
             className={cn(
               "widget-quota-alert",
               quotaAlerts.some((alert) => alert.severity === "critical") && "is-critical"
             )}
           >
-            <AlertTriangle size={11} />
+            <AlertTriangle size={11} aria-hidden="true" />
             <span className="widget-quota-alert-text">
-              {quotaAlerts[0].agentName} · {quotaAlerts[0].label} {quotaAlerts[0].text}
+              「{quotaAlerts[0].agentName}」{quotaAlerts[0].label}：{quotaAlerts[0].text}
             </span>
             {quotaAlerts.length > 1 && (
               <span className="widget-quota-alert-count">+{quotaAlerts.length - 1}</span>
@@ -599,16 +890,16 @@ export function WidgetApp() {
               onClick={() => setQuotaBannerOpen(false)}
               aria-label="关闭额度提醒"
             >
-              <X size={10} />
+              <X size={10} aria-hidden="true" />
             </button>
           </section>
         )}
 
-        {!focusGroup && pending.length > 0 && (
-          <section className="widget-alert">
+        {!focusGroup && !focusPool && pending.length > 0 && (
+          <section className="widget-alert" aria-label="待审批">
             <div className="widget-alert-head">
-              <ShieldAlert size={12} />
-              <span>需要你决定</span>
+              <ShieldAlert size={12} aria-hidden="true" />
+              <span>待审批</span>
               <span className="widget-alert-count">{pending.length}</span>
             </div>
             {pending.slice(0, 1).map((approval) => {
@@ -620,7 +911,7 @@ export function WidgetApp() {
                       {riskLabel(approval.risk)}
                     </span>
                     <span className="widget-approval-agent">
-                      {agent?.isSubagent ? "子智能体 · " : ""}
+                      {agent?.isSubagent ? "子 Agent · " : ""}
                       {agent?.name ?? "未知会话"}
                     </span>
                     <span className="widget-approval-time">{relativeTime(approval.createdAt)}</span>
@@ -634,18 +925,18 @@ export function WidgetApp() {
                       title={readOnly ? "只读模式下不能处理审批" : undefined}
                       onClick={() => resolve(approval, "denied")}
                     >
-                      <X size={11} /> 拒绝
+                      <X size={11} aria-hidden="true" /> 拒绝
                     </button>
                     {approval.risk === "high" ? (
                       <ConfirmButton
                         className="widget-btn widget-btn-approve"
-                        confirmLabel={<><AlertTriangle size={11} /> 再次确认</>}
+                        confirmLabel={<><AlertTriangle size={11} /> 再次点击确认</>}
                         confirmTitle="高风险操作：再次点击确认批准"
                         disabled={lock.busy || readOnly}
-                        title={readOnly ? "只读模式下不能处理审批" : "高风险操作：需要点击两次才能批准"}
+                        title={readOnly ? "只读模式下不能处理审批" : "高风险操作：再次点击确认批准"}
                         onConfirm={() => resolve(approval, "approved")}
                       >
-                        <Check size={11} /> 批准
+                        <Check size={11} aria-hidden="true" /> 批准
                       </ConfirmButton>
                     ) : (
                       <button
@@ -656,9 +947,9 @@ export function WidgetApp() {
                         onClick={() => resolve(approval, "approved")}
                       >
                         {lock.job && !lock.job.settling ? (
-                          <Loader2 size={11} className="spin" />
+                          <Loader2 size={11} className="spin" aria-hidden="true" />
                         ) : (
-                          <Check size={11} />
+                          <Check size={11} aria-hidden="true" />
                         )}
                         批准
                       </button>
@@ -667,7 +958,14 @@ export function WidgetApp() {
                 </div>
               );
             })}
-
+            <button
+              type="button"
+              className="widget-alert-viewall"
+              onClick={() => void openConsole()}
+              title="在控制台打开审批页查看全部待审批请求"
+            >
+              待审批共 {pending.length} 条 · 查看全部
+            </button>
           </section>
         )}
 
@@ -695,20 +993,22 @@ export function WidgetApp() {
                     })
                     .join("\n")}
                 >
-                  <span className="widget-pool-icon">
+                  <span className="widget-pool-icon" aria-hidden="true">
                     <Wallet size={12} />
                   </span>
                   <span className="widget-pool-strip-main">
-                    <span className="widget-pool-strip-title">账号池 · {poolCurrent?.label ?? "未选择"}</span>
+                    <span className="widget-pool-strip-title">
+                      ZCode 账号池 · {poolCurrent?.label ?? "未选择"}
+                    </span>
                     <span className="widget-pool-strip-meta">{poolSummary(poolCurrent)}</span>
                   </span>
-                  <ChevronRight size={12} className="widget-pool-chevron" />
+                  <ChevronRight size={12} className="widget-pool-chevron" aria-hidden="true" />
                 </button>
               )}
               <div className="widget-section-head">
                 <span>Agent 进度</span>
                 <span className="widget-section-hint">
-                  {pending.length > 0 ? "需要操作" : `${groups.length} 组`}
+                  {pending.length > 0 ? `${pending.length} 项待审批` : `${groups.length} 组`}
                 </span>
               </div>
               <div className="widget-agent-list">
@@ -722,8 +1022,8 @@ export function WidgetApp() {
                 ))}
                 {groups.length === 0 && (
                   <div className="widget-empty">
-                    <span>暂无进行中的 Agent</span>
-                    <p>已完成或已结束的会话不会显示在浮窗。</p>
+                    <span>暂无进行中的会话</span>
+                    <p>已完成、已暂停或已结束的会话不会显示在悬浮小组件。</p>
                   </div>
                 )}
               </div>
@@ -735,20 +1035,40 @@ export function WidgetApp() {
           <button
             type="button"
             className="widget-foot-button"
-            onClick={() => void deck.openDashboard()}
+            onClick={() => void openConsole()}
+            title="打开控制台"
           >
-            <LayoutDashboard size={13} />
+            <LayoutDashboard size={13} aria-hidden="true" />
             打开控制台
           </button>
-          <span className="widget-foot-mode">拖到边缘停靠</span>
-          <button
-            type="button"
-            className="widget-icon-button"
-            onClick={() => void deck.quitApp()}
-            title="退出 AgentDeck"
-          >
-            <X size={13} />
-          </button>
+          {quitArmed ? (
+            <span className="widget-foot-confirm">
+              <button type="button" className="widget-foot-cancel" onClick={quitConfirm.reset}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="widget-foot-quit is-confirming"
+                onClick={armQuit}
+                title="再次点击确认退出 AgentDeck（会停止监控与审批接收）"
+              >
+                确认退出
+              </button>
+              <span className="widget-sr-only" role="status" aria-live="polite">
+                再次点击确认退出 AgentDeck，会停止监控与审批接收
+              </span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="widget-foot-quit"
+              onClick={armQuit}
+              title="退出 AgentDeck"
+              aria-label="退出 AgentDeck"
+            >
+              <LogOut size={12} aria-hidden="true" /> 退出
+            </button>
+          )}
         </footer>
       </div>
     </div>
@@ -818,7 +1138,8 @@ function WidgetAgentCard({
         (agent.status === "approval" || agent.status === "error") && "has-attention",
         children.length > 0 && "has-children"
       )}
-      onClick={children.length > 0 ? onOpen : undefined}
+      onClick={onOpen}
+      aria-label={`查看 ${agent.name} 详情`}
       title={quotaLine ? `${agent.name} · ${quotaLine}` : agent.name}
     >
       <ProgressRing
@@ -833,19 +1154,19 @@ function WidgetAgentCard({
       <span className="widget-agent-row-main">
         <span className="widget-agent-name">{agent.name}</span>
         <span className="widget-agent-row-meta">
-          {children.length > 0 ? `${children.length} 子` : progress}
+          {children.length > 0 ? `子 Agent ×${children.length}` : progress}
           {children.length > 0 && agent.todos.length > 0 ? ` · ${progress}` : ""}
           {quotaLine ? ` · ${quotaLine}` : ""}
         </span>
       </span>
       {pendingHere > 0 ? (
         <span className="widget-agent-pending">
-          <ShieldAlert size={10} /> {pendingHere}
+          <ShieldAlert size={10} aria-hidden="true" /> {pendingHere}
         </span>
       ) : (
-        <span className={cn("widget-status-dot", `tone-${status.tone}`)} />
+        <span className={cn("widget-status-dot", `tone-${status.tone}`)} aria-hidden="true" />
       )}
-      {children.length > 0 && <ChevronRight size={12} className="widget-agent-chevron" />}
+      <ChevronRight size={12} className="widget-agent-chevron" aria-hidden="true" />
     </button>
   );
 }
@@ -856,49 +1177,57 @@ function poolSummary(account: ZcodeAccountView | null): string {
   const weekly = account.quota.weeklyRemainingPct;
   const fiveText = five == null ? "—" : `${Math.round(five)}%`;
   const weeklyText = weekly == null ? "—" : `${Math.round(weekly)}%`;
-  return `5h 余 ${fiveText} · 周余 ${weeklyText}`;
+  return `5h 剩 ${fiveText} · 周剩 ${weeklyText}`;
 }
 
 function poolStatusLabel(status: string): string {
   return (
     {
       ready: "可用",
-      pending: "待刷新",
-      error: "异常",
+      pending: "等待数据",
+      error: "查询失败",
       cooldown: "冷却中",
-      exhausted: "已用尽",
+      exhausted: "额度用尽",
       expired: "已到期",
-      disabled: "停用",
-      unconfigured: "缺 Key"
+      disabled: "已停用",
+      unconfigured: "缺少 Key"
     }[status] ?? status
   );
 }
 
-function poolExpiry(value?: string | null): string {
+/** Show the expiry on the local calendar day (LOGIC-22), never the UTC date prefix. */
+export function poolExpiry(value?: string | null): string {
   if (!value) return "到期未设置";
   const stamp = Date.parse(value);
   if (Number.isNaN(stamp)) return value;
   const days = Math.ceil((stamp - Date.now()) / 86_400_000);
   if (days < 0) return "订阅已到期";
-  return `${value.slice(0, 10)} 到期 · ${days} 天`;
+  return `${localDateStamp(value) ?? value} 到期（${days} 天）`;
 }
 
-function poolExpiryShort(value?: string | null): string {
+/** The compact variant used inside the account rows. */
+export function poolExpiryShort(value?: string | null): string {
   if (!value) return "到期未设置";
   const stamp = Date.parse(value);
   if (Number.isNaN(stamp)) return value;
   if (stamp < Date.now()) return "订阅已到期";
-  return `${value.slice(0, 10)} 到期`;
+  return `${localDateStamp(value) ?? value} 到期`;
 }
 
 function WidgetPool({ pool, onBack }: { pool: ZcodePoolSnapshot; onBack: () => void }) {
   return (
     <div className="widget-pool-view">
       <div className="widget-pool-view-head">
-        <button type="button" className="widget-icon-button" onClick={onBack} title="返回">
-          <ChevronLeft size={14} />
+        <button
+          type="button"
+          className="widget-icon-button"
+          onClick={onBack}
+          title="返回"
+          aria-label="返回 Agent 进度"
+        >
+          <ChevronLeft size={14} aria-hidden="true" />
         </button>
-        <Wallet size={13} />
+        <Wallet size={13} aria-hidden="true" />
         <span className="widget-pool-view-title">ZCode 账号池</span>
         <span className="widget-pool-view-count">{pool.accounts.length} 个</span>
       </div>
@@ -917,19 +1246,25 @@ function WidgetPool({ pool, onBack }: { pool: ZcodePoolSnapshot; onBack: () => v
                 </span>
               </div>
               <div className="widget-pool-account-stats">
-                <span>5h <strong>{five == null ? "—" : `${Math.round(five)}%`}</strong></span>
-                <span>周 <strong>{weekly == null ? "—" : `${Math.round(weekly)}%`}</strong></span>
+                <span>
+                  5h 剩 <strong>{five == null ? "—" : `${Math.round(five)}%`}</strong>
+                </span>
+                <span>
+                  周剩 <strong>{weekly == null ? "—" : `${Math.round(weekly)}%`}</strong>
+                </span>
                 <em>{account.quota.planLevel ? account.quota.planLevel.toUpperCase() : account.host}</em>
               </div>
               <div className="widget-pool-account-foot">
-                <span>{resetCountdown(account.quota.fiveHourResetsAt) || "重置未知"}</span>
+                <span>{resetCountdown(account.quota.fiveHourResetsAt) || "重置时间未知"}</span>
                 <span>{poolExpiryShort(account.subscriptionExpiresAt)}</span>
               </div>
               {account.quota.error && <span className="widget-pool-error">{account.quota.error}</span>}
             </article>
           );
         })}
-        {pool.accounts.length === 0 && <span className="widget-focus-empty">还没有配置账号</span>}
+        {pool.accounts.length === 0 && (
+          <span className="widget-focus-empty">还没有配置 ZCode 账号</span>
+        )}
       </div>
     </div>
   );
@@ -953,8 +1288,14 @@ function WidgetFocus({
   return (
     <div className="widget-focus">
       <div className="widget-focus-head">
-        <button type="button" className="widget-icon-button" onClick={onBack} title="返回">
-          <ChevronLeft size={14} />
+        <button
+          type="button"
+          className="widget-icon-button"
+          onClick={onBack}
+          title="返回"
+          aria-label="返回 Agent 进度"
+        >
+          <ChevronLeft size={14} aria-hidden="true" />
         </button>
         <ProviderMark provider={agent.provider} size={19} />
         <span className="widget-focus-name">{agent.name}</span>
@@ -1012,12 +1353,15 @@ function WidgetFocus({
                   {child.todos.length > 0 ? ` · ${done}/${child.todos.length}` : ""}
                 </span>
               </span>
-              {childPending && <ShieldAlert size={10} className="widget-child-alert" />}
-              <span className={cn("widget-status-dot small", `tone-${STATUS[child.status].tone}`)} />
+              {childPending && <ShieldAlert size={10} className="widget-child-alert" aria-hidden="true" />}
+              <span
+                className={cn("widget-status-dot small", `tone-${STATUS[child.status].tone}`)}
+                aria-hidden="true"
+              />
             </div>
           );
         })}
-        {children.length === 0 && <span className="widget-focus-empty">没有子智能体</span>}
+        {children.length === 0 && <span className="widget-focus-empty">没有子 Agent</span>}
       </div>
     </div>
   );

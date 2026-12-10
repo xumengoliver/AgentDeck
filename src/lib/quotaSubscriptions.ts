@@ -41,15 +41,19 @@ const HOST_LABEL: Record<string, string> = {
   zai: "Z.ai"
 };
 
+/**
+ * Status words shared with the ZCode account pool (copy.md Q-09): one word per
+ * state so the panel and the pool never describe the same account differently.
+ */
 const STATUS_LABEL: Record<QuotaSubscriptionStatus, string> = {
-  ready: "监控中",
-  exhausted: "已用尽",
+  ready: "可用",
+  exhausted: "额度用尽",
   cooldown: "冷却中",
   expired: "已到期",
   disabled: "已停用",
   unconfigured: "缺少 Key",
   pending: "等待数据",
-  error: "额度异常"
+  error: "查询失败"
 };
 
 export function quotaStatusLabel(status: QuotaSubscriptionStatus): string {
@@ -92,6 +96,12 @@ function subscriptionStatus(
  * Claude Code and Codex can have many sessions that share one subscription.
  * They are grouped by provider so the HUD shows one reset clock per account,
  * while ZCode pool accounts are individual subscriptions.
+ *
+ * A provider is turned into a card when it reports either window. Some
+ * providers (DeepSeek Harness subscriptions, for example) only expose a weekly
+ * quota; dropping them for the lack of a 5h lane made the panel silently
+ * incomplete (LOGIC-21), so a weekly-only provider becomes a card whose 5h lane
+ * reads "无数据".
  */
 export function collectQuotaSubscriptions(snapshot: DashboardSnapshot): QuotaSubscription[] {
   const groups = new Map<
@@ -110,7 +120,8 @@ export function collectQuotaSubscriptions(snapshot: DashboardSnapshot): QuotaSub
 
   for (const agent of snapshot.agents) {
     const fiveQuota = agent.quota.find(isFiveHourQuota);
-    if (!fiveQuota) continue;
+    const weeklyQuota = agent.quota.find(isWeeklyQuota);
+    if (!fiveQuota && !weeklyQuota) continue;
     const updated = Date.parse(agent.updatedAt) || 0;
     let group = groups.get(agent.provider);
     if (!group) {
@@ -130,11 +141,10 @@ export function collectQuotaSubscriptions(snapshot: DashboardSnapshot): QuotaSub
       group.latestProject = agent.project;
       group.latestStatus = agent.status;
     }
-    if (updated >= group.fiveUpdated) {
+    if (fiveQuota && updated >= group.fiveUpdated) {
       group.five = laneFromQuota(fiveQuota);
       group.fiveUpdated = updated;
     }
-    const weeklyQuota = agent.quota.find(isWeeklyQuota);
     if (weeklyQuota && updated >= group.weeklyUpdated) {
       group.weekly = laneFromQuota(weeklyQuota);
       group.weeklyUpdated = updated;
@@ -143,7 +153,7 @@ export function collectQuotaSubscriptions(snapshot: DashboardSnapshot): QuotaSub
 
   const subscriptions: QuotaSubscription[] = [];
   for (const [provider, group] of groups) {
-    if (!group.five) continue;
+    if (!group.five && !group.weekly) continue;
     const meta = providerOf(provider);
     subscriptions.push({
       id: `agent:${provider}`,
@@ -185,7 +195,7 @@ export function collectQuotaSubscriptions(snapshot: DashboardSnapshot): QuotaSub
         id: `zcode:${account.id}`,
         provider: "zcode",
         name: account.label,
-        meta: HOST_LABEL[account.host] ?? "ZCode",
+        meta: `ZCode · ${HOST_LABEL[account.host] ?? "账号池"}`,
         plan: account.quota.planLevel?.toUpperCase(),
         current: account.id === pool.currentAccountId,
         status: subscriptionStatus(five, weekly, status === "ready" ? "ready" : (status as QuotaSubscriptionStatus)),
@@ -250,7 +260,7 @@ export function formatQuotaCountdown(remainingMs: number): string {
   const minutes = Math.floor((total % 3_600) / 60);
   const seconds = total % 60;
   const pad = (value: number) => String(value).padStart(2, "0");
-  if (days > 0) return `${days}天 ${pad(hours)}:${pad(minutes)}`;
+  if (days > 0) return `${days} 天 ${pad(hours)}:${pad(minutes)}`;
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
 }
 

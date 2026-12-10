@@ -110,6 +110,7 @@ export function GithubSyncSettings({ sync, onToast }: Props) {
           <h2>GitHub 同步</h2>
           <p>配置和账号池端到端加密后同步到 secret Gist</p>
         </div>
+        <span className="instant-badge" title="同步操作会立即生效，不需要页面「保存设置」">即时生效</span>
         <span className={cn("sync-status", `is-${sync.status}`)}>
           {STATUS_LABEL[sync.status] ?? sync.status}
         </span>

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -34,6 +34,26 @@ import "./ModelConfigEntry.css";
 
 const PROVIDERS = ["claude", "codex", "deepseek", "zcode", "gemini", "kimi", "minimax", "generic"];
 
+/** Reasoning effort is stored in English but always shown in Chinese. */
+const REASONING_LABELS: Record<ReasoningEffort, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  max: "最高"
+};
+
+function reasoningLabel(effort: string): string {
+  return REASONING_LABELS[effort as ReasoningEffort] ?? effort;
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  official: "官方",
+  community: "社区",
+  "provider-default": "Provider 默认",
+  custom: "自定义",
+  fallback: "默认兜底"
+};
+
 function emptyModel(): ModelEntry {
   return {
     provider: "generic",
@@ -49,7 +69,7 @@ function emptyModel(): ModelEntry {
   };
 }
 
-function ModelDialog({ onClose }: { onClose: () => void }) {
+function ModelDialog({ onClose, readOnly }: { onClose: () => void; readOnly: boolean }) {
   const dialogRef = useDialogFocus<HTMLDivElement>(onClose, { focusContainer: true });
   useSyncExternalStore(subscribeModelCatalog, getModelCatalogRevision, getModelCatalogRevision);
   const catalog = getModelCatalog();
@@ -59,6 +79,9 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<ModelEntry | null>(null);
   const defaultProfile = resolveModel("unknown-provider", "unknown-model");
+  const readOnlyNoteId = useId();
+  const readOnlyTitle = readOnly ? "只读模式下只能查看模型参数" : undefined;
+  const readOnlyDescription = readOnly ? readOnlyNoteId : undefined;
 
   const rows = catalog.models
     .filter((entry) => `${entry.provider} ${entry.model}`.toLowerCase().includes(query.toLowerCase()))
@@ -86,8 +109,8 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
 
   const resetToBundled = async () => {
     const ok = await confirm({
-      title: "恢复内置模型配置？",
-      message: "会清除你添加的自定义模型与参数，恢复为随应用内置的配置。",
+      title: "恢复内置模型参数？",
+      message: "会清除你添加的自定义模型与参数，恢复为随应用内置的模型参数。",
       confirmLabel: "恢复内置"
     });
     if (ok) resetCatalogToBundled();
@@ -107,24 +130,34 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
         <header className="model-dialog-head">
           <span className="settings-card-icon"><Cpu size={16} /></span>
           <div>
-            <strong>模型参数</strong>
+            <strong role="heading" aria-level={2}>模型参数</strong>
             <p>上下文 / 输入预算 / 输出 / 推理深度</p>
           </div>
           <span className="model-dialog-version">v{catalog.version} · {catalog.updatedAt}</span>
-          <button type="button" className="model-dialog-close" onClick={onClose} title="关闭"><X size={16} /></button>
+          <button type="button" className="model-dialog-close" onClick={onClose} title="关闭" aria-label="关闭模型参数">
+            <X size={16} />
+          </button>
         </header>
 
         <div className="model-dialog-status">
           <span className={cn("model-default-pill", defaultProfile.matched === "default" && "is-fallback")}>
-            默认 {formatTokens(defaultProfile.contextWindow)} 上下文 · 输入 {formatTokens(defaultProfile.recommendedInput)} · 输出 {formatTokens(defaultProfile.maxOutput)} · {defaultProfile.reasoningEffort}
+            默认 {formatTokens(defaultProfile.contextWindow)} 上下文 · 输入 {formatTokens(defaultProfile.recommendedInput)} · 输出 {formatTokens(defaultProfile.maxOutput)} · {reasoningLabel(defaultProfile.reasoningEffort)}
           </span>
           <span className="model-dialog-check">{lastCatalogCheck() ? `上次检查 ${new Date(lastCatalogCheck()!).toLocaleString("zh-CN")}` : "尚未检查 GitHub"}</span>
-          <button type="button" className="button button-quiet" disabled={checking} onClick={() => void check()}>
+          <button
+            type="button"
+            className="button button-quiet"
+            disabled={checking || readOnly}
+            title={readOnlyTitle}
+            onClick={() => void check()}
+          >
             <CloudDownload size={13} className={checking ? "spin" : undefined} /> 检查 GitHub 更新
           </button>
           <button
             type="button"
             className="button button-quiet"
+            disabled={readOnly}
+            title={readOnlyTitle}
             onClick={() => void resetToBundled()}
           >
             <RotateCcw size={13} /> 恢复内置
@@ -141,14 +174,29 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
               placeholder="筛选模型 / Provider"
               aria-label="筛选模型"
             />
-            <button type="button" className="model-add-toggle" onClick={() => setEditing(emptyModel())}>
+            <button
+              type="button"
+              className="model-add-toggle"
+              disabled={readOnly}
+              title={readOnlyTitle}
+              aria-describedby={readOnlyDescription}
+              onClick={() => setEditing(emptyModel())}
+            >
               <Plus size={13} /> 自定义模型
             </button>
           </div>
           <div className="model-table-wrap">
             <table className="model-table">
+              <caption className="sr-only">模型参数标准（参考值，不覆盖客户端设置）</caption>
               <thead>
-                <tr><th>Provider / 模型</th><th>上下文</th><th>建议输入</th><th>最大输出</th><th>推理</th><th>来源</th></tr>
+                <tr>
+                  <th scope="col">Provider / 模型</th>
+                  <th scope="col">上下文</th>
+                  <th scope="col">建议输入</th>
+                  <th scope="col">最大输出</th>
+                  <th scope="col">推理</th>
+                  <th scope="col">来源</th>
+                </tr>
               </thead>
               <tbody>
                 {rows.map((entry) => (
@@ -157,8 +205,8 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
                     <td>{formatTokens(entry.contextWindow)}</td>
                     <td>{formatTokens(entry.recommendedInput)}</td>
                     <td>{formatTokens(entry.maxOutput)}</td>
-                    <td>{entry.reasoningEffort}</td>
-                    <td><span className={cn("model-source", `is-${entry.source}`)}>{entry.source}</span></td>
+                    <td>{reasoningLabel(entry.reasoningEffort)}</td>
+                    <td><span className={cn("model-source", `is-${entry.source}`)}>{SOURCE_LABELS[entry.source] ?? entry.source}</span></td>
                   </tr>
                 ))}
                 {rows.length === 0 && <tr><td colSpan={6} className="model-empty">没有匹配项；未知模型自动使用默认配置。</td></tr>}
@@ -171,7 +219,9 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
           <div className="model-dialog-section model-editor">
             <div className="model-dialog-section-head">
               <span>{custom.some((item) => normalizeKey(item) === normalizeKey(editing)) ? "编辑自定义模型" : "新增自定义模型"}</span>
-              <button type="button" className="model-dialog-close small" onClick={() => setEditing(null)}><X size={13} /></button>
+              <button type="button" className="model-dialog-close small" onClick={() => setEditing(null)} title="关闭编辑器" aria-label="关闭模型编辑器">
+                <X size={13} />
+              </button>
             </div>
             <div className="model-editor-grid">
               <label><span>Provider</span><select value={editing.provider} onChange={(e) => setEditing({ ...editing, provider: e.target.value })}>{PROVIDERS.map((provider) => <option key={provider}>{provider}</option>)}</select></label>
@@ -179,11 +229,19 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
               <label><span>上下文</span><input type="number" value={editing.contextWindow} onChange={(e) => setEditing({ ...editing, contextWindow: Number(e.target.value) })} /></label>
               <label><span>建议输入</span><input type="number" value={editing.recommendedInput} onChange={(e) => setEditing({ ...editing, recommendedInput: Number(e.target.value) })} /></label>
               <label><span>最大输出</span><input type="number" value={editing.maxOutput} onChange={(e) => setEditing({ ...editing, maxOutput: Number(e.target.value) })} /></label>
-              <label><span>推理深度</span><select value={editing.reasoningEffort} onChange={(e) => setEditing({ ...editing, reasoningEffort: e.target.value as ReasoningEffort })}><option>low</option><option>medium</option><option>high</option><option>max</option></select></label>
+              <label><span>推理深度</span><select value={editing.reasoningEffort} onChange={(e) => setEditing({ ...editing, reasoningEffort: e.target.value as ReasoningEffort })}>{Object.entries(REASONING_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             </div>
             <div className="model-editor-actions">
               <button type="button" className="button button-quiet" onClick={() => setEditing(null)}>取消</button>
-              <button type="button" className="button button-primary" disabled={!editing.model.trim()} onClick={save}>保存</button>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={readOnly || !editing.model.trim()}
+                title={readOnlyTitle ?? (!editing.model.trim() ? "请先填写模型 ID" : undefined)}
+                onClick={save}
+              >
+                保存
+              </button>
             </div>
           </div>
         )}
@@ -195,15 +253,24 @@ function ModelDialog({ onClose }: { onClose: () => void }) {
               {custom.map((entry) => (
                 <span key={`${entry.provider}:${entry.model}`} className="model-custom-chip">
                   {normalizeProviderLabel(entry.provider)} / {entry.model}
-                  <button type="button" onClick={() => removeCustomModel(entry.provider, entry.model)} title="删除"><Trash2 size={11} /></button>
+                  <button
+                    type="button"
+                    onClick={() => removeCustomModel(entry.provider, entry.model)}
+                    title={readOnlyTitle ?? "删除"}
+                    aria-label={`删除自定义模型 ${entry.model}`}
+                    disabled={readOnly}
+                  >
+                    <Trash2 size={11} />
+                  </button>
                 </span>
               ))}
             </div>
           </div>
         )}
 
-        <footer className="model-dialog-foot">
+        <footer className="model-dialog-foot" id={readOnlyNoteId}>
           <span>新模型通过 GitHub 上的 <code>src/modelCatalog.json</code> 独立更新，不依赖 App 发版。</span>
+          {readOnly && <span> · 只读模式下模型参数只能查看，修改已禁用。</span>}
         </footer>
       </div>
     </div>,
@@ -219,7 +286,7 @@ function normalizeProviderLabel(provider: string): string {
   return provider.trim().toLowerCase();
 }
 
-export function ModelConfigEntry() {
+export function ModelConfigEntry({ readOnly = false }: { readOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   useSyncExternalStore(subscribeModelCatalog, getModelCatalogRevision, getModelCatalogRevision);
   const catalog = getModelCatalog();
@@ -231,15 +298,18 @@ export function ModelConfigEntry() {
         <div className="model-entry-row">
           <span className="settings-card-icon"><Cpu size={16} /></span>
           <div>
-            <strong>模型参数</strong>
+            <strong role="heading" aria-level={2}>模型参数</strong>
             <p>默认 {formatTokens(catalog.defaultProfile.contextWindow)} 上下文 · {catalog.models.length} 个模型标准 · v{catalog.version}{customCount > 0 ? ` · ${customCount} 个自定义` : ""}</p>
           </div>
+          <span className="instant-badge" title="在对话框里保存后立即写入本机，不需要页面「保存设置」">
+            即时生效
+          </span>
           <button type="button" className="button button-quiet" onClick={() => setOpen(true)}>
             检查 / 配置 <ChevronDown size={13} />
           </button>
         </div>
       </section>
-      {open && <ModelDialog onClose={() => setOpen(false)} />}
+      {open && <ModelDialog readOnly={readOnly} onClose={() => setOpen(false)} />}
     </>
   );
 }

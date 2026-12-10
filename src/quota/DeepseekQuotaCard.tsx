@@ -37,16 +37,20 @@ export function DeepseekQuotaCard({ account }: { account: DeepseekAccountView })
           ) : (
             <strong className="is-empty">—</strong>
           )}
-          <span>可用余额</span>
+          <span>当前余额</span>
         </div>
         <div className="qcard-ds-meta">
           {primary ? (
-            <span>
-              充值 {amount(primary.currency, primary.toppedUp)}
-              {primary.granted > 0 ? ` · 赠送 ${amount(primary.currency, primary.granted)}` : ""}
-            </span>
+            primary.granted > 0 ? (
+              <span>
+                充值 {amount(primary.currency, primary.toppedUp)} · 赠送{" "}
+                {amount(primary.currency, primary.granted)}
+              </span>
+            ) : primary.toppedUp !== primary.total ? (
+              <span>充值 {amount(primary.currency, primary.toppedUp)}</span>
+            ) : null
           ) : (
-            <span>{account.error ? account.error : "等待余额数据"}</span>
+            <span>{account.error ? `查询失败：${account.error}` : "等待余额数据"}</span>
           )}
           <span>预警阈值 {amount(primary?.currency ?? "CNY", account.lowBalanceThreshold)}</span>
         </div>

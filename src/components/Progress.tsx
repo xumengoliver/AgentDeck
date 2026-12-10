@@ -6,12 +6,15 @@ export function ProgressBar({
   value,
   tone = "accent",
   height = 6,
-  shimmer = false
+  shimmer = false,
+  label = "进度"
 }: {
   value: number;
   tone?: "accent" | "warn" | "danger" | "muted";
   height?: number;
   shimmer?: boolean;
+  /** Accessible name; the percentage is announced from aria-valuenow. */
+  label?: string;
 }) {
   const width = pct(value);
   return (
@@ -19,6 +22,7 @@ export function ProgressBar({
       className={`progress-bar tone-${tone}`}
       style={{ "--progress": `${width}%`, height } as CSSProperties}
       role="progressbar"
+      aria-label={label}
       aria-valuenow={width}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -59,7 +63,7 @@ export function QuotaBar({
         <span className="quota-label">{label}</span>
         <span className={`quota-value tone-${tone}`}>{value}%</span>
       </div>
-      <ProgressBar value={value} tone={tone} height={5} />
+      <ProgressBar value={value} tone={tone} height={5} label={`${label} 已用`} />
       {(detail || resetsAt) && <span className="quota-detail">{detail ?? resetsAt}</span>}
     </div>
   );
@@ -74,7 +78,7 @@ export function ContextMeter({ usedPct, usedTokens, window }: { usedPct: number;
         <span>上下文</span>
         <span className={`context-value tone-${tone}`}>{value}%</span>
       </div>
-      <ProgressBar value={value} tone={tone} height={5} />
+      <ProgressBar value={value} tone={tone} height={5} label="上下文占用" />
       <span className="context-detail">
         {(usedTokens / 1000).toFixed(0)}K / {(window / 1000).toFixed(0)}K tokens
       </span>
@@ -115,6 +119,11 @@ export function ProgressRing({
       className={`progress-ring tone-${tone}`}
       style={style}
       title={title ?? `${clamped}%`}
+      role="progressbar"
+      aria-label={title ?? label ?? "进度"}
+      aria-valuenow={clamped}
+      aria-valuemin={0}
+      aria-valuemax={100}
     >
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle

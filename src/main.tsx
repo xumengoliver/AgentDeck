@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { WidgetApp } from "./widget/WidgetApp";
 import { QuotaTrayApp } from "./quota/QuotaTrayApp";
 import "./styles.css";
@@ -12,6 +13,9 @@ const isQuotaWindow = windowKind === "quota" || queryWindow === "quota";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {isQuotaWindow ? <QuotaTrayApp /> : isWidgetWindow ? <WidgetApp /> : <App />}
+    <ErrorBoundary>
+      {isQuotaWindow ? <QuotaTrayApp /> : isWidgetWindow ? <WidgetApp /> : <App />}
+    </ErrorBoundary>
   </React.StrictMode>
 );
+

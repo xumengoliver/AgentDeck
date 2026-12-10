@@ -46,16 +46,38 @@ function clone<T>(value: T): T {
 
 type Listener = (snapshot: DashboardSnapshot) => void;
 
+export type ConnectionStatus = "connecting" | "live" | "degraded";
+
+export interface SubscribeOptions {
+  /** Transport-level changes; the shell shows a non-blocking banner when degraded. */
+  onStatus?: (status: ConnectionStatus) => void;
+}
+
 class DeckClient {
   private listeners = new Set<Listener>();
+  private listenerOptions = new Map<Listener, SubscribeOptions>();
   private demo = prefersDemo();
   private httpLive = prefersHttpLive();
   private state: DashboardSnapshot = clone(demoSnapshot);
   private timer: number | null = null;
   private tick = 0;
   private initialized = false;
+  private previewEmpty =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("empty");
   private unlistenLive: (() => void) | null = null;
   private liveStart: Promise<void> | null = null;
+  private httpTimer: number | null = null;
+  private status: ConnectionStatus = "connecting";
+  /**
+   * Newest snapshot accepted so far. Push, pull and local mutations all pass
+   * through `acceptSnapshot`, so an out-of-order snapshot can never roll the
+   * UI back to older state (LOGIC-01).
+   */
+  private latest: DashboardSnapshot | null = null;
+  private latestAt = Number.NEGATIVE_INFINITY;
+  private latestSeq = 0;
+  /** Concurrent refresh clicks share one request instead of racing the gateway. */
+  private refreshInFlight: Promise<DashboardSnapshot> | null = null;
 
   get isDemo(): boolean {
     return this.demo;
@@ -66,20 +88,59 @@ class DeckClient {
     return isTauriRuntime();
   }
 
+  get connectionStatus(): ConnectionStatus {
+    return this.status;
+  }
+
+  /**
+   * Monotonic gate for every snapshot the UI can see: transports may deliver
+   * out of order, so a snapshot older than the newest accepted one is dropped.
+   * Snapshots without a parseable `updatedAt` fall back to arrival order.
+   */
+  acceptSnapshot(next: DashboardSnapshot): DashboardSnapshot {
+    const stamp = Date.parse(next.updatedAt);
+    if (Number.isFinite(stamp)) {
+      if (stamp < this.latestAt) return this.latest ?? next;
+      this.latestAt = stamp;
+    } else {
+      this.latestSeq += 1;
+    }
+    const normalized: DashboardSnapshot = { ...next, settings: { ...next.settings } };
+    this.latest = normalized;
+    return normalized;
+  }
+
+  /** `?empty` previews must stay empty while demo ticks keep emitting (LOGIC-12). */
+  private cloneForDelivery(snapshot: DashboardSnapshot): DashboardSnapshot {
+    const copy = clone(snapshot);
+    if (this.demo && this.previewEmpty) {
+      copy.agents = [];
+      copy.approvals = [];
+      copy.events = [];
+    }
+    return copy;
+  }
+
+  private resetOrdering(): void {
+    this.latest = null;
+    this.latestAt = Number.NEGATIVE_INFINITY;
+    this.latestSeq = 0;
+    this.refreshInFlight = null;
+  }
+
   async getSnapshot(): Promise<DashboardSnapshot> {
     if (this.demo) {
       if (!this.initialized) {
         this.initialized = true;
         this.startDemoLoop();
       }
-      const snapshot = clone(this.state);
-      if (new URLSearchParams(window.location.search).has("empty")) {
-        snapshot.agents = [];
-        snapshot.approvals = [];
-        snapshot.events = [];
-      }
-      return snapshot;
+      return this.acceptSnapshot(this.cloneForDelivery(this.state));
     }
+    return this.acceptSnapshot(await this.loadLiveSnapshot());
+  }
+
+  /** One gateway read; ordering/normalization happens in `acceptSnapshot`. */
+  private async loadLiveSnapshot(): Promise<DashboardSnapshot> {
     if (this.httpLive) {
       const response = await fetch(`${HTTP_API}/api/v1/state`, { cache: "no-store" });
       if (!response.ok) throw new Error(`本地网关返回 ${response.status}`);
@@ -91,23 +152,33 @@ class DeckClient {
     return { ...snapshot, demo: false, settings: { ...snapshot.settings, demoMode: false } };
   }
 
-  async subscribe(listener: Listener): Promise<() => void> {
+  async subscribe(listener: Listener, options: SubscribeOptions = {}): Promise<() => void> {
     this.listeners.add(listener);
-    if (this.httpLive) {
-      const timer = window.setInterval(() => {
-        void this.getSnapshot()
-          .then((snapshot) => listener(snapshot))
-          .catch(() => undefined);
-      }, 3_000);
-      return () => {
-        this.listeners.delete(listener);
-        window.clearInterval(timer);
-      };
-    }
-    if (!this.demo) await this.startLiveEvents();
-    return () => {
+    this.listenerOptions.set(listener, options);
+    const cleanup = () => {
       this.listeners.delete(listener);
+      this.listenerOptions.delete(listener);
+      if (this.listeners.size > 0) return;
+      this.stopHttpPolling();
+      this.stopLiveEvents();
     };
+    try {
+      if (this.demo) {
+        options.onStatus?.("live");
+        return cleanup;
+      }
+      if (this.httpLive) {
+        this.startHttpPolling();
+        return cleanup;
+      }
+      await this.startLiveEvents();
+      options.onStatus?.(this.status);
+      return cleanup;
+    } catch (cause) {
+      // A failed subscription must not leave a dangling listener behind (LOGIC-14).
+      cleanup();
+      throw cause;
+    }
   }
 
   /** Desktop pushes full snapshots; one shared subscription fans out to every listener. */
@@ -117,19 +188,40 @@ class DeckClient {
     this.liveStart = (async () => {
       const { listen } = await import("@tauri-apps/api/event");
       this.unlistenLive = await listen<DashboardSnapshot>("deck://snapshot", (event) => {
-        const snapshot = {
+        const snapshot = this.acceptSnapshot({
           ...event.payload,
           demo: false,
           settings: { ...event.payload.settings, demoMode: false }
-        };
-        this.listeners.forEach((listener) => listener(snapshot));
+        });
+        this.deliver(snapshot);
+        this.notifyStatus("live");
       });
+      this.notifyStatus("live");
     })();
     try {
       await this.liveStart;
     } finally {
       this.liveStart = null;
     }
+  }
+
+  private startHttpPolling(): void {
+    if (this.httpTimer != null) return;
+    const poll = async () => {
+      try {
+        const snapshot = this.acceptSnapshot(await this.loadLiveSnapshot());
+        this.deliver(snapshot);
+        this.notifyStatus("live");
+      } catch {
+        this.notifyStatus("degraded");
+      }
+    };
+    this.httpTimer = window.setInterval(() => void poll(), 3_000);
+  }
+
+  private stopHttpPolling(): void {
+    if (this.httpTimer != null) window.clearInterval(this.httpTimer);
+    this.httpTimer = null;
   }
 
   private stopLiveEvents(): void {
@@ -142,9 +234,21 @@ class DeckClient {
     this.timer = null;
   }
 
+  private notifyStatus(status: ConnectionStatus): void {
+    this.status = status;
+    this.listeners.forEach((listener) => this.listenerOptions.get(listener)?.onStatus?.(status));
+  }
+
+  private deliver(snapshot: DashboardSnapshot): void {
+    const copy = this.cloneForDelivery(snapshot);
+    this.listeners.forEach((listener) => listener(copy));
+  }
+
+  /** Local mutations go out through the same monotonic gate as remote pushes. */
   private emit(): void {
-    const snapshot = clone(this.state);
-    this.listeners.forEach((listener) => listener(snapshot));
+    this.state.updatedAt = new Date().toISOString();
+    const snapshot = this.acceptSnapshot(this.state);
+    this.deliver(snapshot);
   }
 
   private startDemoLoop(): void {
@@ -152,32 +256,34 @@ class DeckClient {
     this.timer = window.setInterval(() => {
       this.tick += 1;
       const working = this.state.agents.filter((agent) => agent.status === "working");
-      if (!working.length) return;
-      const agent = working[this.tick % working.length];
-      agent.updatedAt = new Date().toISOString();
-      agent.tokens.output += 180 + ((this.tick * 137) % 420);
-      agent.tokens.total += 180 + ((this.tick * 137) % 420);
-      agent.toolCalls += this.tick % 3 === 0 ? 1 : 0;
-      if (this.tick % 4 === 0) {
-        const labels = [
-          "读取测试失败日志",
-          "更新实现并运行局部测试",
-          "检查类型定义",
-          "分析变更影响面"
-        ];
-        agent.activity = labels[this.tick % labels.length];
-        this.state.events.unshift({
-          id: `ev_demo_${Date.now()}`,
-          agentId: agent.id,
-          provider: agent.provider,
-          kind: "tool",
-          title: `${agent.lastTool ?? "tool"} · ${agent.project}`,
-          detail: agent.activity,
-          at: new Date().toISOString(),
-          level: "info"
-        });
-        this.state.events = this.state.events.slice(0, 120);
+      if (working.length) {
+        const agent = working[this.tick % working.length];
+        agent.updatedAt = new Date().toISOString();
+        agent.tokens.output += 180 + ((this.tick * 137) % 420);
+        agent.tokens.total += 180 + ((this.tick * 137) % 420);
+        agent.toolCalls += this.tick % 3 === 0 ? 1 : 0;
+        if (this.tick % 4 === 0) {
+          const labels = [
+            "读取测试失败日志",
+            "更新实现并运行局部测试",
+            "检查类型定义",
+            "分析变更影响面"
+          ];
+          agent.activity = labels[this.tick % labels.length];
+          this.state.events.unshift({
+            id: `ev_demo_${Date.now()}`,
+            agentId: agent.id,
+            provider: agent.provider,
+            kind: "tool",
+            title: `${agent.lastTool ?? "tool"} · ${agent.project}`,
+            detail: agent.activity,
+            at: new Date().toISOString(),
+            level: "info"
+          });
+          this.state.events = this.state.events.slice(0, 120);
+        }
       }
+      // Emit even when nothing is running so relative times do not freeze (LOGIC-16).
       this.emit();
     }, 9_000);
   }
@@ -192,30 +298,52 @@ class DeckClient {
     } catch {
       /* storage may be unavailable */
     }
+    // The data source changed, so ordering from the old source must not block the new one.
+    this.resetOrdering();
     if (next) {
+      this.stopHttpPolling();
       this.stopLiveEvents();
       this.state = clone(demoSnapshot);
+      this.state.updatedAt = new Date().toISOString();
       this.startDemoLoop();
     } else {
       this.stopDemoLoop();
       await this.startLiveEvents();
     }
     const snapshot = await this.getSnapshot();
-    this.listeners.forEach((listener) => listener(snapshot));
+    this.deliver(snapshot);
+    this.notifyStatus("live");
     return { ok: true, message: next ? "已切换到演示模式" : "已切换到实时数据" };
   }
 
-  async refresh(): Promise<DashboardSnapshot> {
-    if (this.httpLive) {
-      const snapshot = await this.getSnapshot();
-      this.listeners.forEach((listener) => listener(snapshot));
+  /**
+   * Manual refresh. Callers and listeners both go through `acceptSnapshot`;
+   * concurrent calls share one in-flight request (LOGIC-01).
+   */
+  refresh(): Promise<DashboardSnapshot> {
+    if (this.refreshInFlight) return this.refreshInFlight;
+    const task = this.performRefresh().finally(() => {
+      if (this.refreshInFlight === task) this.refreshInFlight = null;
+    });
+    this.refreshInFlight = task;
+    return task;
+  }
+
+  private async performRefresh(): Promise<DashboardSnapshot> {
+    if (this.demo) return this.getSnapshot();
+    try {
+      const raw = this.httpLive ? await this.loadLiveSnapshot() : await this.invokeRefresh();
+      const snapshot = this.acceptSnapshot(raw);
+      this.deliver(snapshot);
+      this.notifyStatus("live");
       return snapshot;
+    } catch (cause) {
+      this.notifyStatus("degraded");
+      throw cause;
     }
-    if (this.demo) {
-      const snapshot = await this.getSnapshot();
-      this.emit();
-      return snapshot;
-    }
+  }
+
+  private async invokeRefresh(): Promise<DashboardSnapshot> {
     const { invoke } = await import("@tauri-apps/api/core");
     const snapshot = await invoke<DashboardSnapshot>("refresh");
     return { ...snapshot, demo: false, settings: { ...snapshot.settings, demoMode: false } };
@@ -284,7 +412,7 @@ class DeckClient {
       });
       if (!response.ok) return { ok: false, message: `审批失败：HTTP ${response.status}` };
       const next = await this.getSnapshot();
-      this.listeners.forEach((listener) => listener(next));
+      this.deliver(next);
       return {
         ok: true,
         message: decision.decision === "approved" ? "已批准，Agent 将继续执行" : "已拒绝该操作"

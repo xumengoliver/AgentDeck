@@ -11,7 +11,7 @@ on:
       tag:
         description: Release tag to build and attach the dmg to
         required: true
-        default: v0.10.9
+        default: v1.0.0
       runner:
         description: macOS runner label (macos-13, macos-14 or macos-15)
         required: true
@@ -59,6 +59,7 @@ jobs:
         run: pnpm tauri build --target ${{ inputs.target }} --bundles dmg
 
       - name: Attach dmg to the release
+        id: attach
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -75,5 +76,37 @@ jobs:
             universal-*) suffix="macOS-universal" ;;
             *) suffix="macOS" ;;
           esac
-          cp "$dmg" "AgentDeck-$version-$suffix.dmg"
-          gh release upload "$TAG" "AgentDeck-$version-$suffix.dmg" --clobber
+          name="AgentDeck-$version-$suffix.dmg"
+          cp "$dmg" "$name"
+          gh release upload "$TAG" "$name" --clobber
+          echo "dmg=$name" >> "$GITHUB_OUTPUT"
+
+      # A locally rebuilt dmg must also refresh SHA256SUMS.txt, otherwise the
+      # release ships a checksum that no longer matches the file. Reuse the
+      # incremental logic from release.yml: keep every line for a file this run
+      # did not touch (other installers, the other architecture's dmg, a hand
+      # uploaded source zip) and replace only this dmg's line.
+      - name: Refresh SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          DMG: ${{ steps.attach.outputs.dmg }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$tmp" || true
+          if [ -f "$tmp/SHA256SUMS.txt" ]; then
+            while IFS= read -r line; do
+              [ -z "${line//$'\r'/}" ] && continue
+              name="${line##*  }"
+              name="${name%$'\r'}"
+              if [ "$name" = "$DMG" ]; then continue; fi
+              printf '%s\r\n' "${line%$'\r'}" >> "$tmp/keep"
+            done < "$tmp/SHA256SUMS.txt"
+          fi
+          : > "$tmp/SHA256SUMS.txt"
+          if [ -s "$tmp/keep" ]; then cat "$tmp/keep" >> "$tmp/SHA256SUMS.txt"; fi
+          hash="$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
+          printf '%s  %s\r\n' "$hash" "$DMG" >> "$tmp/SHA256SUMS.txt"
+          gh release upload "$TAG" "$tmp/SHA256SUMS.txt" --clobber
