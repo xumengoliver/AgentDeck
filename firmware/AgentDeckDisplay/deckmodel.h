@@ -28,7 +28,7 @@ struct QuotaView {
   char label[80];
   char value[24];
   uint8_t level;     // 0 normal, 1 running low, 2 about to run out
-  uint8_t used;      // 0..100 when hasBar
+  uint8_t remaining;  // 0..100 left in the window when hasBar
   bool hasBar;
   uint32_t resetsAt;  // epoch milliseconds, 0 when unknown
 };

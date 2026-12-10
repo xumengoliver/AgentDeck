@@ -373,7 +373,7 @@ void drawBalance(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t
     decktext::drawFittedRight(canvas, kRight, y + 21, quota.value, 2, kValueWidth,
                               warn ? tone : palette::kText, palette::kBackground);
     if (quota.hasBar) {
-      bar(canvas, textX, y + 25, 146, quota.used);
+      bar(canvas, textX, y + 25, 146, quota.remaining);
       // A reset time of zero means the feed did not send one; the subtraction
       // would wrap and print a countdown that is not real.
       if (quota.resetsAt != 0) {

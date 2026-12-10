@@ -148,17 +148,17 @@ deck::DeckState sampleState() {
   const char* labels[] = {"Claude Code · 本周", "DeepSeek · 主账号", "Kimi / Moonshot · Kimi 主号",
                           "DeepSeek Harness · 账户余额", "ZCode Max 主号 · 5 小时",
                           "ZCode Max 主号 · 本周", "Claude Code · 5 小时"};
-  const char* values[] = {"96%", "¥12.50", "¥88.00", "¥12.34 · 赠金 ¥5.00", "62%", "40%", "38%"};
+  const char* values[] = {"4%", "¥12.50", "¥88.00", "¥12.34 · 赠金 ¥5.00", "62%", "40%", "38%"};
   const uint8_t levels[] = {2, 1, 0, 0, 0, 0, 0};
-  const uint8_t used[] = {96, 0, 0, 0, 62, 40, 38};
+  const uint8_t remaining[] = {4, 0, 0, 0, 62, 40, 38};
   state.quotaCount = 9;
   for (uint8_t i = 0; i < 9; ++i) {
     deck::QuotaView& quota = state.quota[i];
     setText(quota.label, sizeof(quota.label), labels[i % 7]);
     setText(quota.value, sizeof(quota.value), values[i % 7]);
     quota.level = levels[i % 7];
-    quota.hasBar = used[i % 7] > 0;
-    quota.used = used[i % 7];
+    quota.hasBar = remaining[i % 7] > 0;
+    quota.remaining = remaining[i % 7];
     // Milliseconds since the epoch as the feed carries them; only the low 32
     // bits are kept, on both ends of the countdown.
     quota.resetsAt = quota.hasBar ? static_cast<uint32_t>((state.serverTime + 130 * 60 + i * 3600) *
@@ -240,7 +240,7 @@ const char* kFeed =
     "\"t\":\"写入 12 条 \\\"风控\\\" 规则\\n第二行\",\"g\":60,\"sub\":false},"
     "{\"n\":\"sub\",\"p\":\"p\",\"s\":\"approval\",\"t\":null,\"g\":100,\"sub\":true},"
     "{\"n\":\"over\",\"p\":\"p\",\"s\":\"error\",\"t\":\"x\",\"g\":140,\"sub\":false}],"
-    "\"quota\":[{\"l\":\"Claude Code · 本周\",\"v\":\"96%\",\"u\":96.2,\"r\":1795408780000,"
+    "\"quota\":[{\"l\":\"Claude Code · 本周\",\"v\":\"4%\",\"u\":4.0,\"r\":1795408780000,"
     "\"level\":2},{\"l\":\"DeepSeek · 主账号\",\"v\":\"¥12.50\",\"u\":null,\"r\":null,\"level\":0}],"
     "\"approvals\":[{\"t\":\"Bash\",\"p\":\"docs-site\","
     "\"c\":\"rm -rf .next/cache && pnpm build\",\"a\":1795407820,\"r\":\"high\"}],"
@@ -276,7 +276,7 @@ void feedTests() {
   expect(state.agents[2].progress == 100, "progress over 100 stops at 100");
 
   expect(state.quotaCount == 2, "quota items");
-  expect(state.quota[0].hasBar && state.quota[0].used == 96 && state.quota[0].level == 2,
+  expect(state.quota[0].hasBar && state.quota[0].remaining == 4 && state.quota[0].level == 2,
          "quota bar");
   expect(state.quota[0].resetsAt == static_cast<uint32_t>(1795408780000LL),
          "reset time keeps the low 32 bits of epoch milliseconds");
@@ -810,7 +810,7 @@ int main(int argc, char** argv) {
     setText(quota.label, sizeof(quota.label), extraLabels[i - paged.quotaCount]);
     setText(quota.value, sizeof(quota.value), extraValues[i - paged.quotaCount]);
     quota.level = 0;
-    quota.used = 0;
+    quota.remaining = 0;
     quota.hasBar = false;
     quota.resetsAt = 0;
   }

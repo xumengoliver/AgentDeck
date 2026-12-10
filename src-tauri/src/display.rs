@@ -132,9 +132,9 @@ pub struct DisplayAgent {
 pub struct DisplayQuota {
     /// Label, e.g. `DeepSeek · 主账号`.
     pub l: String,
-    /// Value text, e.g. `¥12.34` or `62%`.
+    /// Value text, e.g. `¥12.34`, or the share of the window still left (`1%`).
     pub v: String,
-    /// Used share in percent when the item can be drawn as a bar.
+    /// Remaining share in percent when the item can be drawn as a bar.
     pub u: Option<f32>,
     /// When the window resets, milliseconds since the Unix epoch.
     pub r: Option<i64>,
@@ -723,10 +723,14 @@ fn epoch_millis(iso: Option<&str>) -> Option<i64> {
 
 fn push_percent(items: &mut Vec<DisplayQuota>, label: String, quota: &QuotaWindow) {
     let used = quota.used_pct.clamp(0.0, 100.0);
+    // The console shows how much of the window is LEFT, not how much was used;
+    // a weekly window at 1% must read 1% here too. The alert level still talks
+    // about the used share (85/95), so a nearly empty window stays red.
+    let remaining = 100.0 - used;
     items.push(DisplayQuota {
         l: label,
-        v: format!("{}%", used.round() as u32),
-        u: Some(used),
+        v: format!("{}%", remaining.round() as u32),
+        u: Some(remaining),
         r: epoch_millis(quota.resets_at.as_deref()),
         level: percent_level(used),
     });
@@ -1422,7 +1426,8 @@ mod tests {
         assert_eq!(payload.quota[1].v, "¥12.50");
         assert_eq!(payload.quota[2].v, "¥88.00");
         assert_eq!(payload.quota[3].v, "¥12.34 · 赠金 ¥5.00");
-        assert_eq!(payload.quota[4].v, "40%");
+        assert_eq!(payload.quota[4].v, "60%");
+        assert_eq!(payload.quota[4].u, Some(60.0));
         assert_eq!(payload.quota[4].r, Some(1_700_000_000_000));
 
         assert_eq!(payload.approvals.len(), 1);
@@ -1435,6 +1440,37 @@ mod tests {
         assert_eq!(json["cfg"]["pages"][0], "overview");
         assert_eq!(json["cfg"]["pinned"], serde_json::Value::Null);
         let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn percent_windows_report_the_remaining_share() {
+        let mut items = Vec::new();
+        push_percent(
+            &mut items,
+            "Claude Code · 本周".to_string(),
+            &QuotaWindow::new("7d", "本周额度", 99.2, QuotaKind::Weekly),
+        );
+        assert_eq!(items[0].v, "1%");
+        assert!((items[0].u.unwrap() - 0.8).abs() < 0.01);
+        assert_eq!(items[0].level, LEVEL_DANGER);
+
+        // 98.6% used leaves 1.4%, which rounds to 1%.
+        push_percent(
+            &mut items,
+            "ZCode · 本周".to_string(),
+            &QuotaWindow::new("7d", "本周额度", 98.6, QuotaKind::Weekly),
+        );
+        assert_eq!(items[1].v, "1%");
+        assert!((items[1].u.unwrap() - 1.4).abs() < 0.01);
+        assert_eq!(items[1].level, LEVEL_DANGER);
+
+        push_percent(
+            &mut items,
+            "Claude Code · 5 小时".to_string(),
+            &QuotaWindow::new("5h", "5 小时额度", 40.0, QuotaKind::Session),
+        );
+        assert_eq!(items[2].v, "60%");
+        assert_eq!(items[2].level, LEVEL_NORMAL);
     }
 
     #[test]

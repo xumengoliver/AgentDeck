@@ -511,7 +511,7 @@ bool parseQuota(Parser& p, int depth) {
         }
         double value;
         if (!p.real(&value)) return false;
-        quota.used = toPercent(value);
+        quota.remaining = toPercent(value);
         quota.hasBar = true;
         return true;
       }
