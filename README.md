@@ -19,7 +19,7 @@
 
 <img src="docs/screenshots/overview.png" alt="AgentDeck 指挥中心：总览面板、Agent 列表、审批队列与最近事件" width="100%">
 
-<p align="center"><em>v0.11.1 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
+<p align="center"><em>v0.11.2 · 深色控制台 · <a href="docs/DESIGN_REVIEW.md">设计评审记录</a></em></p>
 
 **它解决的不是“再做一个 Dashboard”，而是三件具体的事：**
 
@@ -547,7 +547,7 @@ curl -X POST http://127.0.0.1:47823/api/v1/ui/dock/top
 
 ## 测试与验证
 
-- Rust：`cargo test --lib` → **121 passed**（Windows 本机；Claude hooks 安装用例仅在 macOS/Linux 运行；含天气解析与缓存测试）
+- Rust：`cargo test --lib` → **122 passed**（Windows 本机；Claude hooks 安装用例仅在 macOS/Linux 运行；含天气解析与缓存测试）
 - 前端：`pnpm test` → **100 passed**；`pnpm typecheck`、`pnpm build` 通过
 - 外接监视屏固件：`python firmware/tools/preview.py <输出目录>` 在主机上渲染全部 24 屏并自检通过；已用 `arduino-cli --libraries firmware/libraries` 为 NodeMCU 编译并烧录，串口确认固件启动。编译时会检查 TFT_eSPI 是否为随附的 ST7789_2 版本：库管理器安装的默认 ILI9341 版本现在会直接编译失败并提示换用随附副本
 - macOS 生产构建实测：
