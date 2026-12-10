@@ -11,6 +11,7 @@ import type {
   ProviderPoolStrategy,
   SyncSnapshot,
   UpdateInfo,
+  UpdateProgress,
   ZcodeAccountInput,
   ZcodePoolStrategy
 } from "../types";
@@ -622,6 +623,14 @@ class DeckClient {
     if (this.httpLive || !isTauriRuntime()) return { ok: false, message: "仅桌面版支持自动下载" };
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ControlResult>("download_update", { downloadUrl, latestVersion });
+  }
+
+  /** Desktop streams download progress as `deck://update-progress`; the browser
+   *  preview and demo mode have no download at all, so they get a no-op. */
+  async onUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<() => void> {
+    if (this.httpLive || !isTauriRuntime()) return () => undefined;
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<UpdateProgress>("deck://update-progress", (event) => handler(event.payload));
   }
 
   async quitApp(): Promise<ControlResult> {

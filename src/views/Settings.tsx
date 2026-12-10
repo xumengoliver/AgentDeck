@@ -17,7 +17,13 @@ import {
   Volume2
 } from "lucide-react";
 import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { DashboardSnapshot, DeckSettings, DisplaySettings, UpdateInfo } from "../types";
+import type {
+  DashboardSnapshot,
+  DeckSettings,
+  DisplaySettings,
+  UpdateInfo,
+  UpdateProgress
+} from "../types";
 import { cn } from "../lib/format";
 import { copyToClipboard, deck } from "../lib/deckClient";
 import { compactPath, primaryWorkspaceAgent } from "../lib/agents";
@@ -91,6 +97,42 @@ function SettingRow({
   );
 }
 
+/** One-decimal megabyte figure for the update progress line. */
+function formatBytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Streaming progress of the installer download: determinate once the asset
+ * length is known, an indeterminate sweep (with the bytes so far) otherwise.
+ */
+function UpdateProgressBar({ progress }: { progress: UpdateProgress | null }) {
+  const downloaded = progress?.downloaded ?? 0;
+  const total = progress?.total ?? null;
+  const percent = total ? Math.min(100, Math.round((downloaded / total) * 100)) : null;
+  return (
+    <div className="update-progress">
+      <div
+        className={cn("update-progress-track", percent === null && "is-indeterminate")}
+        role="progressbar"
+        aria-label="更新下载进度"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+        title={total ? `${formatBytes(downloaded)} / ${formatBytes(total)}` : undefined}
+      >
+        <span
+          className="update-progress-fill"
+          style={percent === null ? undefined : { width: `${percent}%` }}
+        />
+      </div>
+      <span className="update-progress-text">
+        {percent === null ? `已下载 ${formatBytes(downloaded)}` : `下载中 ${percent}%`}
+      </span>
+    </div>
+  );
+}
+
 interface SettingsProps {
   snapshot: DashboardSnapshot;
   onSave: (settings: DeckSettings) => Promise<void>;
@@ -121,6 +163,7 @@ export function Settings({
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const [widgetBusy, setWidgetBusy] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [activeSection, setActiveSection] = useState(SECTIONS[0].id);
@@ -203,12 +246,19 @@ export function Settings({
   const downloadUpdate = async () => {
     if (!update?.downloadUrl) return;
     setDownloadingUpdate(true);
+    setUpdateProgress(null);
+    // Subscribe before invoking so the first progress samples are not lost;
+    // the desktop command streams `deck://update-progress` while it writes.
+    let unsubscribe: () => void = () => undefined;
     try {
+      unsubscribe = await deck.onUpdateProgress(setUpdateProgress);
       const result = await deck.downloadUpdate(update.downloadUrl, update.latestVersion);
       onToast(result.message);
     } catch (cause) {
       onToast(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      unsubscribe();
+      setUpdateProgress(null);
       setDownloadingUpdate(false);
     }
   };
@@ -749,6 +799,7 @@ export function Settings({
                   </button>
                 )}
               </div>
+              {downloadingUpdate && <UpdateProgressBar progress={updateProgress} />}
             </div>
           </section>
         </aside>

@@ -131,9 +131,14 @@ pub struct DisplayAgent {
     pub sub: bool,
 }
 
+/// One row of the quota page. A subscription that reports both its 5-hour and
+/// weekly windows shares a single row: `v/u/r/level` carry the primary
+/// (5-hour) window, the optional `v2/u2/r2/level2` carry the secondary
+/// (weekly) one. One row instead of two means fewer pages on the tiny screen.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DisplayQuota {
-    /// Label, e.g. `DeepSeek · 主账号`.
+    /// Label, e.g. `DeepSeek · 主账号`; a paired row is just the account or
+    /// provider name.
     pub l: String,
     /// Value text, e.g. `¥12.34`, or the share of the window still left (`1%`).
     pub v: String,
@@ -143,6 +148,18 @@ pub struct DisplayQuota {
     pub r: Option<i64>,
     /// 0 normal, 1 running low, 2 about to run out.
     pub level: u8,
+    /// Secondary (weekly) window's value text, set only on a paired row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v2: Option<String>,
+    /// Secondary (weekly) window's remaining share in percent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub u2: Option<f32>,
+    /// Secondary (weekly) window's reset time, milliseconds since the epoch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r2: Option<i64>,
+    /// Secondary (weekly) window's alert level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level2: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -730,18 +747,58 @@ fn epoch_millis(iso: Option<&str>) -> Option<i64> {
         .map(|at| at.timestamp_millis())
 }
 
-fn push_percent(items: &mut Vec<DisplayQuota>, label: String, quota: &QuotaWindow) {
+/// Read one window into the value slots of a row: text, bar share, reset time
+/// and alert level.
+fn percent_slots(quota: &QuotaWindow) -> (String, f32, Option<i64>, u8) {
     let used = quota.used_pct.clamp(0.0, 100.0);
     // The console shows how much of the window is LEFT, not how much was used;
     // a weekly window at 1% must read 1% here too. The alert level still talks
     // about the used share (85/95), so a nearly empty window stays red.
     let remaining = 100.0 - used;
+    (
+        format!("{}%", remaining.round() as u32),
+        remaining,
+        epoch_millis(quota.resets_at.as_deref()),
+        percent_level(used),
+    )
+}
+
+fn push_percent(items: &mut Vec<DisplayQuota>, label: String, quota: &QuotaWindow) {
+    let (v, u, r, level) = percent_slots(quota);
     items.push(DisplayQuota {
         l: label,
-        v: format!("{}%", remaining.round() as u32),
-        u: Some(remaining),
-        r: epoch_millis(quota.resets_at.as_deref()),
-        level: percent_level(used),
+        v,
+        u: Some(u),
+        r,
+        level,
+        v2: None,
+        u2: None,
+        r2: None,
+        level2: None,
+    });
+}
+
+/// One row for a subscription that reports both windows: primary = 5-hour,
+/// secondary = weekly. The label carries no window suffix, so the screen needs
+/// one row instead of two.
+fn push_percent_pair(
+    items: &mut Vec<DisplayQuota>,
+    label: String,
+    primary: &QuotaWindow,
+    secondary: &QuotaWindow,
+) {
+    let (v, u, r, level) = percent_slots(primary);
+    let (v2, u2, r2, level2) = percent_slots(secondary);
+    items.push(DisplayQuota {
+        l: label,
+        v,
+        u: Some(u),
+        r,
+        level,
+        v2: Some(v2),
+        u2: Some(u2),
+        r2,
+        level2: Some(level2),
     });
 }
 
@@ -764,6 +821,19 @@ fn is_five_hour(quota: &QuotaWindow) -> bool {
     .any(|needle| text.contains(needle))
 }
 
+/// A window a pool reports as used percent plus a reset time; the label and id
+/// come from the account row instead.
+fn pool_window(used: Option<f32>, resets: Option<&str>) -> Option<QuotaWindow> {
+    used.map(|used| QuotaWindow {
+        id: String::new(),
+        label: String::new(),
+        used_pct: used,
+        resets_at: resets.map(str::to_string),
+        detail: None,
+        kind: QuotaKind::Session,
+    })
+}
+
 fn quota_items(inner: &AppState, now_ms: i64) -> Vec<DisplayQuota> {
     let mut items: Vec<DisplayQuota> = Vec::new();
 
@@ -780,6 +850,10 @@ fn quota_items(inner: &AppState, now_ms: i64) -> Vec<DisplayQuota> {
             u: None,
             r: None,
             level: balance_level(&balance.currency, balance.total),
+            v2: None,
+            u2: None,
+            r2: None,
+            level2: None,
         });
     }
 
@@ -798,6 +872,10 @@ fn quota_items(inner: &AppState, now_ms: i64) -> Vec<DisplayQuota> {
                 u: None,
                 r: None,
                 level: balance_level(&balance.currency, balance.total),
+                v2: None,
+                u2: None,
+                r2: None,
+                level2: None,
             });
         }
     }
@@ -820,6 +898,10 @@ fn quota_items(inner: &AppState, now_ms: i64) -> Vec<DisplayQuota> {
                 u: None,
                 r: None,
                 level: LEVEL_NORMAL,
+                v2: None,
+                u2: None,
+                r2: None,
+                level2: None,
             });
         }
     }
@@ -828,33 +910,26 @@ fn quota_items(inner: &AppState, now_ms: i64) -> Vec<DisplayQuota> {
         if !account.enabled || !account.has_key {
             continue;
         }
-        for (suffix, used, resets) in [
-            (
-                "5 小时",
-                account.quota.five_hour_used_pct,
-                account.quota.five_hour_resets_at.as_deref(),
-            ),
-            (
-                "本周",
-                account.quota.weekly_used_pct,
-                account.quota.weekly_resets_at.as_deref(),
-            ),
-        ] {
-            if let Some(used) = used {
-                let quota = QuotaWindow {
-                    id: String::new(),
-                    label: String::new(),
-                    used_pct: used,
-                    resets_at: resets.map(str::to_string),
-                    detail: None,
-                    kind: QuotaKind::Session,
-                };
-                push_percent(
-                    &mut items,
-                    format!("{} · {suffix}", util::truncate_chars(&account.label, 16)),
-                    &quota,
-                );
+        let label = util::truncate_chars(&account.label, 16);
+        let five_hour = pool_window(
+            account.quota.five_hour_used_pct,
+            account.quota.five_hour_resets_at.as_deref(),
+        );
+        let weekly = pool_window(
+            account.quota.weekly_used_pct,
+            account.quota.weekly_resets_at.as_deref(),
+        );
+        match (five_hour, weekly) {
+            (Some(five_hour), Some(weekly)) => {
+                push_percent_pair(&mut items, label, &five_hour, &weekly);
             }
+            (Some(five_hour), None) => {
+                push_percent(&mut items, format!("{label} · 5 小时"), &five_hour);
+            }
+            (None, Some(weekly)) => {
+                push_percent(&mut items, format!("{label} · 本周"), &weekly);
+            }
+            (None, None) => {}
         }
     }
 
@@ -876,25 +951,45 @@ fn quota_items(inner: &AppState, now_ms: i64) -> Vec<DisplayQuota> {
         }
     }
     for (provider, agent) in latest {
-        for quota in &agent.quota {
-            if is_five_hour(quota) {
-                push_percent(
+        let five_hour = agent.quota.iter().find(|quota| is_five_hour(quota));
+        let weekly = agent
+            .quota
+            .iter()
+            .find(|quota| quota.kind == QuotaKind::Weekly);
+        match (five_hour, weekly) {
+            (Some(five_hour), Some(weekly)) => {
+                push_percent_pair(
                     &mut items,
-                    format!("{} · 5 小时", provider.display_name()),
-                    quota,
+                    provider.display_name().to_string(),
+                    five_hour,
+                    weekly,
                 );
-            } else if quota.kind == QuotaKind::Weekly {
-                push_percent(
-                    &mut items,
-                    format!("{} · 本周", provider.display_name()),
-                    quota,
-                );
+            }
+            // Only one window known: keep today's suffixed row so the screen
+            // can still tell the 5-hour row from the weekly one.
+            _ => {
+                for quota in &agent.quota {
+                    if is_five_hour(quota) {
+                        push_percent(
+                            &mut items,
+                            format!("{} · 5 小时", provider.display_name()),
+                            quota,
+                        );
+                    } else if quota.kind == QuotaKind::Weekly {
+                        push_percent(
+                            &mut items,
+                            format!("{} · 本周", provider.display_name()),
+                            quota,
+                        );
+                    }
+                }
             }
         }
     }
 
-    // Stable, so items keep their category order within the same alert level.
-    items.sort_by_key(|item| u8::MAX - item.level);
+    // Stable, so items keep their category order within the same worst alert
+    // level: a merged row sorts by whichever of its windows is more urgent.
+    items.sort_by_key(|item| u8::MAX - item.level.max(item.level2.unwrap_or(item.level)));
     items.truncate(MAX_QUOTA_ITEMS);
     items
 }
@@ -946,6 +1041,7 @@ mod tests {
     use super::*;
     use crate::deepseek_pool::{DeepseekBalance, DeepseekBalanceState, DeepseekPool};
     use crate::provider_pool::{AccountBalance, ProviderAccount, ProviderConfig, ProviderPools};
+    use crate::zcode_pool::{ZcodePoolAccount, ZcodeQuota};
     use std::path::PathBuf;
 
     fn temp_app_home(tag: &str) -> PathBuf {
@@ -1001,6 +1097,17 @@ mod tests {
         let mut quota = QuotaWindow::new("5h", "5 小时窗口", used, QuotaKind::Session);
         quota.resets_at = Some(util::iso_from_millis(1_700_000_000_000));
         quota
+    }
+
+    fn zcode_account(id: &str, label: &str) -> ZcodePoolAccount {
+        ZcodePoolAccount {
+            id: id.to_string(),
+            label: label.to_string(),
+            host: Default::default(),
+            api_key: "sk-test".to_string(),
+            subscription_expires_at: None,
+            enabled: true,
+        }
     }
 
     fn bearer(token: &str) -> HeaderMap {
@@ -1424,26 +1531,30 @@ mod tests {
         // Weather is attached by the live feed only, never by a projection.
         assert!(payload.weather.is_none());
 
-        // Urgent rows first: the exhausted weekly window, then the low balance.
+        // The shared subscription pairs into one row; its exhausted weekly
+        // window makes the whole row urgent, so it comes first. Then the low
+        // balance, then the healthy rows in category order.
         let labels: Vec<&str> = payload.quota.iter().map(|item| item.l.as_str()).collect();
         assert_eq!(
             labels,
             vec![
-                "Claude Code · 本周",
+                "Claude Code",
                 "DeepSeek · 主账号",
                 "Kimi / Moonshot · Kimi 主号",
                 "DeepSeek Harness · 账户余额",
-                "Claude Code · 5 小时",
             ]
         );
-        assert_eq!(payload.quota[0].level, LEVEL_DANGER);
+        assert_eq!(payload.quota[0].level, LEVEL_NORMAL);
+        assert_eq!(payload.quota[0].v, "60%");
+        assert_eq!(payload.quota[0].u, Some(60.0));
+        assert_eq!(payload.quota[0].r, Some(1_700_000_000_000));
+        assert_eq!(payload.quota[0].v2.as_deref(), Some("4%"));
+        assert_eq!(payload.quota[0].u2, Some(4.0));
+        assert_eq!(payload.quota[0].level2, Some(LEVEL_DANGER));
         assert_eq!(payload.quota[1].level, LEVEL_WARN);
         assert_eq!(payload.quota[1].v, "¥12.50");
         assert_eq!(payload.quota[2].v, "¥88.00");
         assert_eq!(payload.quota[3].v, "¥12.34 · 赠金 ¥5.00");
-        assert_eq!(payload.quota[4].v, "60%");
-        assert_eq!(payload.quota[4].u, Some(60.0));
-        assert_eq!(payload.quota[4].r, Some(1_700_000_000_000));
 
         assert_eq!(payload.approvals.len(), 1);
         assert_eq!(payload.approvals[0].c, "rm -rf ./build");
@@ -1455,6 +1566,14 @@ mod tests {
         assert_eq!(json["cfg"]["pages"][0], "overview");
         assert_eq!(json["cfg"]["pinned"], serde_json::Value::Null);
         assert_eq!(json["cfg"]["skipEmpty"], false);
+        // A paired row carries the weekly slots; a single row leaves them out
+        // entirely instead of serializing nulls.
+        assert_eq!(json["quota"][0]["v2"], "4%");
+        assert_eq!(json["quota"][0]["u2"], 4.0);
+        assert_eq!(json["quota"][0]["level2"], 2);
+        for key in ["v2", "u2", "r2", "level2"] {
+            assert!(json["quota"][1].get(key).is_none(), "quota[1] has {key}");
+        }
         let _ = std::fs::remove_dir_all(temp);
     }
 
@@ -1490,38 +1609,208 @@ mod tests {
     }
 
     #[test]
+    fn zcode_account_pair_merges_both_windows_into_one_row() {
+        let temp = temp_app_home("zcode-pair");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        state.zcode_pool.config.accounts = vec![zcode_account("main", "主号")];
+        state.zcode_pool.apply_quota(
+            "main",
+            ZcodeQuota {
+                five_hour_used_pct: Some(40.0),
+                five_hour_resets_at: Some(util::iso_from_millis(1_700_000_000_000)),
+                weekly_used_pct: Some(96.0),
+                weekly_resets_at: Some(util::iso_from_millis(1_700_500_000_000)),
+                ..Default::default()
+            },
+        );
+
+        let rows = quota_items(&state, 0);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        // The merged row belongs to the account itself: no window suffix.
+        assert_eq!(row.l, "主号");
+        // Primary = 5-hour window, drawn as the share LEFT.
+        assert_eq!(row.v, "60%");
+        assert_eq!(row.u, Some(60.0));
+        assert_eq!(row.r, Some(1_700_000_000_000));
+        assert_eq!(row.level, LEVEL_NORMAL);
+        // Secondary = weekly window, also the share left.
+        assert_eq!(row.v2.as_deref(), Some("4%"));
+        assert_eq!(row.u2, Some(4.0));
+        assert_eq!(row.r2, Some(1_700_500_000_000));
+        assert_eq!(row.level2, Some(LEVEL_DANGER));
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn zcode_account_with_one_window_keeps_its_suffix() {
+        let temp = temp_app_home("zcode-single");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        state.zcode_pool.config.accounts = vec![
+            zcode_account("five", "主号"),
+            zcode_account("weekly", "副号"),
+        ];
+        state.zcode_pool.apply_quota(
+            "five",
+            ZcodeQuota {
+                five_hour_used_pct: Some(25.0),
+                ..Default::default()
+            },
+        );
+        state.zcode_pool.apply_quota(
+            "weekly",
+            ZcodeQuota {
+                weekly_used_pct: Some(50.0),
+                weekly_resets_at: Some(util::iso_from_millis(1_700_500_000_000)),
+                ..Default::default()
+            },
+        );
+
+        let rows = quota_items(&state, 0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].l, "主号 · 5 小时");
+        assert_eq!(rows[0].v, "75%");
+        assert_eq!(rows[0].v2, None);
+        assert_eq!(rows[1].l, "副号 · 本周");
+        assert_eq!(rows[1].v, "50%");
+        assert_eq!(rows[1].r, Some(1_700_500_000_000));
+        assert_eq!(rows[1].v2, None);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn provider_subscription_pair_merges_windows_into_one_row() {
+        let temp = temp_app_home("adapter-pair");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        let mut subscription = agent("claude", AgentStatus::Working, 0);
+        subscription.provider = ProviderId::Claude;
+        subscription.quota = vec![
+            five_hour(40.0),
+            QuotaWindow::new("7d", "本周额度", 96.0, QuotaKind::Weekly),
+        ];
+        state.agents = vec![subscription];
+
+        let rows = quota_items(&state, 0);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.l, "Claude Code");
+        assert_eq!(row.v, "60%");
+        assert_eq!(row.u, Some(60.0));
+        assert_eq!(row.r, Some(1_700_000_000_000));
+        assert_eq!(row.level, LEVEL_NORMAL);
+        assert_eq!(row.v2.as_deref(), Some("4%"));
+        assert_eq!(row.u2, Some(4.0));
+        assert_eq!(row.level2, Some(LEVEL_DANGER));
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn provider_with_one_subscription_window_keeps_its_suffix() {
+        let temp = temp_app_home("adapter-single");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        let mut subscription = agent("codex", AgentStatus::Working, 0);
+        subscription.provider = ProviderId::Codex;
+        subscription.quota = vec![five_hour(40.0)];
+        state.agents = vec![subscription];
+
+        let rows = quota_items(&state, 0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].l, "Codex CLI · 5 小时");
+        assert_eq!(rows[0].v, "60%");
+        assert_eq!(rows[0].v2, None);
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn paired_rows_sort_by_their_most_urgent_window() {
+        let temp = temp_app_home("sort-worst");
+        let mut state = AppState::new(util::home_dir(), temp.clone());
+        state.zcode_pool.config.accounts = vec![
+            zcode_account("calm", "平稳号"),
+            zcode_account("weekly", "周限号"),
+        ];
+        // Pushed first, but only its healthy 5-hour window is known.
+        state.zcode_pool.apply_quota(
+            "calm",
+            ZcodeQuota {
+                five_hour_used_pct: Some(10.0),
+                ..Default::default()
+            },
+        );
+        // Pushed second; its 5-hour window is healthy too, but the weekly one
+        // is nearly used up, so the merged row must sort first.
+        state.zcode_pool.apply_quota(
+            "weekly",
+            ZcodeQuota {
+                five_hour_used_pct: Some(10.0),
+                weekly_used_pct: Some(96.0),
+                ..Default::default()
+            },
+        );
+
+        let rows = quota_items(&state, 0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].l, "周限号");
+        assert_eq!(rows[0].level, LEVEL_NORMAL);
+        assert_eq!(rows[0].level2, Some(LEVEL_DANGER));
+        assert_eq!(rows[1].l, "平稳号 · 5 小时");
+        let _ = std::fs::remove_dir_all(temp);
+    }
+
+    #[test]
+    fn secondary_window_keys_serialize_only_on_paired_rows() {
+        let mut weekly = QuotaWindow::new("7d", "本周额度", 96.0, QuotaKind::Weekly);
+        weekly.resets_at = Some(util::iso_from_millis(1_700_500_000_000));
+        let mut items = Vec::new();
+        push_percent(&mut items, "单窗".to_string(), &five_hour(40.0));
+        push_percent_pair(&mut items, "双窗".to_string(), &five_hour(40.0), &weekly);
+
+        let json = serde_json::to_value(&items).unwrap();
+        for key in ["v2", "u2", "r2", "level2"] {
+            assert!(json[0].get(key).is_none(), "single row has {key}");
+        }
+        assert_eq!(json[1]["v2"], "4%");
+        assert_eq!(json[1]["u2"], 4.0);
+        assert_eq!(json[1]["r2"], 1_700_500_000_000_i64);
+        assert_eq!(json[1]["level2"], 2);
+        // A secondary window without a known reset time leaves r2 out too.
+        let mut unknown_reset = Vec::new();
+        push_percent_pair(
+            &mut unknown_reset,
+            "双窗".to_string(),
+            &five_hour(40.0),
+            &QuotaWindow::new("7d", "本周额度", 96.0, QuotaKind::Weekly),
+        );
+        let json = serde_json::to_value(&unknown_reset).unwrap();
+        assert!(json[0].get("r2").is_none());
+    }
+
+    #[test]
     fn quota_items_are_capped() {
         let temp = temp_app_home("cap");
         let mut state = AppState::new(util::home_dir(), temp.clone());
-        let providers = [
-            ProviderId::Claude,
-            ProviderId::Codex,
-            ProviderId::Dsh,
-            ProviderId::Opencode,
-            ProviderId::Gemini,
-            ProviderId::Zcode,
-            ProviderId::Cursor,
-            ProviderId::Generic,
-        ];
-        // One subscription per provider, two windows each: sixteen rows.
-        state.agents = providers
-            .iter()
-            .enumerate()
-            .map(|(index, provider)| {
-                let mut item = agent(
-                    &format!("agent-{index}"),
-                    AgentStatus::Working,
-                    index as i64,
-                );
-                item.provider = *provider;
-                item.quota = vec![
-                    five_hour(10.0),
-                    QuotaWindow::new("7d", "本周额度", 10.0, QuotaKind::Weekly),
-                ];
-                item
-            })
+        // Every account reports both windows, so each one is a single merged
+        // row; more accounts than a frame can hold exercise the row cap.
+        let accounts: Vec<ZcodePoolAccount> = (0..MAX_QUOTA_ITEMS + 4)
+            .map(|index| zcode_account(&format!("zcode-{index}"), &format!("账号 {index}")))
             .collect();
-        assert_eq!(quota_items(&state, 0).len(), MAX_QUOTA_ITEMS);
+        for account in &accounts {
+            state.zcode_pool.apply_quota(
+                &account.id,
+                ZcodeQuota {
+                    five_hour_used_pct: Some(10.0),
+                    weekly_used_pct: Some(20.0),
+                    ..Default::default()
+                },
+            );
+        }
+        state.zcode_pool.config.accounts = accounts;
+        state.zcode_pool.config.enabled = true;
+
+        let rows = quota_items(&state, 0);
+        assert_eq!(rows.len(), MAX_QUOTA_ITEMS);
+        // The cap counts rows, and every kept row still carries both windows.
+        assert!(rows.iter().all(|row| row.v2.is_some()));
         let _ = std::fs::remove_dir_all(temp);
     }
 

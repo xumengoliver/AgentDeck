@@ -118,19 +118,24 @@ const char* pageTitle(Page page) {
 }
 
 // A progress bar that stays readable on a panel with a colour cast: a black
-// track with a thin neutral outline, a plain white fill, and quarter ticks so
-// the eye can judge the filled share without relying on hue. The fill edge is
-// the only bright vertical edge, so the percentage has one unambiguous place.
-void bar(Canvas& canvas, int x, int y, int w, uint8_t percent) {
-  constexpr int kInnerHeight = kBarHeight - 2;
-  canvas.fillRect(x, y, w, kBarHeight, palette::kBackground);
+// track with a thin neutral outline, a fill that is white unless the caller
+// gives the bar a meaning, and quarter ticks so the eye can judge the filled
+// share without relying on hue. The fill edge is the only bright vertical edge,
+// so the percentage has one unambiguous place. `height` is the usual 6px for a
+// full-width bar and 4px for the shorter columns of a merged quota row.
+void bar(Canvas& canvas, int x, int y, int w, uint8_t percent, Color fillColor = palette::kText,
+         int height = kBarHeight) {
+  const int innerHeight = height - 2;
+  canvas.fillRect(x, y, w, height, palette::kBackground);
   for (int quarter = 25; quarter < 100; quarter += 25) {
-    canvas.fillRect(x + w * quarter / 100, y + 1, 1, kInnerHeight, palette::kBorder);
+    canvas.fillRect(x + w * quarter / 100, y + 1, 1, innerHeight, palette::kBorder);
   }
   const int capped = percent > kBarMaxPercent ? kBarMaxPercent : percent;
   const int fill = (w - 2) * capped / kBarMaxPercent;
-  if (fill > 0) canvas.fillRect(x + 1, y + 1, fill, kInnerHeight, palette::kText);
-  deck::outline(canvas, x, y, w, kBarHeight, palette::kBorder);
+  if (fill > 0 && innerHeight > 0) {
+    canvas.fillRect(x + 1, y + 1, fill, innerHeight, fillColor);
+  }
+  deck::outline(canvas, x, y, w, height, palette::kBorder);
 }
 
 // The identity of a list page, above its three rows: a 24px total and a quiet
@@ -252,7 +257,7 @@ void drawOverview(Canvas& canvas, const DeckState& state) {
   snprintf(percent, sizeof(percent), "%u%%", static_cast<unsigned>(state.progress));
   decktext::drawFittedRight(canvas, kRight, 108, percent, 2, 64, palette::kText,
                             palette::kBackground);
-  bar(canvas, kMargin, 112, kContent, state.progress);
+  bar(canvas, kMargin, 112, kContent, state.progress, palette::kText);
 
   constexpr int kGridTop = 124;
   for (int i = 0; i < 4; ++i) {
@@ -306,7 +311,7 @@ void drawProgress(Canvas& canvas, const DeckState& state, uint8_t chunk) {
                          palette::kText, palette::kBackground);
     decktext::drawFittedRight(canvas, kRight, y + 20, percent, 2, 52, tone,
                               palette::kBackground);
-    bar(canvas, textX, y + 25, kRight - textX, agent.progress);
+    bar(canvas, textX, y + 25, kRight - textX, agent.progress, palette::kText);
   }
 }
 
@@ -348,6 +353,40 @@ void formatCountdown(uint32_t remainingMs, char* out, size_t size) {
            static_cast<unsigned>((seconds / 60) % 60), static_cast<unsigned>(seconds % 60));
 }
 
+// A merged quota row: the five-hour window on the left and the weekly one on
+// the right, each a small window label and a 24px share, with a 4px bar under
+// it. The colour carries how much is left in each window, so the row reads at
+// a glance. There is no countdown: the space is needed for the second window.
+void drawMergedQuota(Canvas& canvas, const deck::QuotaView& quota, int y) {
+  decktext::drawFitted(canvas, kMargin, y + 11, quota.label, 1, kContent, palette::kSoft,
+                       palette::kBackground);
+  struct Column {
+    const char* window;
+    const char* value;
+    uint8_t remaining;
+    bool hasBar;
+    int x;
+    int w;
+  };
+  // Two equal columns on the page margins with a 12px gutter between the bars:
+  // 12..114 for the five-hour window and 126..228 for the weekly one, so the
+  // right column's value lines up with the other rows' values.
+  const Column columns[2] = {
+      {"5h", quota.value, quota.remaining, quota.hasBar, kMargin, 102},
+      {"周", quota.value2, quota.remaining2, quota.hasBar2, 126, 102},
+  };
+  for (const Column& column : columns) {
+    decktext::draw(canvas, column.x, y + 30, column.window, 1, palette::kSoft,
+                   palette::kBackground);
+    const Color tone = quotaColor(column.remaining);
+    decktext::drawFittedRight(canvas, column.x + column.w, y + 33, column.value, 2, column.w,
+                              tone, palette::kBackground);
+    if (column.hasBar) {
+      bar(canvas, column.x, y + 36, column.w, column.remaining, tone, 4);
+    }
+  }
+}
+
 void drawBalance(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t nowMs) {
   if (state.quotaCount == 0) {
     emptyState(canvas, "没有余额或额度数据", "在 AgentDeck 里添加账号");
@@ -362,8 +401,16 @@ void drawBalance(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t
   for (int row = 0; row < shown; ++row) {
     const deck::QuotaView& quota = state.quota[start + row];
     const int y = 80 + row * 42;
-    const bool warn = quota.level > 0;
-    const Color tone = levelColor(quota.level);
+    // A row that carries both windows is drawn merged; the single rows below
+    // keep the layout a money balance or a lone percentage has always had.
+    if (quota.paired) {
+      drawMergedQuota(canvas, quota, y);
+      continue;
+    }
+    // A percentage quota turns from green to red as its window empties. Money
+    // balances are not percentages, so they keep the level colour and white.
+    const Color tone = quota.hasBar ? quotaColor(quota.remaining)
+                                    : (quota.level > 0 ? levelColor(quota.level) : palette::kText);
     // A warning is the value colour, not a strip beside the bar; a coloured
     // strip next to a progress bar reads as part of the bar on this panel.
     const int textX = kMargin;
@@ -371,10 +418,10 @@ void drawBalance(Canvas& canvas, const DeckState& state, uint8_t chunk, uint32_t
     const int valueRoom = valueWidth < kValueWidth ? valueWidth : kValueWidth;
     decktext::drawFitted(canvas, textX, y + 20, quota.label, 1,
                          kRight - textX - valueRoom - 10, palette::kSoft, palette::kBackground);
-    decktext::drawFittedRight(canvas, kRight, y + 21, quota.value, 2, kValueWidth,
-                              warn ? tone : palette::kText, palette::kBackground);
+    decktext::drawFittedRight(canvas, kRight, y + 21, quota.value, 2, kValueWidth, tone,
+                              palette::kBackground);
     if (quota.hasBar) {
-      bar(canvas, textX, y + 25, 146, quota.remaining);
+      bar(canvas, textX, y + 25, 146, quota.remaining, tone);
       // A reset time of zero means the feed did not send one; the subtraction
       // would wrap and print a countdown that is not real.
       if (quota.resetsAt != 0) {
@@ -615,6 +662,13 @@ void drawClock(Canvas& canvas, const DeckState& state, const Clock& clock) {
 }
 
 }  // namespace
+
+deck::Color quotaColor(uint8_t remaining) {
+  if (remaining >= 50) return palette::kWorking;
+  if (remaining >= 20) return palette::kWaiting;
+  if (remaining >= 5) return palette::kApproval;
+  return palette::kError;
+}
 
 Clock clockFromEpoch(uint32_t localSeconds) {
   const uint32_t days = localSeconds / 86400;

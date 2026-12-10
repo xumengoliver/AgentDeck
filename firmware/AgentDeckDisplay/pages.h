@@ -32,6 +32,11 @@ constexpr deck::Color kError = deck::rgb(255, 143, 163);
 constexpr deck::Color kPaused = kSoft;
 }  // namespace palette
 
+// Colour of a percentage quota by how much of the window is left. Half or more
+// is healthy, a fifth or more is worth noticing, five per cent or more is a
+// warning and under that it is effectively gone.
+deck::Color quotaColor(uint8_t remaining);
+
 // Local wall-clock time for a frame.
 struct Clock {
   uint16_t year;

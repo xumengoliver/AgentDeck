@@ -1,7 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { DeckSettings, DisplayDevice, DashboardSnapshot } from "../types";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type {
+  ControlResult,
+  DashboardSnapshot,
+  DeckSettings,
+  DisplayDevice,
+  UpdateInfo,
+  UpdateProgress
+} from "../types";
 import { demoSnapshot } from "../demo/demoSnapshot";
 import { deck } from "../lib/deckClient";
 import { Settings } from "./Settings";
@@ -426,5 +433,76 @@ describe("Settings hardware display section", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(within(displayCard()).getByText("状态推送未启用")).toBeTruthy();
+  });
+});
+
+const availableUpdate: UpdateInfo = {
+  currentVersion: "0.11.3",
+  latestVersion: "0.12.0",
+  updateAvailable: true,
+  releaseName: "AgentDeck 0.12.0",
+  releaseUrl: "https://github.com/xumengoliver/AgentDeck/releases/tag/v0.12.0",
+  downloadUrl:
+    "https://github.com/xumengoliver/AgentDeck/releases/download/v0.12.0/AgentDeck-0.12.0-windows-x64-setup.exe",
+  notes: ""
+};
+
+describe("Settings update download", () => {
+  it("shows streaming progress while the installer downloads, then clears it", async () => {
+    vi.spyOn(deck, "checkUpdate").mockResolvedValue(availableUpdate);
+
+    // The listener reports progress through the captured handler.
+    let pushProgress: (progress: UpdateProgress) => void = () => undefined;
+    const unsubscribe = vi.fn();
+    const subscribe = vi.spyOn(deck, "onUpdateProgress").mockImplementation(async (handler) => {
+      pushProgress = handler;
+      return unsubscribe;
+    });
+
+    // Keep the command in flight until the test resolves it.
+    let finishDownload!: (result: ControlResult) => void;
+    const download = vi.spyOn(deck, "downloadUpdate").mockImplementation(
+      () =>
+        new Promise<ControlResult>((resolve) => {
+          finishDownload = resolve;
+        })
+    );
+
+    renderSettings();
+    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    fireEvent.click(await screen.findByRole("button", { name: "下载并打开" }));
+
+    await waitFor(() => expect(subscribe).toHaveBeenCalledTimes(1));
+    expect(download).toHaveBeenCalledWith(availableUpdate.downloadUrl, "0.12.0");
+
+    // Before the first sample the length is unknown: an indeterminate bar.
+    const started = screen.getByRole("progressbar");
+    expect(started.getAttribute("aria-valuenow")).toBeNull();
+    expect(started.className).toContain("is-indeterminate");
+
+    await act(async () => {
+      pushProgress({ downloaded: 12.3 * 1024 * 1024, total: null });
+    });
+    expect(screen.getByText("已下载 12.3 MB")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBeNull();
+
+    await act(async () => {
+      pushProgress({ downloaded: 50, total: 100 });
+    });
+    const bar = screen.getByRole("progressbar");
+    expect(bar.getAttribute("aria-valuemin")).toBe("0");
+    expect(bar.getAttribute("aria-valuemax")).toBe("100");
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+    expect(screen.getByText("下载中 50%")).toBeTruthy();
+
+    await act(async () => {
+      finishDownload({
+        ok: true,
+        message: "更新包已下载并通过安装器打开：/tmp/AgentDeck-0.12.0-setup.exe"
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull());
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "下载并打开" })).toBeTruthy();
   });
 });

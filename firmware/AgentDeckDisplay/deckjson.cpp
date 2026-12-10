@@ -507,7 +507,11 @@ bool parseQuota(Parser& p, int depth) {
     if (next->quotaCount >= kMaxQuota) return p.skip(level);
     QuotaView& quota = next->quota[next->quotaCount];
     memset(&quota, 0, sizeof(quota));
-    const bool parsed = p.object([&p, &quota](const char* key, int inner) {
+    // The second window is optional: both fields have to arrive for the row to
+    // be drawn merged, and a missing or mistyped one only leaves it single.
+    bool hasValue2 = false;
+    bool hasRemaining2 = false;
+    const bool parsed = p.object([&p, &quota, &hasValue2, &hasRemaining2](const char* key, int inner) {
       if (strcmp(key, "l") == 0) return p.text(quota.label, sizeof(quota.label));
       if (strcmp(key, "v") == 0) return p.text(quota.value, sizeof(quota.value));
       if (strcmp(key, "u") == 0) {
@@ -536,9 +540,55 @@ bool parseQuota(Parser& p, int depth) {
         quota.level = level > 2 ? 2 : static_cast<uint8_t>(level);
         return true;
       }
+      // The weekly window of a merged row: same shapes, all optional. A value
+      // of the wrong kind is skipped rather than failing the frame, so a feed
+      // that only grows these fields can never blank the screen.
+      if (strcmp(key, "v2") == 0) {
+        const int kind = p.peek();
+        if (kind < 0) return false;
+        if (kind != '"' && kind != 'n') return p.skip(inner);
+        if (!p.text(quota.value2, sizeof(quota.value2))) return false;
+        hasValue2 = kind == '"';
+        return true;
+      }
+      if (strcmp(key, "u2") == 0) {
+        const int kind = p.peek();
+        if (kind < 0) return false;
+        if (kind == 'n') return p.word("null");
+        if (kind != '-' && (kind < '0' || kind > '9')) return p.skip(inner);
+        double value;
+        if (!p.real(&value)) return false;
+        quota.remaining2 = toPercent(value);
+        hasRemaining2 = true;
+        return true;
+      }
+      if (strcmp(key, "r2") == 0) {
+        const int kind = p.peek();
+        if (kind < 0) return false;
+        if (kind == 'n') return p.word("null");
+        if (kind != '-' && (kind < '0' || kind > '9')) return p.skip(inner);
+        double value;
+        if (!p.real(&value)) return false;
+        quota.resetsAt2 = static_cast<uint32_t>(static_cast<uint64_t>(value > 0.0 ? value : 0.0));
+        return true;
+      }
+      if (strcmp(key, "level2") == 0) {
+        const int kind = p.peek();
+        if (kind < 0) return false;
+        if (kind == 'n') return p.word("null");
+        if (kind != '-' && (kind < '0' || kind > '9')) return p.skip(inner);
+        uint32_t level;
+        if (!p.integer(&level)) return false;
+        quota.level2 = level > 2 ? 2 : static_cast<uint8_t>(level);
+        return true;
+      }
       return p.skip(inner);
     }, level);
-    if (parsed) ++next->quotaCount;
+    if (parsed) {
+      quota.paired = hasValue2 && hasRemaining2;
+      quota.hasBar2 = hasRemaining2;
+      ++next->quotaCount;
+    }
     return parsed;
   }, depth);
 }

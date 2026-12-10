@@ -145,26 +145,41 @@ deck::DeckState sampleState() {
     agent.subagent = i >= 6;
   }
 
-  const char* labels[] = {"Claude Code · 本周", "DeepSeek · 主账号", "Kimi / Moonshot · Kimi 主号",
-                          "DeepSeek Harness · 账户余额", "ZCode Max 主号 · 5 小时",
-                          "ZCode Max 主号 · 本周", "Claude Code · 5 小时"};
-  const char* values[] = {"4%", "¥12.50", "¥88.00", "¥12.34 · 赠金 ¥5.00", "62%", "40%", "38%"};
-  const uint8_t levels[] = {2, 1, 0, 0, 0, 0, 0};
-  const uint8_t remaining[] = {4, 0, 0, 0, 62, 40, 38};
-  state.quotaCount = 9;
-  for (uint8_t i = 0; i < 9; ++i) {
-    deck::QuotaView& quota = state.quota[i];
-    setText(quota.label, sizeof(quota.label), labels[i % 7]);
-    setText(quota.value, sizeof(quota.value), values[i % 7]);
-    quota.level = levels[i % 7];
-    quota.hasBar = remaining[i % 7] > 0;
-    quota.remaining = remaining[i % 7];
-    // Milliseconds since the epoch as the feed carries them; only the low 32
-    // bits are kept, on both ends of the countdown.
-    quota.resetsAt = quota.hasBar ? static_cast<uint32_t>((state.serverTime + 130 * 60 + i * 3600) *
-                                                          1000)
-                                  : 0;
-  }
+  // The balance sample shows every kind of quota row: one account that sends
+  // both windows and is drawn merged, one money balance that keeps the level
+  // colour, and one lone percentage that only has the 5-hour window.
+  memset(state.quota, 0, sizeof(state.quota));
+  state.quotaCount = 3;
+  deck::QuotaView& merged = state.quota[0];
+  setText(merged.label, sizeof(merged.label), "ZCode Max 主号");
+  setText(merged.value, sizeof(merged.value), "62%");
+  merged.level = 0;
+  merged.remaining = 62;
+  merged.hasBar = true;
+  // Milliseconds since the epoch as the feed carries them; only the low 32
+  // bits are kept, on both ends of the countdown.
+  merged.resetsAt = static_cast<uint32_t>((static_cast<uint64_t>(state.serverTime) + 2 * 3600) * 1000);
+  merged.paired = true;
+  setText(merged.value2, sizeof(merged.value2), "40%");
+  merged.remaining2 = 40;
+  merged.hasBar2 = true;
+  merged.level2 = 0;
+  merged.resetsAt2 =
+      static_cast<uint32_t>((static_cast<uint64_t>(state.serverTime) + 4 * 86400) * 1000);
+
+  deck::QuotaView& balance = state.quota[1];
+  setText(balance.label, sizeof(balance.label), "DeepSeek · 主账号");
+  setText(balance.value, sizeof(balance.value), "¥12.50");
+  balance.level = 1;
+
+  deck::QuotaView& percent = state.quota[2];
+  setText(percent.label, sizeof(percent.label), "Claude Code · 本周");
+  setText(percent.value, sizeof(percent.value), "4%");
+  percent.level = 2;
+  percent.remaining = 4;
+  percent.hasBar = true;
+  percent.resetsAt =
+      static_cast<uint32_t>((static_cast<uint64_t>(state.serverTime) + 130 * 60) * 1000);
 
   state.approvalCount = 2;
   setText(state.approvals[0].tool, sizeof(state.approvals[0].tool), "Bash");
@@ -229,6 +244,27 @@ void textTests() {
   expect(*text == '\0', "UTF-8 walk ends at the terminator");
 }
 
+// The colour of a percentage quota is its whole message, so the bands are
+// checked on their own rather than through a rendered row.
+void quotaTests() {
+  struct Band {
+    uint8_t remaining;
+    deck::Color color;
+    const char* what;
+  };
+  const Band bands[] = {
+      {100, pages::palette::kWorking, "100% left is green"},
+      {50, pages::palette::kWorking, "half left is green"},
+      {49, pages::palette::kWaiting, "just under half left is blue"},
+      {20, pages::palette::kWaiting, "a fifth left is blue"},
+      {19, pages::palette::kApproval, "just under a fifth left is amber"},
+      {5, pages::palette::kApproval, "five per cent left is amber"},
+      {4, pages::palette::kError, "under five per cent left is red"},
+      {0, pages::palette::kError, "nothing left is red"},
+  };
+  for (const Band& band : bands) expect(pages::quotaColor(band.remaining) == band.color, band.what);
+}
+
 // A frame as AgentDeck sends it, with one of everything: escapes, nulls,
 // numbers out of range, lists past their limit and a key from the future.
 const char* kFeed =
@@ -242,7 +278,9 @@ const char* kFeed =
     "{\"n\":\"sub\",\"p\":\"p\",\"s\":\"approval\",\"t\":null,\"g\":100,\"sub\":true},"
     "{\"n\":\"over\",\"p\":\"p\",\"s\":\"error\",\"t\":\"x\",\"g\":140,\"sub\":false}],"
     "\"quota\":[{\"l\":\"Claude Code · 本周\",\"v\":\"4%\",\"u\":4.0,\"r\":1795408780000,"
-    "\"level\":2},{\"l\":\"DeepSeek · 主账号\",\"v\":\"¥12.50\",\"u\":null,\"r\":null,\"level\":0}],"
+    "\"level\":2},{\"l\":\"DeepSeek · 主账号\",\"v\":\"¥12.50\",\"u\":null,\"r\":null,\"level\":0},"
+    "{\"l\":\"ZCode Max 主号\",\"v\":\"62%\",\"u\":62.0,\"r\":1795410000000,\"level\":0,"
+    "\"v2\":\"40%\",\"u2\":40.0,\"r2\":1795450000000,\"level2\":1}],"
     "\"approvals\":[{\"t\":\"Bash\",\"p\":\"docs-site\","
     "\"c\":\"rm -rf .next/cache && pnpm build\",\"a\":1795407820,\"r\":\"high\"}],"
     "\"weather\":{\"c\":\"上海\",\"t\":24,\"w\":3},"
@@ -277,12 +315,23 @@ void feedTests() {
   expect(state.agents[1].task[0] == '\0', "a null task reads as empty");
   expect(state.agents[2].progress == 100, "progress over 100 stops at 100");
 
-  expect(state.quotaCount == 2, "quota items");
+  expect(state.quotaCount == 3, "quota items");
   expect(state.quota[0].hasBar && state.quota[0].remaining == 4 && state.quota[0].level == 2,
          "quota bar");
   expect(state.quota[0].resetsAt == static_cast<uint32_t>(1795408780000LL),
          "reset time keeps the low 32 bits of epoch milliseconds");
+  expect(!state.quota[0].paired && state.quota[0].value2[0] == '\0',
+         "a lone window stays single");
   expect(!state.quota[1].hasBar && state.quota[1].resetsAt == 0, "quota without a bar");
+  const deck::QuotaView& merged = state.quota[2];
+  expect(merged.paired && strcmp(merged.value, "62%") == 0 && merged.remaining == 62,
+         "a merged row keeps the five-hour window as its primary");
+  expect(strcmp(merged.value2, "40%") == 0 && merged.remaining2 == 40 && merged.hasBar2 &&
+             merged.level2 == 1,
+         "a merged row carries the weekly window");
+  expect(merged.resetsAt == static_cast<uint32_t>(1795410000000LL) &&
+             merged.resetsAt2 == static_cast<uint32_t>(1795450000000LL),
+         "both reset times keep the low 32 bits of epoch milliseconds");
 
   expect(state.approvalCount == 1 && state.approvals[0].risk == 2 &&
              state.approvals[0].createdAt == 1795407820 && strcmp(state.approvals[0].tool, "Bash") == 0,
@@ -291,6 +340,32 @@ void feedTests() {
   expect(state.weather.valid && strcmp(state.weather.city, "上海") == 0 &&
              state.weather.tempC == 24 && state.weather.code == 3,
          "weather");
+
+  // A second window is optional and can never take the frame down: a lone v2
+  // or u2, a value of the wrong kind and a null one all leave the row single,
+  // and a mistyped reset or level only loses that field.
+  const char* const halfWindows =
+      "{\"cfg\":{},\"summary\":{},\"quota\":["
+      "{\"l\":\"a\",\"v\":\"4%\",\"u\":4},"
+      "{\"l\":\"b\",\"v\":\"4%\",\"u\":4,\"v2\":\"40%\"},"
+      "{\"l\":\"c\",\"v\":\"4%\",\"u\":4,\"u2\":40},"
+      "{\"l\":\"d\",\"v\":\"4%\",\"u\":4,\"v2\":40,\"u2\":\"40%\"},"
+      "{\"l\":\"e\",\"v\":\"4%\",\"u\":4,\"v2\":null,\"u2\":null},"
+      "{\"l\":\"f\",\"v\":\"4%\",\"u\":4,\"v2\":\"40%\",\"u2\":40,"
+      "\"r2\":\"late\",\"level2\":7}]}";
+  expect(deck::parseFeed(halfWindows, strlen(halfWindows), &state),
+         "quota rows with half a second window parse");
+  expect(state.quotaCount == 6, "every half-paired quota row is kept");
+  expect(!state.quota[0].paired && state.quota[0].value2[0] == '\0',
+         "no second window stays single");
+  expect(!state.quota[1].paired, "a second value without a second share stays single");
+  expect(!state.quota[2].paired, "a second share without a second value stays single");
+  expect(!state.quota[3].paired, "mistyped second-window fields leave the row single");
+  expect(!state.quota[4].paired && state.quota[4].remaining2 == 0,
+         "null second-window fields leave the row single");
+  expect(state.quota[5].paired && state.quota[5].remaining2 == 40 &&
+             state.quota[5].resetsAt2 == 0 && state.quota[5].level2 == 2,
+         "a mistyped secondary reset and level only lose themselves");
 
   // Feeds that must be refused, leaving the state as it was.
   const char* refused[] = {
@@ -771,6 +846,7 @@ void bandTests(const deck::DeckState& state) {
 int main(int argc, char** argv) {
   const char* outDir = argc > 1 ? argv[1] : ".";
   textTests();
+  quotaTests();
   feedTests();
   configTests();
   offerTests();
@@ -847,16 +923,33 @@ int main(int argc, char** argv) {
   // A full house: every list runs past one screenful (3 + 4 + 2 chunks), so
   // this frame proves the chunk offset and the footer count on real data.
   deck::DeckState paged = sampleState();
-  const char* extraLabels[] = {"Claude Code · 今日", "GLM · 账户余额", "Codex · 本周"};
-  const char* extraValues[] = {"¥6.80", "¥42.00", "71%"};
-  for (uint8_t i = paged.quotaCount; i < deck::kMaxQuota; ++i) {
+  struct ExtraQuota {
+    const char* label;
+    const char* value;
+    uint8_t level;
+    uint8_t remaining;  // 0 for a money balance, which has no bar
+  };
+  const ExtraQuota extraQuotas[] = {
+      {"Claude Code · 今日", "¥6.80", 0, 0},
+      {"GLM · 账户余额", "¥42.00", 0, 0},
+      {"Codex · 本周", "71%", 0, 71},
+      {"Gemini · 5 小时", "88%", 0, 88},
+      {"Gemini · 本周", "12%", 1, 12},
+      {"Cursor · 账户余额", "$9.40", 0, 0},
+      {"Kimi · 5 小时", "3%", 2, 3},
+      {"Kimi · 本周", "55%", 0, 55},
+      {"OpenAI · 账户余额", "$1.20", 0, 0},
+  };
+  uint8_t extraCount = 0;
+  for (uint8_t i = paged.quotaCount; i < deck::kMaxQuota; ++i, ++extraCount) {
     deck::QuotaView& quota = paged.quota[i];
-    setText(quota.label, sizeof(quota.label), extraLabels[i - paged.quotaCount]);
-    setText(quota.value, sizeof(quota.value), extraValues[i - paged.quotaCount]);
-    quota.level = 0;
-    quota.remaining = 0;
-    quota.hasBar = false;
-    quota.resetsAt = 0;
+    memset(&quota, 0, sizeof(quota));
+    const ExtraQuota& extra = extraQuotas[extraCount];
+    setText(quota.label, sizeof(quota.label), extra.label);
+    setText(quota.value, sizeof(quota.value), extra.value);
+    quota.level = extra.level;
+    quota.remaining = extra.remaining;
+    quota.hasBar = extra.remaining > 0;
   }
   paged.quotaCount = deck::kMaxQuota;
   deck::ApprovalView& third = paged.approvals[paged.approvalCount];

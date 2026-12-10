@@ -9065,6 +9065,66 @@ kbd {
   font-size: 11px;
 }
 
+/* Streaming installer progress: a thin track under the actions, so the card
+   grows downward instead of shifting the version copy. */
+.update-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-progress-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.update-progress-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.18s ease;
+}
+
+.update-progress-track.is-indeterminate .update-progress-fill {
+  width: 30%;
+  animation: update-progress-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes update-progress-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(233%);
+  }
+}
+
+.update-progress-text {
+  flex: 0 0 auto;
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The global reduced-motion rule collapses the sweep to a single frame; show
+     a steady half-lit track instead of an empty one for unknown totals. */
+  .update-progress-track.is-indeterminate .update-progress-fill {
+    width: 100%;
+    opacity: 0.35;
+    animation: none;
+    transform: none;
+  }
+}
+
 .readonly-pill {
   display: inline-flex;
   align-items: center;

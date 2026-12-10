@@ -349,6 +349,13 @@ export interface UpdateInfo {
   notes: string;
 }
 
+/** Streaming progress of the installer download; `total` is null when the
+ *  server does not advertise a content length. */
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+}
+
 export type ProviderPoolStrategy = "smart" | "sticky" | "balance";
 
 export interface ProviderAccountInput {

@@ -31,6 +31,17 @@ struct QuotaView {
   uint8_t remaining;  // 0..100 left in the window when hasBar
   bool hasBar;
   uint32_t resetsAt;  // epoch milliseconds, 0 when unknown
+  // The optional second window of a quota. When the feed sends both the
+  // five-hour and the weekly window they read as one merged row: value,
+  // remaining, level and resetsAt above are the five-hour window, and these
+  // are the weekly one. `paired` is only set when both value2 and remaining2
+  // arrived; otherwise the row keeps the single-window layout.
+  bool paired;        // both windows arrived: draw one merged row
+  char value2[24];    // weekly remaining text, e.g. "40%"
+  uint8_t remaining2;  // 0..100 left in the weekly window
+  bool hasBar2;
+  uint32_t resetsAt2;  // epoch milliseconds, 0 when unknown
+  uint8_t level2;      // 0 normal, 1 running low, 2 about to run out
 };
 
 struct ApprovalView {

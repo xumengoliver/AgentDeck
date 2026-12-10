@@ -2,7 +2,8 @@ use crate::control;
 use crate::model::*;
 use crate::state::SharedState;
 use crate::util;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
+use tokio::io::AsyncWriteExt;
 
 async fn read_only(state: &State<'_, SharedState>) -> bool {
     state.inner.lock().await.settings.read_only
@@ -613,6 +614,70 @@ pub async fn check_update(state: State<'_, SharedState>) -> Result<UpdateInfo, S
     })
 }
 
+/// Streaming progress for the settings page's update card. Single-word fields,
+/// so it serializes the same with or without `rename_all = "camelCase"`.
+#[derive(Clone, serde::Serialize)]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+}
+
+/// Push one progress sample to the settings UI. Progress is cosmetic, so a
+/// failed emit (e.g. the window closed mid-download) must never abort it.
+fn emit_update_progress(state: &State<'_, SharedState>, downloaded: u64, total: Option<u64>) {
+    let _ = state.app.emit(
+        "deck://update-progress",
+        UpdateProgress { downloaded, total },
+    );
+}
+
+/// Bytes between progress events: a flat 256 KiB, or 2% of the asset when that
+/// is coarser, so a large installer does not spam hundreds of events.
+fn update_progress_step(total: Option<u64>) -> u64 {
+    const BYTE_STEP: u64 = 256 * 1024;
+    const MAX_REPORTS: u64 = 50;
+    total
+        .map(|total| (total / MAX_REPORTS).max(BYTE_STEP))
+        .unwrap_or(BYTE_STEP)
+}
+
+/// Stream `response` into `file`, emitting `deck://update-progress` as chunks
+/// land, and return the number of bytes written.
+async fn write_update_file(
+    state: &State<'_, SharedState>,
+    response: &mut reqwest::Response,
+    file: &std::path::Path,
+    total: Option<u64>,
+) -> Result<u64, String> {
+    let mut output = tokio::fs::File::create(file)
+        .await
+        .map_err(|error| format!("写入更新包失败：{error}"))?;
+    let mut downloaded = 0u64;
+    let mut next_report = update_progress_step(total);
+    emit_update_progress(state, downloaded, total);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("读取更新包失败：{error}"))?
+    {
+        output
+            .write_all(&chunk)
+            .await
+            .map_err(|error| format!("写入更新包失败：{error}"))?;
+        downloaded += chunk.len() as u64;
+        if downloaded >= next_report {
+            emit_update_progress(state, downloaded, total);
+            next_report = downloaded + update_progress_step(total);
+        }
+    }
+    output
+        .flush()
+        .await
+        .map_err(|error| format!("写入更新包失败：{error}"))?;
+    emit_update_progress(state, downloaded, total);
+    Ok(downloaded)
+}
+
 #[tauri::command]
 pub async fn download_update(
     state: State<'_, SharedState>,
@@ -624,7 +689,7 @@ pub async fn download_update(
     if !allowed {
         return Ok(ControlResult::err("非法的更新下载地址"));
     }
-    let response = state
+    let mut response = state
         .http
         .get(&download_url)
         .header(reqwest::header::USER_AGENT, "AgentDeck-update")
@@ -638,17 +703,19 @@ pub async fn download_update(
             response.status().as_u16()
         )));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("读取更新包失败：{error}"))?;
+    let total = response.content_length();
     let dir = dirs::download_dir().ok_or_else(|| "找不到下载目录".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|error| format!("无法创建下载目录：{error}"))?;
     let file_name = update_file_name(&download_url)
         .map(str::to_string)
         .unwrap_or_else(|| format!("AgentDeck-{latest_version}-update.bin"));
     let file = dir.join(file_name);
-    std::fs::write(&file, &bytes).map_err(|error| format!("写入更新包失败：{error}"))?;
+    if let Err(error) = write_update_file(&state, &mut response, &file, total).await {
+        // The stream failed halfway: drop the partial installer so a retry
+        // does not leave a corrupt file in the download folder.
+        let _ = tokio::fs::remove_file(&file).await;
+        return Err(error);
+    }
     let path = file.to_string_lossy().to_string();
     #[cfg(target_os = "macos")]
     {
@@ -1095,5 +1162,38 @@ mod tests {
         assert_eq!(suffixes[0], "-windows-x64-setup.exe");
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         assert_eq!(suffixes[0], "-macOS-arm64.dmg");
+    }
+
+    #[test]
+    fn reports_progress_in_bounded_steps() {
+        // No content length: fall back to a flat byte step.
+        assert_eq!(update_progress_step(None), 256 * 1024);
+        // Small assets still move in the byte step rather than 2% ticks.
+        assert_eq!(update_progress_step(Some(4 * 1024 * 1024)), 256 * 1024);
+        // Large installers report every 2% instead.
+        assert_eq!(
+            update_progress_step(Some(100 * 1024 * 1024)),
+            2 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn serializes_update_progress_for_the_settings_listener() {
+        let known = UpdateProgress {
+            downloaded: 50,
+            total: Some(100),
+        };
+        assert_eq!(
+            serde_json::to_value(known).unwrap(),
+            json!({"downloaded": 50, "total": 100})
+        );
+        let unknown = UpdateProgress {
+            downloaded: 50,
+            total: None,
+        };
+        assert_eq!(
+            serde_json::to_value(unknown).unwrap(),
+            json!({"downloaded": 50, "total": null})
+        );
     }
 }
