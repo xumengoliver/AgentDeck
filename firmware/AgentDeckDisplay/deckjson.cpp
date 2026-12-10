@@ -426,6 +426,12 @@ bool parseConfig(Parser& p, Context* context, int depth) {
       next->intervalSecs = seconds > 3600 ? 3600 : seconds < 2 ? 2 : static_cast<uint16_t>(seconds);
       return true;
     }
+    if (strcmp(key, "skipEmpty") == 0) {
+      bool value;
+      if (!p.boolean(&value)) return false;
+      next->skipEmpty = value;
+      return true;
+    }
     if (strcmp(key, "pinned") == 0) {
       char id[12];
       if (!p.text(id, sizeof(id))) return false;

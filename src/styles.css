@@ -5750,6 +5750,37 @@ kbd {
   flex: 0 0 auto;
 }
 
+/* Empty-page filter in the display dialog: one row above the page list. */
+.display-skip-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 10px 11px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.display-skip-empty-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.display-skip-empty-copy strong {
+  display: block;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.display-skip-empty-copy p {
+  margin: 2px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
 /* City name for the clock page: fixed width like the port field, but the text
    can be long, so the input ellipsizes instead of pushing the row wider. */
 .display-advanced-row .display-city-input {

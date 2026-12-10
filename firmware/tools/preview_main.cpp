@@ -233,7 +233,8 @@ void textTests() {
 // numbers out of range, lists past their limit and a key from the future.
 const char* kFeed =
     "{\"rev\":7,\"now\":1795408000,\"tz\":480,"
-    "\"cfg\":{\"pages\":[\"overview\",\"tasks\",\"balance\"],\"interval\":10,\"pinned\":\"clock\"},"
+    "\"cfg\":{\"pages\":[\"overview\",\"tasks\",\"balance\"],\"interval\":10,"
+    "\"pinned\":\"clock\",\"skipEmpty\":true},"
     "\"summary\":{\"working\":2,\"approval\":1,\"waiting\":0,\"error\":1,\"paused\":0,"
     "\"progress\":58,\"tokensText\":\"2.3M\",\"costText\":\"$5.29\"},"
     "\"agents\":[{\"n\":\"多语言文档站\",\"p\":\"agentdeck\",\"s\":\"working\","
@@ -258,6 +259,7 @@ void feedTests() {
   expect(state.serverTime == 1795408000 && state.tzMinutes == 480, "server clock");
   expect(state.pageCount == 3 && state.pinned == -1,
          "a pinned page outside the rotation is ignored");
+  expect(state.skipEmpty, "the empty-page filter is parsed");
   expect(state.intervalSecs == 10, "page interval");
   expect(state.working == 2 && state.approval == 1 && state.waiting == 0 && state.errorCount == 1,
          "summary counts");
@@ -352,6 +354,7 @@ void feedTests() {
   const char* const empty = "{\"cfg\":{},\"summary\":{}}";
   expect(deck::parseFeed(empty, strlen(empty), &state), "an empty feed parses");
   expect(state.pageCount == 0 && state.pinned == -1 && state.agentCount == 0, "empty feed state");
+  expect(!state.skipEmpty, "empty pages are shown by default");
 
   // The client spells "no page is pinned" as an explicit null, which is most
   // frames; it has to read the same as leaving the key out.
@@ -605,16 +608,57 @@ void rotationTests() {
   expect(deck::chunkCount(emptyDeck, deck::Page::Progress) == 1,
          "an empty list still has one chunk");
 
-  busy.pageCount = 3;
-  busy.pages[0] = deck::Page::Progress;  // 3 turns
-  busy.pages[1] = deck::Page::Balance;   // 4 turns
-  busy.pages[2] = deck::Page::Clock;     // 1 turn
-  deck::Rotation pager;
+  // With skipEmpty on, pages without data leave the rotation and the dots.
+  deck::DeckState filtered;
+  filtered.rev = 81;
+  filtered.intervalSecs = 5;
+  filtered.skipEmpty = true;
+  filtered.pageCount = 6;
+  filtered.pages[0] = deck::Page::Overview;
+  filtered.pages[1] = deck::Page::Progress;
+  filtered.pages[2] = deck::Page::Balance;
+  filtered.pages[3] = deck::Page::Tasks;
+  filtered.pages[4] = deck::Page::Approvals;
+  filtered.pages[5] = deck::Page::Clock;
+  uint8_t visible[deck::kMaxPages];
+  expect(deck::visiblePages(filtered, visible, deck::kMaxPages) == 2 &&
+             visible[0] == 0 && visible[1] == 5,
+         "empty list pages are not in the rotation");
+  expect(!deck::pageEmpty(filtered, deck::Page::Overview) &&
+             !deck::pageEmpty(filtered, deck::Page::Clock),
+         "overview and clock are never empty");
+  deck::Rotation filteredRotation;
   struct Expected {
     uint8_t page;
     uint8_t chunk;
     uint8_t chunks;
   };
+  const Expected filteredViews[] = {{0, 0, 1}, {5, 0, 1}, {0, 0, 1}};
+  for (int i = 0; i < 3; ++i) {
+    const deck::Rotation::View got =
+        filteredRotation.view(filtered, 4000000 + static_cast<uint32_t>(i) * 5000);
+    expect(got.page == filteredViews[i].page && got.chunk == filteredViews[i].chunk,
+           "an empty page is skipped between the overview and the clock");
+  }
+  // A pinned page that is empty falls back to the rotation instead of appearing.
+  filtered.pinned = 2;
+  filtered.rev = 82;
+  const deck::Rotation::View pinnedEmpty = filteredRotation.view(filtered, 4100000);
+  expect(pinnedEmpty.page != 2, "a pinned empty page does not show");
+  // If everything is empty, keep one page so the screen is not blank.
+  filtered.pinned = -1;
+  filtered.pageCount = 2;
+  filtered.pages[0] = deck::Page::Progress;
+  filtered.pages[1] = deck::Page::Approvals;
+  filtered.rev = 83;
+  expect(deck::visiblePages(filtered, visible, deck::kMaxPages) == 1 && visible[0] == 0,
+         "an all-empty rotation keeps the first page");
+
+  busy.pageCount = 3;
+  busy.pages[0] = deck::Page::Progress;  // 3 turns
+  busy.pages[1] = deck::Page::Balance;   // 4 turns
+  busy.pages[2] = deck::Page::Clock;     // 1 turn
+  deck::Rotation pager;
   const Expected flattened[] = {
       {0, 0, 3}, {0, 1, 3}, {0, 2, 3}, {1, 0, 4}, {1, 1, 4},
       {1, 2, 4}, {1, 3, 4}, {2, 0, 1}, {0, 0, 3},

@@ -35,7 +35,8 @@ export function defaultDisplaySettings(): DisplaySettings {
     pages: DISPLAY_PAGE_CATALOG.map((page) => page.id),
     intervalSecs: DISPLAY_DEFAULT_INTERVAL,
     pinned: null,
-    weatherCity: ""
+    weatherCity: "",
+    skipEmptyPages: false
   };
 }
 

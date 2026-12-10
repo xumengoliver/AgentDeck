@@ -22,7 +22,7 @@ GET /api/health
 {
   "ok": true,
   "app": "AgentDeck",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "running": true,
   "port": 47823,
   "approvalsPending": 0,
@@ -109,7 +109,7 @@ GET /api/v1/state
     "running": true,
     "host": "127.0.0.1",
     "port": 47823,
-    "version": "0.11.2",
+    "version": "0.11.3",
     "uptimeSec": 342
   },
   "zcodePool": {
@@ -493,7 +493,7 @@ Authorization: Bearer <配对令牌>
 | --- | --- |
 | `rev` | 显示配置（页面、顺序、停留时长、固定页）的哈希。它变了，说明屏幕该按新配置重新开始轮播 |
 | `now`、`tz` | AgentDeck 所在机器的 Unix 秒时间，以及相对 UTC 的分钟偏移（含夏令时） |
-| `cfg.pages`、`cfg.interval`、`cfg.pinned` | 轮播的页面及其顺序、每一屏停留的秒数（长列表会自动分屏）、固定显示的页面（`null` 表示不固定；固定页必须出现在 `cfg.pages` 里，关闭的页面不会被固定显示） |
+| `cfg.pages`、`cfg.interval`、`cfg.pinned`、`cfg.skipEmpty` | 轮播的页面及其顺序、每一屏停留的秒数（长列表会自动分屏）、固定显示的页面（`null` 表示不固定；固定页必须出现在 `cfg.pages` 里，关闭的页面不会被固定显示）、是否跳过没有数据的页面 |
 | `summary` | 各状态的未结束会话数、todo 完成度百分比，以及 token 和成本的缩写文本 |
 | `agents[]` | 未结束的会话，最多 8 条。`n` 名称（24 字内）、`p` 项目（24 字内）、`s` 状态、`t` 当前任务（48 字内，取进行中的 todo，没有则取最近一条活动）、`g` 进度百分比、`sub` 是否子智能体。父会话在列表里时，它的子智能体不单列 |
 | `quota[]` | 余额和额度窗口，最紧急的在前，最多 12 条。`l` 标签、`v` 数值文本（百分比窗口是**剩余**百分比，例如 `1%`；余额是金额文本）、`u` 剩余百分比（能画进度条时才有，否则为 `null`；与 `v` 的百分比一致）、`r` 重置时间（毫秒时间戳，未知为 `null`）、`level` 告警级别（0 正常、1 偏低、2 将尽） |

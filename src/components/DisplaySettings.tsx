@@ -536,6 +536,21 @@ function DisplayDialog({
                 </p>
               </div>
             </div>
+            <div className="display-skip-empty">
+              <div className="display-skip-empty-copy">
+                <strong>隐藏空数据页面</strong>
+                <p>
+                  打开后，没有数据的页面不会出现在轮播里：没有待审批就不显示审批页，没有进行中的会话就不显示进度和任务页，没有余额就不显示余额页；总览和时钟始终显示。
+                </p>
+              </div>
+              <Toggle
+                aria-label="隐藏空数据页面"
+                checked={draft.skipEmptyPages}
+                disabled={readOnly || saving}
+                title={readOnlyTitle}
+                onChange={(checked) => setDraft({ ...draft, skipEmptyPages: checked })}
+              />
+            </div>
             <ul className="display-page-list">
               {DISPLAY_PAGE_CATALOG.map((page) => {
                 const position = draft.pages.indexOf(page.id);

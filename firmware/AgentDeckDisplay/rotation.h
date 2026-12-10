@@ -17,6 +17,16 @@ constexpr uint8_t kApprovalCards = 2;
 // none: a chunk is a screenful, and an empty page still needs its turn.
 uint8_t chunkCount(const DeckState& state, Page page);
 
+// True when a page has nothing to show. Overview and clock always have
+// something (the summary and the time), so they are never empty.
+bool pageEmpty(const DeckState& state, Page page);
+
+// Indices into `state.pages` of the pages that take part in the rotation, in
+// order and at most `max` of them. With `skipEmpty` off this is every page.
+// When every page is empty the first page is kept, so a frame still has a page
+// to draw instead of a blank screen.
+uint8_t visiblePages(const DeckState& state, uint8_t* out, uint8_t max);
+
 class Rotation {
  public:
   struct View {

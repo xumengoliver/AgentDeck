@@ -193,12 +193,13 @@ void header(Canvas& canvas, Page page, const Clock& clock, bool stale) {
 }
 
 // Rotation dots and the two hints: how long the feed has been quiet, and which
-// screenful of a paged list is on screen. One rule above all of it.
-void footer(Canvas& canvas, const DeckState& state, int pageIndex, uint8_t chunk, uint8_t chunks,
+// screenful of a paged list is on screen. One rule above all of it. `pageCount`
+// is the number of visible pages, so skipped empty pages have no dot.
+void footer(Canvas& canvas, int pageCount, int pageIndex, uint8_t chunk, uint8_t chunks,
             uint32_t staleSeconds) {
   canvas.fillRect(0, kFooterRule, kWidth, 1, palette::kBorder);
 
-  const int slots = state.pageCount > 1 ? state.pageCount : 0;
+  const int slots = pageCount > 1 ? pageCount : 0;
   const int dotsStart = slots > 0 ? (kWidth - slots * kDotSlot) / 2 : kRight;
   if (staleSeconds > 0) {
     char line[28];
@@ -647,9 +648,11 @@ void drawFrame(Canvas& canvas, const DeckState& state, Page page, uint8_t chunk,
   canvas.fillRect(0, 0, kWidth, kHeight, palette::kBackground);
   const int64_t local = static_cast<int64_t>(utcSeconds) + state.tzMinutes * 60;
   const Clock clock = clockFromEpoch(static_cast<uint32_t>(local < 0 ? 0 : local));
+  uint8_t visible[deck::kMaxPages];
+  const uint8_t visibleCount = deck::visiblePages(state, visible, deck::kMaxPages);
   int pageIndex = 0;
-  for (int i = 0; i < state.pageCount; ++i) {
-    if (state.pages[i] == page) pageIndex = i;
+  for (uint8_t i = 0; i < visibleCount; ++i) {
+    if (state.pages[visible[i]] == page) pageIndex = i;
   }
   // The rotation works the chunk out from the same counts, but data can shrink
   // between polls; the first chunk is a safe place to land if it did.
@@ -676,7 +679,7 @@ void drawFrame(Canvas& canvas, const DeckState& state, Page page, uint8_t chunk,
       break;
   }
   header(canvas, page, clock, staleSeconds > 0);
-  footer(canvas, state, pageIndex, chunk, chunks, staleSeconds);
+  footer(canvas, visibleCount, pageIndex, chunk, chunks, staleSeconds);
 }
 
 void drawNotice(Canvas& canvas, const char* title, const char* const* lines, Color tone) {

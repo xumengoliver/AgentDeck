@@ -99,6 +99,47 @@ describe("Settings hardware display section", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("does not treat a screen polling as an unsaved change", () => {
+    const connected = connectedDisplay();
+    const first = snapshotWith(connected);
+    const onSave = vi.fn();
+    const view = render(
+      <Settings
+        snapshot={first}
+        onSave={onSave}
+        onOpenPath={noop}
+        onClearEvents={noop}
+        onToast={noop}
+        onRefresh={async () => undefined}
+      />
+    );
+    expect(screen.queryByText("有未保存的更改")).toBeNull();
+
+    const display = first.settings.display!;
+    const device = display.devices[0];
+    const next = snapshotWith({
+      settings: {
+        ...first.settings,
+        display: {
+          ...display,
+          devices: [{ ...device, lastPollAt: new Date(Date.now() + 5_000).toISOString() }]
+        }
+      },
+      displayStatus: first.displayStatus
+    });
+    view.rerender(
+      <Settings
+        snapshot={next}
+        onSave={onSave}
+        onOpenPath={noop}
+        onClearEvents={noop}
+        onToast={noop}
+        onRefresh={async () => undefined}
+      />
+    );
+    expect(screen.queryByText("有未保存的更改")).toBeNull();
+  });
+
   it("opens a dialog inside the focus trap and returns focus to the opener", async () => {
     renderSettings();
     const opener = screen.getByRole("button", { name: "配置监视屏" });
@@ -271,6 +312,20 @@ describe("Settings hardware display section", () => {
 
     await waitFor(() => expect(forget).toHaveBeenCalledWith("dev-1"));
     await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+  });
+
+  it("saves the empty-page filter", async () => {
+    const { onSave } = renderSettings();
+    const dialog = openDisplayDialog();
+    const filter = within(dialog).getByRole("switch", { name: "隐藏空数据页面" });
+    expect(filter.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(filter);
+    expect(filter.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "保存并关闭" }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].display?.skipEmptyPages).toBe(true);
   });
 
   it("does not offer a disabled page as a fixed choice", () => {

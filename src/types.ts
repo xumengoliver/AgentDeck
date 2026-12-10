@@ -183,6 +183,8 @@ export interface DisplaySettings {
   pinned: DisplayPage | null;
   /** City shown on the clock page together with the weather; empty string = no weather. */
   weatherCity: string;
+  /** Leave pages with no data (e.g. no pending approvals) out of the rotation. */
+  skipEmptyPages: boolean;
 }
 
 /** Runtime state of the LAN status feed, reported next to the settings. */

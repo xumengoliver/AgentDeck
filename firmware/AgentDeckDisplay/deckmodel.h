@@ -62,6 +62,8 @@ struct DeckState {
   uint8_t pageCount = 0;
   // Index into pages of the one page to show; -1 rotates through all of them.
   int8_t pinned = -1;
+  // Leave pages with no data out of the rotation.
+  bool skipEmpty = false;
   uint16_t intervalSecs = 5;
   uint16_t working = 0;
   uint16_t approval = 0;

@@ -180,11 +180,13 @@ export default function App() {
     async (settings: DeckSettings) => {
       try {
         const result = await deck.saveSettings(settings);
-        toast(result.message, result.ok ? "success" : "error");
+        if (!result.ok) throw new Error(result.message);
+        toast(result.message, "success");
         const next = await deck.refresh();
         setSnapshot(next);
       } catch (cause) {
-        toast(`保存失败：${cause instanceof Error ? cause.message : String(cause)}`, "error");
+        // The settings page owns the error toast and keeps the form open.
+        throw cause instanceof Error ? cause : new Error(String(cause));
       }
     },
     [toast]

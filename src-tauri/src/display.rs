@@ -91,12 +91,15 @@ pub struct DisplayWeather {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DisplayConfig {
     pub pages: Vec<DisplayPage>,
     /// Seconds each screenful stays on screen (a paged list has several).
     pub interval: u32,
     /// Show only this page instead of rotating through `pages`.
     pub pinned: Option<DisplayPage>,
+    /// Leave empty pages out of the rotation.
+    pub skip_empty: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -551,6 +554,7 @@ pub fn build_state(inner: &AppState, now: DateTime<Utc>) -> DisplayState {
             pages: display.pages.clone(),
             interval: display.interval_secs,
             pinned: display.pinned,
+            skip_empty: display.skip_empty_pages,
         },
         summary: summarize(&inner.agents),
         agents: unfinished_agents(&inner.agents),
@@ -577,6 +581,11 @@ fn config_rev(display: &DisplaySettings) -> u32 {
     }
     feed(&display.interval_secs.to_string());
     feed(display.pinned.map(DisplayPage::id).unwrap_or("-"));
+    feed(if display.skip_empty_pages {
+        "skip"
+    } else {
+        "all"
+    });
     hash
 }
 
@@ -1152,6 +1161,7 @@ mod tests {
                         pages: vec![DisplayPage::Balance, DisplayPage::Clock],
                         interval: 5,
                         pinned: None,
+                        skip_empty: false,
                     },
                     summary: DisplaySummary::default(),
                     agents: Vec::new(),
@@ -1269,6 +1279,10 @@ mod tests {
         let mut pinned = base.clone();
         pinned.pinned = Some(DisplayPage::Balance);
         assert_ne!(config_rev(&base), config_rev(&pinned));
+
+        let mut skipping = base.clone();
+        skipping.skip_empty_pages = true;
+        assert_ne!(config_rev(&base), config_rev(&skipping));
     }
 
     #[test]
@@ -1281,6 +1295,7 @@ mod tests {
                 pages: vec![DisplayPage::Clock],
                 interval: 2,
                 pinned: None,
+                skip_empty: false,
             },
             summary: DisplaySummary::default(),
             agents: Vec::new(),
@@ -1439,6 +1454,7 @@ mod tests {
         assert_eq!(json["agents"][0]["s"], "working");
         assert_eq!(json["cfg"]["pages"][0], "overview");
         assert_eq!(json["cfg"]["pinned"], serde_json::Value::Null);
+        assert_eq!(json["cfg"]["skipEmpty"], false);
         let _ = std::fs::remove_dir_all(temp);
     }
 

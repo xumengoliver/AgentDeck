@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const APP_VERSION: &str = "0.11.2";
+pub const APP_VERSION: &str = "0.11.3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -589,6 +589,9 @@ pub struct DisplaySettings {
     pub interval_secs: u32,
     /// Show only this page instead of rotating through `pages`.
     pub pinned: Option<DisplayPage>,
+    /// Leave pages with no data (e.g. no pending approvals) out of the rotation.
+    #[serde(default)]
+    pub skip_empty_pages: bool,
     /// City the display shows weather for. Empty means no weather row. This
     /// stays local: the whole `display` section is excluded from GitHub sync.
     #[serde(default)]
@@ -606,6 +609,7 @@ impl Default for DisplaySettings {
             pages: DisplayPage::ALL.to_vec(),
             interval_secs: 5,
             pinned: None,
+            skip_empty_pages: false,
             weather_city: String::new(),
         }
     }
@@ -996,6 +1000,7 @@ mod tests {
         });
         let display: DisplaySettings = serde_json::from_value(json).unwrap();
         assert!(display.weather_city.is_empty());
+        assert!(!display.skip_empty_pages);
     }
 
     #[test]

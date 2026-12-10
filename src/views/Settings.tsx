@@ -45,6 +45,16 @@ const SECTIONS = [
   { id: "settings-models", label: "模型配置" }
 ];
 
+/**
+ * Settings are compared without the paired-screen list: a connected screen
+ * updates `lastPollAt` every few seconds, and that must not look like an edit
+ * the user has not saved.
+ */
+function withoutVolatileDisplay(settings: DeckSettings): DeckSettings {
+  if (!settings.display) return settings;
+  return { ...settings, display: { ...settings.display, devices: [] } };
+}
+
 function SettingRow({
   id,
   icon,
@@ -210,7 +220,9 @@ export function Settings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot.demo]);
 
-  const dirty = JSON.stringify(form) !== JSON.stringify({ ...snapshot.settings, demoMode: snapshot.demo });
+  const dirty =
+    JSON.stringify(withoutVolatileDisplay(form)) !==
+    JSON.stringify(withoutVolatileDisplay({ ...snapshot.settings, demoMode: snapshot.demo }));
 
   useEffect(() => {
     // Live snapshots arrive every 3s. Do not overwrite changes the user is
@@ -224,10 +236,20 @@ export function Settings({
     setSaved(false);
   };
 
+  // Screens pair and poll independently of the settings form; keep whatever the
+  // snapshot knows so saving a page edit cannot drop a screen paired meanwhile.
+  const withLiveDisplayDevices = (settings: DeckSettings): DeckSettings => {
+    const live = snapshot.settings.display?.devices;
+    if (!settings.display || !live) return settings;
+    return { ...settings, display: { ...settings.display, devices: live } };
+  };
+
   const persist = async (settings: DeckSettings) => {
     setSaving(true);
     try {
-      await onSave(settings);
+      const outgoing = withLiveDisplayDevices(settings);
+      await onSave(outgoing);
+      setForm(outgoing);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2_500);
     } finally {
@@ -235,7 +257,10 @@ export function Settings({
     }
   };
 
-  const save = () => persist(form);
+  const save = () =>
+    persist(form).catch((cause) => {
+      onToast(cause instanceof Error ? cause.message : String(cause));
+    });
 
   const toggleWidget = async (enabled: boolean) => {
     if (widgetBusy) return;

@@ -114,6 +114,7 @@ View shownView = View::Waiting;
 uint8_t shownPage = 0;
 uint8_t shownChunk = 0;
 uint8_t shownChunks = 1;
+uint32_t shownRev = 0;
 uint32_t shownFrame = 0;
 uint32_t shownTick = 0;
 uint32_t shownAddress = 0;
@@ -251,8 +252,8 @@ void refreshLive(bool online) {
   // one after rejoining redraws them.
   const uint32_t address = static_cast<uint32_t>(WiFi.localIP());
   if (shown && view == shownView && page == shownPage && chunk == shownChunk &&
-      chunks == shownChunks && frame == shownFrame && tick == shownTick &&
-      address == shownAddress) {
+      chunks == shownChunks && state.rev == shownRev && frame == shownFrame &&
+      tick == shownTick && address == shownAddress) {
     return;
   }
 
@@ -284,6 +285,7 @@ void refreshLive(bool online) {
   shownPage = page;
   shownChunk = chunk;
   shownChunks = chunks;
+  shownRev = state.rev;
   shownFrame = frame;
   shownTick = tick;
   shownAddress = address;
